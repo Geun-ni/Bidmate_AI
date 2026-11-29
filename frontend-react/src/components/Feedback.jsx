@@ -7,7 +7,7 @@ import "./Feedback.css";
 
 /* ───────── A. 상시 '의견 보내기' ───────── */
 
-const CATEGORIES = [
+export const CATEGORIES = [
   { value: "BUG", label: "오류가 있어요", hint: "화면이 깨지거나, 값이 틀리거나, 동작하지 않아요" },
   { value: "INCONVENIENT", label: "불편해요", hint: "찾기 어렵거나, 이해하기 어렵거나, 손이 많이 가요" },
   { value: "IDEA", label: "이런 기능이 있었으면", hint: "새로 필요한 기능이나 정보" },

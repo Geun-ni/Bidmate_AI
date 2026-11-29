@@ -1,5 +1,6 @@
 /**
- * 베타테스트 의견 수집 — 세 갈래가 모두 POST /api/feedback 한 곳으로 보낸다 (백엔드 구현 예정).
+ * 베타테스트 의견 수집 — 세 갈래가 모두 POST /api/feedback 한 곳으로 보낸다.
+ * 모인 의견은 관리자 화면(/admin/feedback, pages/AdminFeedback.jsx)에서 본다.
  *
  *   A. 상시 '의견 보내기'  { kind: "general",  category, message, email?, attachment? }
  *   B. 맥락형 👍👎          { kind: "reaction", target, value: "up"|"down", comment? }
