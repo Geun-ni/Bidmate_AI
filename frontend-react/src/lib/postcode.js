@@ -35,24 +35,60 @@ function loadScript() {
   return loading;
 }
 
-/** 주소 검색 창을 열고 → { address, juso: { siNm, sggNm } } (닫으면 null) */
+/** 업체정보 화면에 들어오면 미리 불러 둔다 (버튼을 누른 뒤 기다리지 않게) */
+export function preloadPostcode() {
+  loadScript().catch(() => {});
+}
+
+/**
+ * 주소 검색 창을 열고 → { address, juso: { siNm, sggNm } } (닫으면 null)
+ *
+ * 팝업 창(window.open)이 아니라 **화면 안의 창(레이어)**으로 연다.
+ * 팝업 방식은 스크립트를 처음 불러오는 사이 '사용자 클릭'이 끊겨 브라우저 팝업 차단에 걸리고
+ * "팝업을 열 수 없습니다" 알림만 뜨는 문제가 있었다.
+ */
 export async function openPostcode() {
   await loadScript();
   return new Promise((resolve) => {
-    let done = false;
+    const overlay = document.createElement("div");
+    overlay.className = "postcode-overlay";
+    overlay.innerHTML = `
+      <div class="postcode-box" role="dialog" aria-modal="true" aria-label="본점 주소 검색">
+        <div class="postcode-head">
+          <strong>본점 주소 검색</strong>
+          <button type="button" class="btn btn-ghost btn-sm postcode-close" aria-label="주소 검색 닫기">✕</button>
+        </div>
+        <div class="postcode-body"></div>
+      </div>`;
+    document.body.appendChild(overlay);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    let finished = false;
+    const finish = (value) => {
+      if (finished) return;
+      finished = true;
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prevOverflow;
+      overlay.remove();
+      resolve(value);
+    };
+    const onKey = (e) => e.key === "Escape" && finish(null);
+    document.addEventListener("keydown", onKey);
+    overlay.querySelector(".postcode-close").addEventListener("click", () => finish(null));
+    overlay.addEventListener("mousedown", (e) => e.target === overlay && finish(null)); // 바깥을 누르면 닫기
+
     new window.daum.Postcode({
+      width: "100%",
+      height: "100%",
       oncomplete(data) {
-        done = true;
         const road = data.roadAddress || data.address;
         const extra = data.buildingName && data.apartment === "Y" ? ` (${data.buildingName})` : "";
-        resolve({
+        finish({
           address: `${road}${extra}`,
           juso: { siNm: SIDO_FULL[data.sido] ?? data.sido, sggNm: data.sigungu ?? "" },
         });
       },
-      onclose() {
-        if (!done) resolve(null);
-      },
-    }).open({ popupTitle: "본점 주소 검색" });
+    }).embed(overlay.querySelector(".postcode-body"), { autoClose: false });
   });
 }

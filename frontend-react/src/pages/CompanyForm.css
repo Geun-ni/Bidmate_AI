@@ -34,3 +34,10 @@
 .member-list { display: grid; gap: 8px; }
 .member-list li { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; }
 .member-list .member-actions { margin-left: auto; display: flex; gap: 6px; }
+
+/* 주소 검색 (화면 안의 창) */
+.postcode-overlay { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; padding: 16px; background: rgb(0 0 0 / .4); }
+.postcode-box { display: flex; flex-direction: column; width: min(520px, 100%); height: min(560px, calc(100vh - 32px)); border-radius: 14px; overflow: hidden; background: var(--surface); border: 1px solid var(--border-strong); box-shadow: 0 24px 60px rgb(0 0 0 / .3); }
+.postcode-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 10px 10px 16px; border-bottom: 1px solid var(--border); }
+.postcode-body { flex: 1; min-height: 0; background: #fff; }
+@media (max-width: 560px) { .postcode-overlay { padding: 0; } .postcode-box { width: 100%; height: 100%; border-radius: 0; } }

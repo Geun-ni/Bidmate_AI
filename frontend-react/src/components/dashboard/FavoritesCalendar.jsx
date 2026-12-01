@@ -8,6 +8,8 @@ import Select from "../Select.jsx";
 import "./FavoritesCalendar.css";
 
 const pad = (n) => String(n).padStart(2, "0");
+/** 달력 칸 점의 우선순위 (작을수록 먼저) */
+const DOT_ORDER = { applyEnd: 0, bidEnd: 1, custom: 2, qualifyDue: 3, opening: 4 };
 const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
 /**
@@ -112,7 +114,8 @@ export default function FavoritesCalendar({ notices }) {
               <span className="num">{d.getDate()}</span>
               {evs.length > 0 && (
                 <span className="cal-dots" aria-hidden="true">
-                  {evs.slice(0, 3).map((e) => <span key={e.key} className={`cal-dot tone-${e.tone}${e.confirmed ? "" : " unconfirmed"}`} />)}
+                  {/* 점은 하루 3개까지: 참가신청 마감 → 투찰 마감 → 내 일정 → 개찰 순으로 고른다 (개찰은 자리가 없으면 생략) */}
+                  {[...evs].sort((a, b) => (DOT_ORDER[a.type] ?? 9) - (DOT_ORDER[b.type] ?? 9)).slice(0, 3).map((e) => <span key={e.key} className={`cal-dot tone-${e.tone}${e.confirmed ? "" : " unconfirmed"}`} />)}
                 </span>
               )}
             </button>

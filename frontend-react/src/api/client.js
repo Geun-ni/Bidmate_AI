@@ -132,10 +132,14 @@ export const matchRegion = (si, sgg) => get(`/api/reference/region-match?si=${en
  * 서버에 저장된 원본(공고문·적격심사기준)을 받는다: GET /api/attachments/<첨부 id>
  * (백엔드에 이 경로가 아직 없으면 404 → 화면에서 SRM 안내로 대신한다)
  */
-export async function downloadAttachment(id, filename) {
+export const downloadAttachment = (id, filename) => downloadFile(`/api/attachments/${enc(id)}`, filename);
+
+/** 파일 받아서 저장. 실패하면 서버가 준 이유(error)로 ApiError를 던진다.
+ *  이름은 fallbackName이 없으면 서버의 Content-Disposition(filename*=UTF-8'')을 쓴다 */
+async function downloadFile(path, fallbackName) {
   let res;
   try {
-    res = await fetch(`/api/attachments/${enc(id)}`, { credentials: "same-origin" });
+    res = await fetch(path, { credentials: "same-origin" });
   } catch {
     throw new ApiError(0, "서버에 연결하지 못했습니다.");
   }
@@ -149,6 +153,9 @@ export async function downloadAttachment(id, filename) {
     }
     throw new ApiError(res.ok ? 404 : res.status, message);
   }
+  const disp = res.headers.get("Content-Disposition") ?? "";
+  const fromServer = disp.match(/filename\*=UTF-8''([^;]+)/i)?.[1] ?? disp.match(/filename="?([^";]+)"?/i)?.[1];
+  const filename = fallbackName || (fromServer ? decodeURIComponent(fromServer) : "download");
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -162,7 +169,8 @@ export async function downloadAttachment(id, filename) {
 
 /* ───────── AI 질문 (Q&A) ─────────
  * POST /api/qna  { question, notice_no?, company_id?, history? }
- *   → { answer, sources?: [{ label, notice_no?, field? }] }
+ *   → { answer, sources?: [{ label, notice_no?, field?, excerpt? }] }   백엔드가 답한 경우
+ *   → { delegate: "local" }                                            화면 데이터로 답하라는 뜻 (QnaPanel이 규칙 기반 답변 실행)
  * 백엔드가 질문을 받아 DB 표 설명과 함께 LLM에 넘기고, 조회한 데이터로 답을 만든다 (백엔드 담당).
  * 아직 경로가 없으면 404 → 화면에서 '준비 중'으로 안내한다.
  */
@@ -170,3 +178,18 @@ export const askQna = (body) => request("POST", "/api/qna", body);
 
 /* ───────── 베타 의견 ───────── */
 export const sendFeedback = (body) => request("POST", "/api/feedback", body);
+
+/* ───────── 의견 관리 (관리자만. 관리자가 아니면 403, 로그인 안 했으면 401) ───────── */
+const feedbackQuery = (filters = {}) => {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(filters)) if (v !== undefined && v !== null && v !== "") q.set(k, v);
+  return q.toString();
+};
+/** → { items, count, summary }. filters: kind·category·target·value·status·limit·offset */
+export const fetchAdminFeedback = (filters) => get(`/api/admin/feedback?${feedbackQuery(filters)}`);
+/** → 1건 + attachment (이미지 data URL) */
+export const fetchAdminFeedbackItem = (id) => get(`/api/admin/feedback/${enc(id)}`);
+/** status: NEW(미확인) · CHECKED(확인함) · DONE(반영함) → 바뀐 1건 */
+export const setAdminFeedbackStatus = (id, status) => request("PUT", `/api/admin/feedback/${enc(id)}`, { status });
+/** CSV 내려받기 (목록과 같은 필터). 파일 이름은 서버가 준다 (bidmate_feedback_YYYYMMDD.csv) */
+export const downloadAdminFeedbackCsv = (filters) => downloadFile(`/api/admin/feedback/export?${feedbackQuery(filters)}`);

@@ -96,11 +96,13 @@ export default function QnaPanel() {
     const q = question.trim();
     if (!q || busy) return;
     const id = Date.now();
+    // 이전 대화: 공고 상세에서 물으면 같은 공고에 대한 대화만 보낸다 (이슈 #41)
     const history = messages
       .filter((m) => m.kind === "answer" || m.kind === "local" || m.role === "user")
+      .filter((m) => !pinned || m.notice === pinned)
       .slice(-HISTORY_LIMIT)
       .map((m) => ({ role: m.role, text: m.text }));
-    setMessages((ms) => [...ms, { id, role: "user", text: q, notice: pinned }, { id: id + 1, role: "assistant", kind: "pending", text: "", question: q }]);
+    setMessages((ms) => [...ms, { id, role: "user", text: q, notice: pinned }, { id: id + 1, role: "assistant", kind: "pending", text: "", question: q, notice: pinned }]);
     setText("");
     setBusy(true);
     let reply = null;
@@ -112,7 +114,8 @@ export default function QnaPanel() {
           company_id: testMode ? undefined : company?.id, // 테스트 업체는 서버에 없다
           history,
         });
-        reply = { kind: "answer", text: r.answer ?? "(빈 답변)", sources: r.sources ?? [] };
+        // 백엔드가 "화면에서 답하라"(delegate: local)고 하면 아래 규칙 기반 답변으로 넘긴다 (이슈 #41)
+        if (r?.delegate !== "local") reply = { kind: "answer", text: r?.answer ?? "답변을 받지 못했습니다.", sources: r?.sources ?? [] };
       } catch (e) {
         if (e.status === 404) qnaApiMissing = true;
         else reply = { kind: "error", text: `답변을 받지 못했습니다: ${e.message}`, retry: q };
@@ -222,17 +225,7 @@ export default function QnaPanel() {
                       ) : (
                         <>
                           <p className="qna-bubble">{m.text}</p>
-                          {m.sources?.length > 0 && (
-                            <p className="xsmall muted qna-sources">
-                              근거:{" "}
-                              {m.sources.map((s, i) => (
-                                <span key={i}>
-                                  {i > 0 && ", "}
-                                  {s.notice_no ? <Link to={`/notices/${s.notice_no}`}>{s.label ?? s.notice_no}</Link> : s.label}
-                                </span>
-                              ))}
-                            </p>
-                          )}
+                          {m.sources?.length > 0 && <Sources sources={m.sources} />}
                           {(m.kind === "answer" || m.kind === "local") && (
                             <>
                               <p className="xsmall qna-warn">
@@ -284,5 +277,53 @@ export default function QnaPanel() {
         </aside>
       )}
     </>
+  );
+}
+
+/**
+ * 답변 근거. 원문 발췌(excerpt)가 있는 근거는 제목을 누르면 채팅창 안에서 펼친다 (원문 줄바꿈 유지, 이슈 #41).
+ * 발췌가 없고 공고번호만 있으면 공고 상세로 가는 링크.
+ */
+function Sources({ sources }) {
+  const [open, setOpen] = useState(() => new Set());
+  const toggle = (i) =>
+    setOpen((prev) => {
+      const next = new Set(prev);
+      if (next.has(i)) next.delete(i);
+      else next.add(i);
+      return next;
+    });
+  const withExcerpt = sources.some((s) => s.excerpt);
+  return (
+    <div className="qna-sources xsmall muted">
+      <span>근거:</span>
+      {withExcerpt ? (
+        <ul className="qna-src-list">
+          {sources.map((s, i) => (
+            <li key={i}>
+              {s.excerpt ? (
+                <>
+                  <button type="button" className="qna-src-toggle" aria-expanded={open.has(i)} onClick={() => toggle(i)}>
+                    <span aria-hidden="true">{open.has(i) ? "▾" : "▸"}</span> {s.label ?? "원문"}
+                  </button>
+                  {open.has(i) && <blockquote className="qna-excerpt">{s.excerpt}</blockquote>}
+                </>
+              ) : s.notice_no ? (
+                <Link to={`/notices/${s.notice_no}`}>{s.label ?? s.notice_no}</Link>
+              ) : (
+                <span>{s.label}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        sources.map((s, i) => (
+          <span key={i}>
+            {i > 0 ? ", " : " "}
+            {s.notice_no ? <Link to={`/notices/${s.notice_no}`}>{s.label ?? s.notice_no}</Link> : s.label}
+          </span>
+        ))
+      )}
+    </div>
   );
 }

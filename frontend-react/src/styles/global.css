@@ -286,4 +286,12 @@ html.lenis, html.lenis body { height: auto; }
 /* 휴대폰(520px 이하): 헤더 자리가 모자라 글자 크기 버튼은 숨긴다 (휴대폰 브라우저의 확대 기능으로 대신) */
 @media (max-width: 520px) {
   .topbar-tools .seg { display: none; }
+  /* 관리자는 메뉴가 3개라 조금 더 좁게 */
+  .topbar-nav a { padding: 0 8px; font-size: .8rem; }
+  .topbar-inner { gap: 4px; }
+  .user-menu .btn-sm { padding: 0 8px; }
+}
+@media (max-width: 420px) {
+  .topbar-nav a { padding: 0 6px; font-size: .78rem; }
+  .tool-btn { min-width: 34px; padding: 0 8px; }
 }

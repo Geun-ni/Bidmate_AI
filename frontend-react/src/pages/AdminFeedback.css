@@ -1,0 +1,91 @@
+/* 의견 관리 (/admin/feedback) */
+.afb { display: grid; gap: 16px; }
+.afb-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+
+/* 종류별 개수 */
+.afb-summary { margin: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.afb-stat { display: grid; gap: 4px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.afb-stat dd { margin: 0; }
+.afb-filters .fp-preset:disabled { opacity: .45; cursor: not-allowed; }
+.afb-stat-label { font-size: .82rem; font-weight: 650; color: var(--text-2); }
+.afb-stat-num { font-size: 1.5rem; font-weight: 800; letter-spacing: -.03em; }
+
+/* 필터 */
+.afb-filters { display: grid; gap: 10px; }
+.afb-frow { display: flex; gap: 12px; align-items: flex-start; }
+.afb-flabel { flex: none; width: 64px; padding-top: 6px; font-size: .82rem; font-weight: 700; color: var(--text-2); }
+.afb-sep { width: 1px; height: 18px; background: var(--border-strong); margin-inline: 4px; }
+.afb-count { display: flex; align-items: center; gap: 10px; min-height: 34px; }
+
+/* 목록 */
+.afb-table-wrap { overflow: hidden; transition: opacity .15s; }
+.afb-table-wrap.is-loading, .afb-empty.is-loading { opacity: .55; pointer-events: none; } /* 새 목록을 받는 동안 기존 목록을 흐리게 */
+.afb-loading { text-align: center; padding: 48px 20px; animation: afb-late .01s .4s both; } /* 0.4초 넘게 걸릴 때만 글자를 보인다 */
+@keyframes afb-late { from { visibility: hidden; } to { visibility: visible; } }
+.afb-table { width: 100%; border-collapse: collapse; font-size: .86rem; table-layout: fixed; }
+.afb-table th { text-align: left; font-size: .76rem; font-weight: 700; color: var(--text-3); padding: 10px 12px; border-bottom: 1px solid var(--border); background: var(--surface-2); white-space: nowrap; }
+.afb-table td { padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.afb-table th:nth-child(1) { width: 146px; }
+.afb-table th:nth-child(2) { width: 92px; }
+.afb-table th:nth-child(3) { width: 150px; }
+.afb-table th:nth-child(5) { width: 170px; }
+.afb-table th:nth-child(6) { width: 112px; }
+.afb-table th:nth-child(7) { width: 64px; }
+.afb-table th:nth-child(8) { width: 124px; }
+.afb-table tbody tr:last-child td { border-bottom: 0; }
+.afb-row.is-new td:first-child { box-shadow: inset 3px 0 0 var(--warn); }
+.afb-row.open td { background: var(--surface-2); border-bottom-color: transparent; }
+.afb-when { color: var(--text-2); }
+.afb-sender { color: var(--text-2); }
+.afb-status { overflow: visible !important; }
+.afb-msg-btn { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.afb-msg-btn:hover .afb-msg { text-decoration: underline; text-underline-offset: 3px; }
+.afb-caret { flex: none; color: var(--text-3); font-size: .8rem; }
+.afb-msg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.afb-more { display: flex; justify-content: center; }
+/* 처리 상태를 바꿔 지금 필터에서 빠지는 줄 */
+.afb-row.leaving, .afb-detail-row.leaving { opacity: .3; transition: opacity .4s; pointer-events: none; }
+
+/* 상세 */
+.afb-detail-row > td { white-space: normal; padding: 0 12px 16px; background: var(--surface-2); }
+.afb-detail { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; padding-top: 4px; }
+.afb-detail-main, .afb-detail-side { display: grid; gap: 12px; align-content: start; min-width: 0; }
+.afb-block { display: grid; gap: 8px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
+.afb-block-title { font-size: .82rem; font-weight: 800; color: var(--text-2); }
+.afb-full { white-space: pre-wrap; word-break: break-word; line-height: 1.6; }
+.afb-shot { display: block; max-width: 100%; max-height: 480px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.afb-kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: .84rem; }
+.afb-kv dt { color: var(--text-3); font-weight: 650; }
+.afb-kv dd { margin: 0; word-break: break-word; }
+.afb-kv-small { font-size: .8rem; }
+.afb-ua { font-size: .76rem; color: var(--text-2); }
+
+@media (max-width: 1000px) {
+  .afb-detail { grid-template-columns: minmax(0, 1fr); }
+  .afb-table th:nth-child(5), .afb-table td:nth-child(5), .afb-table th:nth-child(7), .afb-table td:nth-child(7) { display: none; }
+}
+
+/* 휴대폰: 표 대신 카드 */
+@media (max-width: 720px) {
+  .afb-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .afb-frow { flex-direction: column; gap: 6px; }
+  .afb-flabel { width: auto; padding-top: 0; }
+  .afb-table, .afb-table tbody, .afb-table tr, .afb-table td { display: block; width: 100%; }
+  .afb-table thead { display: none; }
+  .afb-row { display: grid !important; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
+  .afb-table td { padding: 0; border: 0; width: auto; }
+  .afb-table td[data-label="시각"] { grid-column: 1; font-size: .78rem; }
+  .afb-table td[data-label="종류"] { display: none; }
+  .afb-table td[data-label="유형"] { grid-column: 2; grid-row: 1; justify-self: end; }
+  .afb-table td.afb-col-msg { grid-column: 1 / -1; }
+  .afb-table td[data-label="보낸 사람"], .afb-table td[data-label="첨부"] { display: block !important; grid-column: 1 / -1; font-size: .78rem; }
+  .afb-table td[data-label="공고번호"] { grid-column: 1; font-size: .78rem; }
+  .afb-table td[data-label="공고번호"]:has(.muted) { display: none; }
+  .afb-table td[data-label="첨부"]:has(.muted) { display: none !important; }
+  .afb-table td.afb-status { grid-column: 2; grid-row: auto; width: 120px; }
+  .afb-row.is-new td:first-child { box-shadow: none; }
+  .afb-row.is-new { box-shadow: inset 3px 0 0 var(--warn); }
+  .afb-row.open { background: var(--surface-2); }
+  .afb-row.open td { background: none; }
+  .afb-detail-row > td { padding: 0 10px 12px; }
+}

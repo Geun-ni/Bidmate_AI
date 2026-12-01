@@ -9,14 +9,14 @@ import "../components/Feedback.css";
  * C. 베타 설문 (/feedback). 테스트를 마칠 때 한 번 작성한다.
  * 모든 테스터에게 같은 질문을 해 비교·집계할 수 있게 한다. 응답은 POST /api/feedback { kind: "survey", answers }.
  */
-const LIKERT = [
+export const LIKERT = [
   { key: "find_easy", q: "맞춤 공고를 찾기 쉬웠나요?" },
   { key: "judgment_trust", q: "참가 가능 여부(1차 판정)를 믿을 수 있었나요?" },
   { key: "score_useful", q: "점수 계산이 실제 입찰 준비에 도움이 됐나요?" },
   { key: "screen_clear", q: "화면과 용어가 이해하기 쉬웠나요?" },
   { key: "qna_useful", q: "AI 질문 답변이 도움이 됐나요?", optional: true },
 ];
-const LIKERT_LABELS = ["전혀 아니다", "아니다", "보통", "그렇다", "매우 그렇다"];
+export const LIKERT_LABELS = ["전혀 아니다", "아니다", "보통", "그렇다", "매우 그렇다"];
 const FEATURES = ["맞춤 공고 추천", "참가자격 판정", "점수 계산", "관심공고·달력", "검색·필터", "AI 질문", "원본 문서 다운로드"];
 const ROLES = ["공사 업체", "용역(감리·설계) 업체", "공사·용역 모두", "기타"];
 

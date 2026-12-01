@@ -4,7 +4,7 @@ import * as api from "../api/client.js";
 import { NoticeBox, Term } from "../components/ui.jsx";
 import Select from "../components/Select.jsx";
 import { toCompanyPayload } from "../lib/adapt.js";
-import { openPostcode } from "../lib/postcode.js";
+import { openPostcode, preloadPostcode } from "../lib/postcode.js";
 import { useAppState } from "../state/AppState.jsx";
 import TestLoginButton from "../components/TestLoginButton.jsx";
 import "./CompanyForm.css";
@@ -45,6 +45,7 @@ export default function CompanyForm() {
     setServerError("");
   }, [company]);
 
+  useEffect(() => preloadPostcode(), []); // 주소 검색 스크립트 미리 불러오기
   useEffect(() => {
     api.fetchQualifications().then((r) => setQualOptions(r.qualifications)).catch(() => setQualOptions([]));
   }, []);
