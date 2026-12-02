@@ -457,7 +457,7 @@ class LlmEvaluationTargetTest(unittest.TestCase):
             if not db.execute("SELECT 1 FROM evaluation_rule WHERE notice_no=?", (first,)).fetchone():
                 db.execute("INSERT INTO evaluation_rule (notice_no, position, category, item_name, rule_type, "
                            "verification_status, updated_by, extracted_at, updated_at) "
-                           "VALUES (?, 1, 'PASS', 't', 'PASS_SCORE', 'REVIEW', 'LLM', '', '')", (first,))
+                           "VALUES (?, 1, 'PASS_SCORE', 't', 'THRESHOLD', 'REVIEW', 'LLM', '', '')", (first,))
             self.assertNotEqual(llm_evaluation_target(db), first)
             db.close()
         finally:
