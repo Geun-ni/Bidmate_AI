@@ -598,7 +598,8 @@ def main():
     ap.add_argument("--with-llm", action="store_true",
                     help="배점 저장 후 서류를 LLM으로 보완, 규칙 추출 실패 산식은 실행당 1건만 LLM으로 보완 (유료, 하루 1회 실행)")
     ap.add_argument("--srm-list", action="store_true",
-                    help="Open API 장애 때 목록을 SRM 에서 받음 (일회성). DB에 없는 새 공고만 추가, 마지막 반영 시점은 안 옮김")
+                    help="목록을 처음부터 SRM 에서 받음. (안 붙여도 공식 API 가 실패하면 자동으로 SRM 목록으로 대신 받는다) "
+                         "SRM 목록은 DB에 없는 새 공고만 추가, 마지막 반영 시점은 안 옮김")
     ap.add_argument("--dry-run", action="store_true", help="목록 저장 후 상세 수집 대상만 출력 (SRM 요청 없음)")
     args = ap.parse_args()
     after_evaluation = None
@@ -622,9 +623,17 @@ def main():
     begin, end, why = list_window(db, args, today)
     if args.srm_list:
         rows, list_errors = fetch_srm_list(begin, end, interval)
+        rows = latest_per_notice(rows)
     else:
         rows, list_errors = fetch_list(clients.load_api_key(ROOT), begin, end)
-    rows = latest_per_notice(rows)
+        rows = latest_per_notice(rows)
+        if list_errors:  # Open API 장애 → 같은 기간을 SRM 목록으로 대신 (공식 API 로 받은 공고는 그대로 둔다)
+            print("  공식 API 목록 조회 실패 → SRM 목록으로 대신 받음")
+            got = {r["no"] for r in rows}
+            srm_rows, srm_errors = fetch_srm_list(begin, end, interval)
+            rows += [r for r in srm_rows if r["no"] not in got]
+            list_errors += srm_errors
+    source = "SRM" if args.srm_list else "공식 API + SRM 대체" if list_errors else "공식 API"
     # SRM 목록은 대체용: 반영 시점을 옮기지 않아 Open API 가 돌아오면 같은 기간을 공식 API 로 다시 받는다
     list_synced = int(not list_errors and not args.srm_list)
     wanted = set(args.notice or [])
@@ -632,7 +641,8 @@ def main():
     for row in rows:  # 서비스 범위 밖 공고는 저장하지 않음 (직접 지정한 공고는 예외)
         if not (row["no"] in wanted or in_scope(row)):
             continue
-        if args.srm_list and db.execute("SELECT 1 FROM bid_notice WHERE notice_no=?", (row["no"],)).fetchone():
+        if row.get("listSource") == "SRM" and db.execute("SELECT 1 FROM bid_notice WHERE notice_no=?",
+                                                         (row["no"],)).fetchone():
             continue  # 공식 API 로 받은 공고는 SRM 모양으로 덮어쓰지 않음
         # [알림 연결 지점] NEW = 공식 API에서 처음 본 공고 (실행 후에는 first_seen_at >= collect_run.started_at)
         change = upsert_notice(db, row)
@@ -643,7 +653,7 @@ def main():
                (begin.strftime("%Y%m%d"), end.strftime("%Y%m%d"), list_synced, len(rows), len(changes[NEW]),
                 len(changes[UPDATED]), len(changes[CORRECTED]), run_id))
     db.commit()
-    print(f"[{args.mode}] 목록 {begin}~{end} ({why}): {'SRM' if args.srm_list else '공식 API'} {len(rows)}건 → 서비스 범위 "
+    print(f"[{args.mode}] 목록 {begin}~{end} ({why}): {source} {len(rows)}건 → 서비스 범위 "
           f"{sum(map(in_scope, rows))}건 / 신규 {len(changes[NEW])}, 기본정보 갱신 {len(changes[UPDATED])}, "
           f"정정·첨부변경 {len(changes[CORRECTED])}")
     for err in list_errors:

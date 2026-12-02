@@ -1,0 +1,19 @@
+# 매일 수집 (systemd). 서버 경로: /etc/systemd/system/bidmate-daily.service — bidmate-daily.timer 가 매일 12시에 실행
+# 1) 공고 수집: 공식 Open API 가 실패하면 자동으로 SRM 목록으로 대신 받는다
+# 2) 제출서류 분석: 분석 안 끝난 진행 중 공고에 규칙(PARSER)만 (LLM 은 부르지 않음)
+# 수동 실행: systemctl start bidmate-daily   /  로그: journalctl -u bidmate-daily
+[Unit]
+Description=BidMate daily collect + document analysis
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=bidmate
+Group=bidmate
+WorkingDirectory=/opt/bidmate/app
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONIOENCODING=utf-8
+ExecStart=/opt/bidmate/venv/bin/python -m backend.collector.collect
+ExecStart=/opt/bidmate/venv/bin/python -m backend.collector.analyze_documents
+TimeoutStartSec=3h
