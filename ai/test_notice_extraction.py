@@ -75,7 +75,9 @@ class NoticeExtractionTest(unittest.TestCase):
         def fail_if_called(payload, key):
             self.fail("Rule-only notice should not call the API")
 
-        result = process_notice_extraction(self.db, "N1", caller=fail_if_called)
+        result = process_notice_extraction(self.db, "N1", caller=fail_if_called,
+                                           reserve_document_llm=fail_if_called,
+                                           release_document_llm=fail_if_called)
         self.assertEqual(result["evaluation"]["status"], "skipped")
         self.assertEqual(result["documents"]["status"], "rule_only")
         self.assertEqual(len(self.document_rows()), 1)
@@ -91,3 +93,77 @@ class NoticeExtractionTest(unittest.TestCase):
         item_id = self.db.execute("SELECT id FROM required_document_item").fetchone()[0]
         process_notice_extraction(self.db, "N1", caller=unavailable)
         self.assertEqual(self.db.execute("SELECT id FROM required_document_item").fetchall(), [(item_id,)])
+
+    def test_failed_attempt_releases_slot_and_success_consumes_it(self):
+        self.db.executescript("""
+            INSERT INTO bid_notice(notice_no,title,api_raw,first_seen_at,updated_at)
+            VALUES ('N2','공고2','{}','now','now');
+            INSERT INTO bid_attachment(id,notice_no,doc_kind,filename,source,download_status,fetched_at,sha256)
+            SELECT id+2,'N2',doc_kind,filename,source,download_status,fetched_at,sha256
+            FROM bid_attachment WHERE notice_no='N1';
+            INSERT INTO bid_document_content(attachment_id,read_status,text,read_at,rule_extracted)
+            SELECT attachment_id+2,read_status,text,read_at,rule_extracted
+            FROM bid_document_content WHERE attachment_id IN (1,2);
+        """)
+        remaining = 1
+        calls = []
+
+        def reserve(notice):
+            nonlocal remaining
+            if not remaining:
+                return False
+            remaining -= 1
+            return True
+
+        def release(notice):
+            nonlocal remaining
+            remaining += 1
+
+        def fake_call(payload, key):
+            self.assertEqual(payload["text"]["format"]["name"], "required_documents")
+            data = json.loads(payload["input"][0]["content"])
+            calls.append(data["notice_no"])
+            if calls == ["N1"]:
+                raise RuntimeError("API unavailable")
+            result = {"covered_attachment_ids": [1, 2] if data["notice_no"] == "N1" else [3, 4],
+                      "issues": [], "items": []}
+            return {"status": "completed", "output": [{"content": [
+                {"type": "output_text", "text": json.dumps(result)},
+            ]}]}
+
+        def process(notice):
+            return process_notice_extraction(self.db, notice, caller=fake_call,
+                                             reserve_document_llm=reserve, release_document_llm=release,
+                                             skip_evaluation=True)
+
+        self.assertEqual(process("N1")["documents"]["status"], "failed")
+        self.assertEqual(remaining, 1)
+        self.assertEqual(process("N2")["documents"]["status"], "review")
+        self.assertEqual(remaining, 0)
+        deferred = process("N1")
+        self.assertEqual(deferred["evaluation"]["status"], "skipped")
+        self.assertEqual(deferred["documents"],
+                         {"status": "deferred", "reason": "document_llm_limit", "rule_saved": 0})
+        self.assertEqual(calls, ["N1", "N2"])
+        self.assertEqual(self.db.execute(
+            "SELECT analysis_status FROM notice_analysis_cache WHERE notice_no='N1'").fetchone()[0], "PENDING")
+        item_id = self.db.execute(
+            "SELECT id FROM required_document_item WHERE notice_no='N1'").fetchone()[0]
+
+        remaining = 1
+        self.assertEqual(process("N1")["documents"]["status"], "review")
+        self.assertEqual(calls, ["N1", "N2", "N1"])
+        self.assertEqual(self.db.execute(
+            "SELECT analysis_status FROM notice_analysis_cache WHERE notice_no='N1'").fetchone()[0], "DONE")
+        self.assertEqual(self.db.execute(
+            "SELECT id FROM required_document_item WHERE notice_no='N1'").fetchall(), [(item_id,)])
+
+    def test_payload_rejected_before_reserving_document_attempt(self):
+        def unexpected_call(*args):
+            self.fail("An oversized request must not reserve or call the API")
+
+        result = process_notice_extraction(self.db, "N1", caller=unexpected_call, max_chars=1,
+                                           reserve_document_llm=unexpected_call, release_document_llm=unexpected_call,
+                                           skip_evaluation=True)
+        self.assertEqual(result["documents"]["status"], "failed")
+        self.assertIn("size limit", result["documents"]["error"])

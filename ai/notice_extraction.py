@@ -152,7 +152,10 @@ def run_documents(db, notice, request, model, max_output_tokens):
             "보완할 조건이 있는 항목만 반환하고, 변경 없는 후보는 반복하지 않는다. "
             "확정 못 한 사항은 issues에 남긴다."
         )
-        response, result = request(payload)
+        requested = request(payload)
+        if requested is None:
+            return {"status": "deferred", "reason": "document_llm_limit", "rule_saved": rule_count}
+        response, result = requested
         llm_documents.validate_output(result, readable)
         if any(item["stage"] != "QUALIFICATION" for item in result["items"]):
             raise ValueError("Fallback returned documents outside the qualification stage")
@@ -174,31 +177,52 @@ def run_documents(db, notice, request, model, max_output_tokens):
 
 
 def process_notice_extraction(db, notice, *, caller=llm_documents.call_openai,
-                              max_chars=300000, max_output_tokens=16000):
+                              max_chars=300000, max_output_tokens=16000,
+                              reserve_document_llm=None, release_document_llm=None,
+                              skip_evaluation=False):
     """Run evaluation fallback, then save rule documents and fill their gaps.
 
     Call with a collected notice and a connection with no active transaction.
+    For a collection run, share reserve_document_llm(notice) and
+    release_document_llm(notice). Reserve returns True to hold a slot.
+    False leaves the notice PENDING. Release returns the slot unless the
+    validated result was successfully saved.
+    Use skip_evaluation when processing documents outside the evaluation budget.
     """
     if db.in_transaction:
         raise ValueError("Commit the collector's evaluation parser results first")
+    if (reserve_document_llm is None) != (release_document_llm is None):
+        raise ValueError("Document LLM reserve and release callbacks must be supplied together")
     load_env()
     model = os.environ.get("OPENAI_MODEL", llm_documents.DEFAULT_MODEL)
 
-    def request(payload):
+    def request(payload, *, reserve=None):
         if len(json.dumps(payload, ensure_ascii=False)) > max_chars:
             raise ValueError("LLM input exceeds the configured size limit")
         key = os.environ.get("OPENAI_API_KEY", "").strip()
         if not key and caller is llm_documents.call_openai:
             raise ValueError("OPENAI_API_KEY is required for LLM fallback")
-        response = caller(payload, key)
+        if reserve is not None and not reserve(notice):
+            return None
+        if reserve is not None and caller is llm_documents.call_openai:
+            response = caller(payload, key, attempts=1)
+        else:
+            response = caller(payload, key)
         return response, llm_documents.parse_response(response)
 
     row_factory = db.row_factory
     db.row_factory = sqlite3.Row
     result = {"notice_no": notice, "evaluation": {"status": "skipped"}}
+    reserved = False
+
+    def reserve_document(notice):
+        nonlocal reserved
+        reserved = reserve_document_llm(notice)
+        return reserved
+
     try:
         try:
-            if llm_evaluation.needs_evaluation_fallback(db, notice):
+            if not skip_evaluation and llm_evaluation.needs_evaluation_fallback(db, notice):
                 mode, sources, rows = llm_evaluation.load_case(db, notice)
                 version = llm_evaluation.source_version(sources, rows)
                 response, draft = request(llm_evaluation.payload_for(
@@ -209,12 +233,17 @@ def process_notice_extraction(db, notice, *, caller=llm_documents.call_openai,
         except (RuntimeError, ValueError, sqlite3.Error, OSError) as error:
             result["evaluation"] = {"status": "failed", "error": str(error)}
         try:
-            result["documents"] = run_documents(db, notice, request, model, max_output_tokens)
+            result["documents"] = run_documents(
+                db, notice, lambda payload: request(
+                    payload, reserve=reserve_document if reserve_document_llm is not None else None),
+                model, max_output_tokens)
         except (RuntimeError, ValueError, sqlite3.Error, OSError) as error:
             result["documents"] = {"status": "failed", "error": str(error)}
         return result
     finally:
         db.row_factory = row_factory
+        if reserved and result.get("documents", {}).get("status") != "review":
+            release_document_llm(notice)
 
 
 def main():

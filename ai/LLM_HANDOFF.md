@@ -12,6 +12,12 @@
 
 제출서류 처리 상태는 `notice_analysis_cache`에 기록한다. `DONE`은 해당 본문 버전의 처리가 끝났다는 뜻이다. 서류 개별 행의 검수 상태는 `verification_status`로 확인한다. 호출·검증에 실패하면 룰 저장분을 유지하고, 공고번호로 재처리할 수 있다.
 
+### 수집 실행당 서류 LLM 한도 연결
+
+수집기는 한 번의 실행에서 같은 `reserve_document_llm(notice_no)`와 `release_document_llm(notice_no)`를 공유한다. 서류 룰 결과를 저장하고 원문·요청 크기·키를 확인한 뒤, API 호출 직전에 자리를 예약한다. 검증된 결과를 DB에 저장했을 때만 1건으로 확정한다. API 오류나 검증·저장 실패 시 자리를 반환한다. 예약할 수 없으면 `documents.status=deferred`, `documents.reason=document_llm_limit`을 돌려주고 룰 결과와 DB의 `PENDING` 상태를 유지한다. 한도를 연결한 OpenAI 요청은 한 번만 시도한다.
+
+이미 수집한 미완료 공고의 서류만 다시 처리할 때는 두 콜백과 `skip_evaluation=True`를 전달한다. 수집기에서 두 콜백을 전달하면 실행당 한도가 적용된다.
+
 ## 입력
 
 | 값 | 의미 |
