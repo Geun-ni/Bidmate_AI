@@ -77,6 +77,15 @@ export async function fetchNotices() {
   return { notices: list.notices.map((row, i) => toNotice(row, details[i])), lastRun: list.last_run };
 }
 
+/** 마감 공고 중 상세(조건·첨부)를 수집한 것만. 상세 없이 기본정보만 있는 공고는 판정할 수 없어 뺀다 (검색으로는 찾을 수 있음).
+ *  except: 이미 가진 공고번호(진행 중 목록) */
+export async function fetchClosedNotices(except = new Set()) {
+  const list = await get("/api/notices?include_closed=1");
+  const rows = list.notices.filter((r) => !except.has(r.notice_no) && r.detail_status === "완료");
+  const details = await mapPool(rows, 8, (row) => fetchNoticeDetail(row.notice_no).catch(() => null));
+  return rows.map((row, i) => (details[i] ? toNotice(row, details[i]) : null)).filter(Boolean);
+}
+
 /** 목록에 없는 공고(마감된 관심공고, 주소로 바로 들어온 공고) 1건 */
 export async function fetchNotice(no) {
   const detail = await fetchNoticeDetail(no);
