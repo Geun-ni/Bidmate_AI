@@ -8,7 +8,8 @@
     python -m backend.collector.analyze_documents --llm           # LLM 보완까지 1건만 (유료, .env OPENAI_API_KEY 필요)
     python -m backend.collector.analyze_documents --llm --llm-limit 3   # LLM 보완 최대 3건
 
---llm 이어도 산식 LLM 은 부르지 않고(skip_evaluation), 제출서류 LLM 은 --llm-limit 건까지만 (나머지는 규칙만, PENDING).
+--llm 이어도 산식 LLM 은 부르지 않고(skip_evaluation), 제출서류 LLM 은 --llm-limit 번까지만 시도한다
+(실패해도 한 번으로 센다. 나머지는 규칙만, PENDING).
 """
 import argparse
 import collections
@@ -16,7 +17,7 @@ import sqlite3
 from datetime import datetime
 
 from ai.notice_extraction import process_notice_extraction
-from backend.collector.collect import DocumentLlmBudget
+from backend.collector.collect import LlmBudget
 from backend.db.init_db import DEFAULT_DB_PATH, init_db
 
 
@@ -48,7 +49,7 @@ def main():
     nos = targets(db, args.notice)
     if args.limit:
         nos = nos[:args.limit]
-    kwargs = ({**DocumentLlmBudget(args.llm_limit).callbacks(), "skip_evaluation": True} if args.llm
+    kwargs = ({"reserve_document_llm": LlmBudget(args.llm_limit).reserve, "skip_evaluation": True} if args.llm
               else {"caller": rule_only})
     stat = collections.Counter()
     for no in nos:

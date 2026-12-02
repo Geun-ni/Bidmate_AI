@@ -487,28 +487,36 @@ def fetch_list(api_key, begin, end):
     return rows, failed
 
 
-DOC_LLM_PER_RUN = 1  # 제출서류 LLM 보완: 수집 실행당 1건 (하루 1회 실행 → 하루 1건)
+LLM_ATTEMPTS_PER_RUN = 1  # 산식·제출서류 LLM 각각 수집 실행당 1회 시도 (하루 1회 실행 → 하루 최대 2회, 이슈 #54)
+PENDING_DOC_CANDIDATES = 20  # 수집 끝 대기 서류 재시도: 자리를 쓸 때까지 마감 가까운 순으로 최대 이만큼 본다
 
 
-class DocumentLlmBudget:
-    """제출서류 LLM 자리 — AI 파트 process_notice_extraction 의 reserve/release 콜백.
-    LLM 호출 직전에 자리를 잡고(reserve), 검증된 결과를 저장하지 못하면 돌려받는다(release).
-    자리가 없으면 그 공고는 규칙 결과만 남고 PENDING → 다음 실행에서 다시 대상"""
+class LlmBudget:
+    """LLM 시도 자리 — AI 파트 process_notice_extraction 의 reserve_evaluation_llm / reserve_document_llm 콜백.
+    유료 호출 직전에 부르면 처음 limit 번만 True. 실패해도 돌려받지 않는다 (같은 실행에서 재시도 없음).
+    자리가 없으면 산식은 deferred, 서류는 규칙 결과만 남고 PENDING → 다음 실행에서 다시 대상"""
 
-    def __init__(self, limit):
-        self.limit, self.held = limit, set()
+    def __init__(self, limit=LLM_ATTEMPTS_PER_RUN):
+        self.limit, self.used = limit, []
 
     def reserve(self, notice_no):
-        if notice_no not in self.held and len(self.held) >= self.limit:
+        if len(self.used) >= self.limit:
             return False
-        self.held.add(notice_no)
+        self.used.append(notice_no)
         return True
 
-    def release(self, notice_no):
-        self.held.discard(notice_no)
+    @property
+    def spent(self):
+        return len(self.used) >= self.limit
 
-    def callbacks(self):
-        return {"reserve_document_llm": self.reserve, "release_document_llm": self.release}
+
+def pending_document_targets(db, limit=PENDING_DOC_CANDIDATES):
+    """제출서류 LLM 을 다시 시도할 공고: 접수 중 + 분석이 PENDING(한도 대기) 또는 FAILED(키 없음·호출 실패 등)
+    + 정정 재수집 대기 아님 → 신청 마감이 가까운 순. 공고문·기준서 본문이 없으면 AI 함수가 호출 전에 거른다"""
+    return [r[0] for r in db.execute("""
+        SELECT n.notice_no FROM bid_notice n JOIN notice_analysis_cache c ON c.notice_no = n.notice_no
+        WHERE c.analysis_status IN ('PENDING', 'FAILED') AND n.attend_req_close_at >= ? AND n.needs_recollect = 0
+        ORDER BY n.attend_req_close_at, n.notice_no LIMIT ?""", (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), limit))]
 
 
 def srm_place_name(basic):
@@ -627,7 +635,8 @@ def main():
     ap.add_argument("--dry-run", action="store_true", help="목록 저장 후 상세 수집 대상만 출력 (SRM 요청 없음)")
     args = ap.parse_args()
     after_evaluation = None
-    doc_budget = DocumentLlmBudget(DOC_LLM_PER_RUN)  # 이번 실행의 제출서류 LLM 자리 (산식 보완 대상과 같이 씀)
+    eval_budget, doc_budget = LlmBudget(), LlmBudget()  # 이번 실행의 산식·서류 LLM 시도 자리 (수집 중·끝 처리가 같이 씀)
+    budgets = {"reserve_evaluation_llm": eval_budget.reserve, "reserve_document_llm": doc_budget.reserve}
     if args.with_llm:
         from ai.llm_evaluation import needs_evaluation_fallback
         from ai.notice_extraction import process_notice_extraction
@@ -636,7 +645,7 @@ def main():
             # 산식 LLM 이 필요한 공고는 여기서 부르지 않고 수집 끝에 1건만 (llm_evaluation_target)
             if needs_evaluation_fallback(db, notice_no):
                 return {"notice_no": notice_no, "evaluation": {"status": "deferred"}}
-            return process_notice_extraction(db, notice_no, **doc_budget.callbacks())
+            return process_notice_extraction(db, notice_no, **budgets)
     conf = MODE_DEFAULTS[args.mode]
     interval = args.interval or conf["interval"]
 
@@ -753,11 +762,24 @@ def main():
                 print("LLM 산식 보완: 대상 없음")
             else:
                 try:
-                    result = process_notice_extraction(db, target, **doc_budget.callbacks())
+                    result = process_notice_extraction(db, target, **budgets)
                 except Exception as exc:
                     db.rollback()
                     result = {"notice_no": target, "error": f"{type(exc).__name__}: {exc}"[:300]}
                 print(f"LLM 산식 보완 (1건): {json.dumps(result, ensure_ascii=False)}")
+            # 서류 자리가 남았으면: 예전 실행에서 한도·실패로 대기한 공고를 마감 가까운 순으로 (자리 쓰면 멈춤)
+            for notice_no in ([] if doc_budget.spent else pending_document_targets(db)):
+                try:
+                    result = process_notice_extraction(db, notice_no, skip_evaluation=True,
+                                                       reserve_document_llm=doc_budget.reserve)
+                except Exception as exc:
+                    db.rollback()
+                    result = {"notice_no": notice_no, "error": f"{type(exc).__name__}: {exc}"[:300]}
+                if doc_budget.spent:
+                    print(f"LLM 서류 보완 (대기 공고 1건): {json.dumps(result, ensure_ascii=False)}")
+                    break
+            else:
+                print("LLM 서류 보완: " + ("이번 실행 자리 사용함" if doc_budget.spent else "LLM 이 필요한 대기 공고 없음"))
     except clients.SrmBlocked as exc:
         reason = f"SRM 차단 의심으로 중단: {exc}"
         print(reason)
