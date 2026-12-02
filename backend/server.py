@@ -11,7 +11,8 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from ai.summary import summarize_notice
 from ai import qna
-from backend import auth, companies_api, favorites, feedback, notices_api, schedule, scoring, uploaded_criteria
+from backend import (auth, companies_api, favorites, feedback, llm_usage_store, notices_api, schedule, scoring,
+                     uploaded_criteria)
 from backend.matching import match_notice
 
 
@@ -150,6 +151,11 @@ window.close();</script>""")
                 return (lambda db, b: feedback.get_feedback(db, user, fid)), True
             case ("PUT", ["api", "admin", "feedback", fid]):          # 처리 상태 {"status": NEW|CHECKED|DONE}
                 return (lambda db, b: feedback.set_status(db, user, fid, b)), True
+            case ("GET", ["api", "llm-usage"]):                       # LLM 호출·토큰·예상 비용 (누구나, ?days=30)
+                return (lambda db, b: llm_usage_store.summary(db, int(q("days") or 30))), False
+            case ("GET", ["api", "llm-usage", "page"]):               # 위 내용을 표 화면으로
+                return (lambda db, b: llm_usage_store.render_html(
+                    llm_usage_store.summary(db, int(q("days") or 30)))), False
             case ("GET", ["api", "auth", "me"]):                     # 로그인 안 했으면 {"user": null}
                 return (lambda db, b: {"user": user}), False
             case ("POST", ["api", "notices", no, "score"]):          # 예상 점수 계산 (저장 안 함)
@@ -266,6 +272,8 @@ window.close();</script>""")
             result = func(db, body)
             if result is None:
                 self.send_json(404, {"error": "찾을 수 없습니다."})
+            elif isinstance(result, str):  # HTML 화면 (LLM 사용량 표)
+                self.send_html(result)
             elif isinstance(result, tuple):  # (파일 이름, CSV 바이트) → 내려받기 (의견 CSV)
                 filename, data = result
                 self.send_response(200)
