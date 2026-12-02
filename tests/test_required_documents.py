@@ -54,3 +54,61 @@ class RequiredDocumentsTest(unittest.TestCase):
             item = docs["items"][0]
             self.assertTrue({"stage", "name", "requirement_type", "source_quote"} <= item.keys())
         self.assertNotEqual(result["evaluation"]["status"], "review")  # LLM 산식 보완은 안 함
+
+
+class DocumentLlmBudgetTest(unittest.TestCase):
+    """수집 실행당 제출서류 LLM 1건: 여러 공고를 처리해도 LLM 은 1번, 나머지는 규칙만 남고 PENDING"""
+
+    def setUp(self):
+        import json
+        from unittest.mock import patch
+        self.json = json
+        self.db = init_db(":memory:")
+        self.addCleanup(self.db.close)
+        self.db.row_factory = sqlite3.Row
+        for n, no in enumerate(("N1", "N2", "N3")):
+            self.db.execute("INSERT INTO bid_notice (notice_no,title,api_raw,first_seen_at,updated_at) "
+                            "VALUES (?,'공고','{}','now','now')", (no,))
+            for k, (kind, body) in enumerate((("CRITERIA", "제출서류는 다음과 같다\n1. 실적증명서 1부\n\n가격 50점"),
+                                              ("NOTICE", "가점 신청 시 특허증 제출서류"))):
+                aid = n * 2 + k + 1
+                self.db.execute("INSERT INTO bid_attachment (id,notice_no,doc_kind,filename,source,download_status,"
+                                "fetched_at,sha256) VALUES (?,?,?,?,'OPEN_API','SUCCESS','now',?)",
+                                (aid, no, kind, kind, f"h{aid}"))
+                self.db.execute("INSERT INTO bid_document_content (attachment_id,read_status,text,read_at,"
+                                "rule_extracted) VALUES (?,'SUCCESS',?,'now',0)", (aid, body))
+        self.db.commit()
+        p = patch("ai.notice_extraction.load_env")
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_one_llm_call_per_run(self):
+        from backend.collector.collect import DocumentLlmBudget
+        calls = []
+
+        def fake_call(payload, key):
+            data = self.json.loads(payload["input"][0]["content"])
+            calls.append(data["notice_no"])
+            ids = [r[0] for r in self.db.execute("SELECT id FROM bid_attachment WHERE notice_no=?",
+                                                 (data["notice_no"],))]
+            result = {"covered_attachment_ids": ids, "issues": [], "items": []}
+            return {"status": "completed", "output": [{"content": [{"type": "output_text",
+                                                                    "text": self.json.dumps(result)}]}]}
+
+        budget = DocumentLlmBudget(1)
+        status = [process_notice_extraction(self.db, no, caller=fake_call, skip_evaluation=True,
+                                            **budget.callbacks())["documents"]["status"]
+                  for no in ("N1", "N2", "N3")]
+        self.assertEqual(calls, ["N1"])
+        self.assertEqual(status, ["review", "deferred", "deferred"])
+        pending = self.db.execute("SELECT notice_no FROM notice_analysis_cache WHERE analysis_status='PENDING' "
+                                  "ORDER BY notice_no").fetchall()
+        self.assertEqual([r[0] for r in pending], ["N2", "N3"])       # 다음 실행에서 다시 대상
+
+    def test_failed_call_gives_slot_back(self):
+        from backend.collector.collect import DocumentLlmBudget
+        budget = DocumentLlmBudget(1)
+        self.assertTrue(budget.reserve("N1"))
+        self.assertFalse(budget.reserve("N2"))
+        budget.release("N1")                                         # 저장 실패 → 자리 반납
+        self.assertTrue(budget.reserve("N2"))

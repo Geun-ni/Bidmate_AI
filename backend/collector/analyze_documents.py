@@ -5,7 +5,10 @@
 
     python -m backend.collector.analyze_documents                 # 진행 중 공고 중 분석 안 끝난 것, 규칙만
     python -m backend.collector.analyze_documents --notice E012608259
-    python -m backend.collector.analyze_documents --llm --limit 5 # LLM 보완까지 (유료, .env OPENAI_API_KEY 필요)
+    python -m backend.collector.analyze_documents --llm           # LLM 보완까지 1건만 (유료, .env OPENAI_API_KEY 필요)
+    python -m backend.collector.analyze_documents --llm --llm-limit 3   # LLM 보완 최대 3건
+
+--llm 이어도 산식 LLM 은 부르지 않고(skip_evaluation), 제출서류 LLM 은 --llm-limit 건까지만 (나머지는 규칙만, PENDING).
 """
 import argparse
 import collections
@@ -13,6 +16,7 @@ import sqlite3
 from datetime import datetime
 
 from ai.notice_extraction import process_notice_extraction
+from backend.collector.collect import DocumentLlmBudget
 from backend.db.init_db import DEFAULT_DB_PATH, init_db
 
 
@@ -35,7 +39,8 @@ def main():
     ap = argparse.ArgumentParser(description="제출서류 분석 일괄 실행")
     ap.add_argument("--db", default=str(DEFAULT_DB_PATH))
     ap.add_argument("--notice", nargs="*", help="이 공고들만 (없으면 진행 중 공고 중 분석 안 끝난 것)")
-    ap.add_argument("--llm", action="store_true", help="LLM 보완까지 (유료). 없으면 규칙만")
+    ap.add_argument("--llm", action="store_true", help="제출서류 LLM 보완까지 (유료). 없으면 규칙만")
+    ap.add_argument("--llm-limit", type=int, default=1, help="--llm 일 때 LLM 보완 최대 건수 (기본 1)")
     ap.add_argument("--limit", type=int, default=0, help="최대 처리 건수 (0 이면 전부)")
     args = ap.parse_args()
     db = init_db(args.db)
@@ -43,7 +48,8 @@ def main():
     nos = targets(db, args.notice)
     if args.limit:
         nos = nos[:args.limit]
-    kwargs = {} if args.llm else {"caller": rule_only}
+    kwargs = ({**DocumentLlmBudget(args.llm_limit).callbacks(), "skip_evaluation": True} if args.llm
+              else {"caller": rule_only})
     stat = collections.Counter()
     for no in nos:
         result = process_notice_extraction(db, no, **kwargs)

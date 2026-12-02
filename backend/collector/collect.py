@@ -487,6 +487,30 @@ def fetch_list(api_key, begin, end):
     return rows, failed
 
 
+DOC_LLM_PER_RUN = 1  # 제출서류 LLM 보완: 수집 실행당 1건 (하루 1회 실행 → 하루 1건)
+
+
+class DocumentLlmBudget:
+    """제출서류 LLM 자리 — AI 파트 process_notice_extraction 의 reserve/release 콜백.
+    LLM 호출 직전에 자리를 잡고(reserve), 검증된 결과를 저장하지 못하면 돌려받는다(release).
+    자리가 없으면 그 공고는 규칙 결과만 남고 PENDING → 다음 실행에서 다시 대상"""
+
+    def __init__(self, limit):
+        self.limit, self.held = limit, set()
+
+    def reserve(self, notice_no):
+        if notice_no not in self.held and len(self.held) >= self.limit:
+            return False
+        self.held.add(notice_no)
+        return True
+
+    def release(self, notice_no):
+        self.held.discard(notice_no)
+
+    def callbacks(self):
+        return {"reserve_document_llm": self.reserve, "release_document_llm": self.release}
+
+
 def srm_place_name(basic):
     """SRM 상세 → 공식 API placeName 모양 ('경기본부' + '기획관리실' → '경기본부 기획관리실', '경영지원처'+'경영지원처' → '경영지원처').
     공식 API 값이 있는 공고 10건으로 같은 값인지 확인함 (2026-11-26)"""
@@ -603,6 +627,7 @@ def main():
     ap.add_argument("--dry-run", action="store_true", help="목록 저장 후 상세 수집 대상만 출력 (SRM 요청 없음)")
     args = ap.parse_args()
     after_evaluation = None
+    doc_budget = DocumentLlmBudget(DOC_LLM_PER_RUN)  # 이번 실행의 제출서류 LLM 자리 (산식 보완 대상과 같이 씀)
     if args.with_llm:
         from ai.llm_evaluation import needs_evaluation_fallback
         from ai.notice_extraction import process_notice_extraction
@@ -611,7 +636,7 @@ def main():
             # 산식 LLM 이 필요한 공고는 여기서 부르지 않고 수집 끝에 1건만 (llm_evaluation_target)
             if needs_evaluation_fallback(db, notice_no):
                 return {"notice_no": notice_no, "evaluation": {"status": "deferred"}}
-            return process_notice_extraction(db, notice_no)
+            return process_notice_extraction(db, notice_no, **doc_budget.callbacks())
     conf = MODE_DEFAULTS[args.mode]
     interval = args.interval or conf["interval"]
 
@@ -728,7 +753,7 @@ def main():
                 print("LLM 산식 보완: 대상 없음")
             else:
                 try:
-                    result = process_notice_extraction(db, target)
+                    result = process_notice_extraction(db, target, **doc_budget.callbacks())
                 except Exception as exc:
                     db.rollback()
                     result = {"notice_no": target, "error": f"{type(exc).__name__}: {exc}"[:300]}
