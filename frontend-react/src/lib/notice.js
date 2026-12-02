@@ -7,6 +7,24 @@ export function nextDeadline(notice, now = new Date()) {
 }
 
 /**
+ * 관심공고 따라가기용: 다음에 올 일정 (참가신청 마감 → 투찰 마감 → 개찰).
+ * → { key, label, iso, done }. 일정이 모두 지났으면 done=true, iso=마지막 일정.
+ */
+const TRACK = [
+  { key: "applyEnd", label: "신청 마감" },
+  { key: "bidEnd", label: "투찰 마감" },
+  { key: "opening", label: "개찰" },
+];
+export function trackStage(notice, now = new Date()) {
+  const s = notice.schedule ?? {};
+  const known = TRACK.filter((t) => s[t.key]);
+  const next = known.find((t) => new Date(s[t.key]) > now);
+  if (next) return { key: next.key, label: next.label, iso: s[next.key], done: false };
+  const last = known[known.length - 1];
+  return { key: last?.key ?? null, label: last ? `${last.label} 끝남` : "일정 없음", iso: last ? s[last.key] : null, done: true };
+}
+
+/**
  * 입찰 진행 단계 (날짜가 정해진 3단계만): 0 참가신청 마감, 1 투찰 마감, 2 개찰.
  * 적격심사 서류 기한은 통보일부터 'N일 이상'으로 정해져 날짜를 알 수 없어 단계에 넣지 않는다.
  */
