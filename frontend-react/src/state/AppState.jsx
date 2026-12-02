@@ -66,6 +66,10 @@ export function AppStateProvider({ children }) {
   // 관심공고 (로그인 사용자별, 서버 저장)
   const [favoriteRows, setFavoriteRows] = useState([]);
   const [extraNotices, setExtraNotices] = useState([]); // 진행 중 목록에 없는 관심공고 (마감 등)
+  // '마감건 포함'을 처음 켤 때 받는 마감 공고. null=아직 안 받음
+  const [closedNotices, setClosedNotices] = useState(null);
+  const [closedLoading, setClosedLoading] = useState(false);
+  const closedRequested = useRef(false);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -257,10 +261,25 @@ export function AppStateProvider({ children }) {
   );
 
   /* 업체 기준 판정을 붙인 공고 */
-  const notices = useMemo(
-    () => [...baseNotices, ...extraNotices].map((n) => ({ ...n, judgment: judge(n, company) })),
-    [baseNotices, extraNotices, company],
-  );
+  const loadClosedNotices = useCallback(() => {
+    if (closedRequested.current || loading) return;
+    closedRequested.current = true;
+    setClosedLoading(true);
+    api
+      .fetchClosedNotices(new Set(baseNotices.map((n) => n.id)))
+      .then(setClosedNotices)
+      .catch(() => {
+        closedRequested.current = false; // 실패하면 다음에 다시 시도
+      })
+      .finally(() => setClosedLoading(false));
+  }, [baseNotices, loading]);
+
+  const notices = useMemo(() => {
+    const seen = new Set();
+    return [...baseNotices, ...extraNotices, ...(closedNotices ?? [])]
+      .filter((n) => !seen.has(n.id) && seen.add(n.id))
+      .map((n) => ({ ...n, judgment: judge(n, company) }));
+  }, [baseNotices, extraNotices, closedNotices, company]);
   const withJudgment = useCallback((n) => (n ? { ...n, judgment: judge(n, company) } : n), [company]);
 
   const value = useMemo(
@@ -271,9 +290,9 @@ export function AppStateProvider({ children }) {
       company, companies, joinRequests, companyLoading, refreshCompany, selectCompany,
       favorites, toggleFavorite, isFavorite: (id) => favorites.includes(id),
       docStatuses, setDocStatus,
-      notices, lastRun, loading, error, reload, withJudgment,
+      notices, lastRun, loading, error, reload, withJudgment, loadClosedNotices, closedLoading,
     }),
-    [theme, setTheme, fontSize, setFontSize, user, signIn, signUp, signOut, requireLogin, startTestMode, saveTestCompany, testMode, company, companies, joinRequests, companyLoading, refreshCompany, selectCompany, favorites, toggleFavorite, docStatuses, setDocStatus, notices, lastRun, loading, error, reload, withJudgment],
+    [theme, setTheme, fontSize, setFontSize, user, signIn, signUp, signOut, requireLogin, startTestMode, saveTestCompany, testMode, company, companies, joinRequests, companyLoading, refreshCompany, selectCompany, favorites, toggleFavorite, docStatuses, setDocStatus, notices, lastRun, loading, error, reload, withJudgment, loadClosedNotices, closedLoading],
   );
 
   return <AppState.Provider value={value}>{children}</AppState.Provider>;
