@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from ai import llm_documents, llm_evaluation, rule_documents
 from ai.document_staging import ITEM_FIELDS, digest
 from ai.env import load_env
+from ai.llm_usage import event
 from backend.db.init_db import DEFAULT_DB_PATH, init_db
 
 
@@ -139,6 +140,8 @@ def run_documents(db, notice, request, model, max_output_tokens):
                             "PENDING" if gaps or not complete_source else "DONE")
     if complete_source and not gaps:
         return {"status": "rule_only", "rule_saved": rule_count}
+    response = None
+    phase = "preflight"
     try:
         if not complete_source:
             raise ValueError("Readable notice and criteria are required before document fallback")
@@ -156,9 +159,13 @@ def run_documents(db, notice, request, model, max_output_tokens):
         if requested is None:
             return {"status": "deferred", "reason": "document_llm_limit", "rule_saved": rule_count}
         response, result = requested
+        phase = "validation"
         llm_documents.validate_output(result, readable)
         if any(item["stage"] != "QUALIFICATION" for item in result["items"]):
             raise ValueError("Fallback returned documents outside the qualification stage")
+        if not result["items"] and result["issues"]:
+            raise ValueError("Document fallback reported unresolved issues without any items")
+        phase = "save"
         with save_transaction(db):
             if document_version(load_sources(db, notice)) != version:
                 raise ValueError("Document source changed during LLM extraction")
@@ -167,32 +174,33 @@ def run_documents(db, notice, request, model, max_output_tokens):
             saved = upsert_documents(db, notice, readable, result["items"], "LLM")
             set_document_status(db, notice, version, "DONE")
     except (RuntimeError, ValueError, sqlite3.Error, OSError):
+        if phase in ("validation", "save"):
+            event("llm_" + phase + "_failed", "required_documents", notice_no=notice, response=response)
         with save_transaction(db):
             if (document_version(load_sources(db, notice)) == version
                     and not documents_done(db, notice, version)):
                 set_document_status(db, notice, version, "FAILED")
         raise
+    event("llm_saved", "required_documents", notice_no=notice, response=response, rows=saved)
     return {"status": "review", "rule_saved": rule_count, "llm_saved": saved,
             "issues": result["issues"], "usage": response.get("usage")}
 
 
 def process_notice_extraction(db, notice, *, caller=llm_documents.call_openai,
                               max_chars=300000, max_output_tokens=16000,
-                              reserve_document_llm=None, release_document_llm=None,
+                              reserve_document_llm=None, reserve_evaluation_llm=None,
                               skip_evaluation=False):
     """Run evaluation fallback, then save rule documents and fill their gaps.
 
     Call with a collected notice and a connection with no active transaction.
-    For a collection run, share reserve_document_llm(notice) and
-    release_document_llm(notice). Reserve returns True to hold a slot.
-    False leaves the notice PENDING. Release returns the slot unless the
-    validated result was successfully saved.
+    Share each task's reservation callback across the collection run.
+    Each callback returns True once, immediately before a paid attempt.
+    A failed call still consumes the reservation. A deferred document
+    keeps its saved rule results and PENDING status.
     Use skip_evaluation when processing documents outside the evaluation budget.
     """
     if db.in_transaction:
         raise ValueError("Commit the collector's evaluation parser results first")
-    if (reserve_document_llm is None) != (release_document_llm is None):
-        raise ValueError("Document LLM reserve and release callbacks must be supplied together")
     load_env()
     model = os.environ.get("OPENAI_MODEL", llm_documents.DEFAULT_MODEL)
 
@@ -204,46 +212,54 @@ def process_notice_extraction(db, notice, *, caller=llm_documents.call_openai,
             raise ValueError("OPENAI_API_KEY is required for LLM fallback")
         if reserve is not None and not reserve(notice):
             return None
-        if reserve is not None and caller is llm_documents.call_openai:
+        if caller is llm_documents.call_openai:
             response = caller(payload, key, attempts=1)
         else:
             response = caller(payload, key)
-        return response, llm_documents.parse_response(response)
+        try:
+            return response, llm_documents.parse_response(response)
+        except (ValueError, TypeError, AttributeError, KeyError):
+            event("llm_validation_failed", payload["text"]["format"]["name"],
+                  notice_no=notice, response=response)
+            raise ValueError("LLM response could not be parsed") from None
 
     row_factory = db.row_factory
     db.row_factory = sqlite3.Row
     result = {"notice_no": notice, "evaluation": {"status": "skipped"}}
-    reserved = False
-
-    def reserve_document(notice):
-        nonlocal reserved
-        reserved = reserve_document_llm(notice)
-        return reserved
-
     try:
+        phase = None
+        response = None
         try:
             if not skip_evaluation and llm_evaluation.needs_evaluation_fallback(db, notice):
                 mode, sources, rows = llm_evaluation.load_case(db, notice)
                 version = llm_evaluation.source_version(sources, rows)
-                response, draft = request(llm_evaluation.payload_for(
-                    notice, mode, sources, rows, model, max_output_tokens))
-                llm_evaluation.apply(db, notice, version, mode, draft)
-                result["evaluation"] = {"status": "review", "saved": len(draft["rows"]),
-                                        "issues": draft["issues"], "usage": response.get("usage")}
+                requested = request(llm_evaluation.payload_for(
+                    notice, mode, sources, rows, model, max_output_tokens,
+                    presumed_price=llm_evaluation.notice_price(db, notice)), reserve=reserve_evaluation_llm)
+                if requested is None:
+                    result["evaluation"] = {"status": "deferred", "reason": "evaluation_llm_limit"}
+                else:
+                    response, draft = requested
+                    phase = "validation"
+                    llm_evaluation.validate(draft, mode, sources, rows, llm_evaluation.notice_price(db, notice))
+                    phase = "save"
+                    llm_evaluation.apply(db, notice, version, mode, draft)
+                    event("llm_saved", "evaluation_rules", notice_no=notice, response=response, rows=len(draft["rows"]))
+                    result["evaluation"] = {"status": "review", "saved": len(draft["rows"]),
+                                            "issues": draft["issues"], "usage": response.get("usage")}
         except (RuntimeError, ValueError, sqlite3.Error, OSError) as error:
+            if phase:
+                event("llm_" + phase + "_failed", "evaluation_rules", notice_no=notice, response=response)
             result["evaluation"] = {"status": "failed", "error": str(error)}
         try:
             result["documents"] = run_documents(
-                db, notice, lambda payload: request(
-                    payload, reserve=reserve_document if reserve_document_llm is not None else None),
+                db, notice, lambda payload: request(payload, reserve=reserve_document_llm),
                 model, max_output_tokens)
         except (RuntimeError, ValueError, sqlite3.Error, OSError) as error:
             result["documents"] = {"status": "failed", "error": str(error)}
         return result
     finally:
         db.row_factory = row_factory
-        if reserved and result.get("documents", {}).get("status") != "review":
-            release_document_llm(notice)
 
 
 def main():

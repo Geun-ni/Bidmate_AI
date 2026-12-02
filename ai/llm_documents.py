@@ -86,6 +86,9 @@ def request_payload(notice, sources, model, max_output_tokens, rule_candidates=N
 
 
 def call_openai(payload, api_key, attempts=3, timeout=180):
+    from ai.llm_usage import event
+
+    task = payload.get("text", {}).get("format", {}).get("name", "openai")
     request = Request(
         "https://api.openai.com/v1/responses",
         data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
@@ -93,17 +96,26 @@ def call_openai(payload, api_key, attempts=3, timeout=180):
         method="POST",
     )
     for attempt in range(attempts):
+        meta = {"payload": payload, "attempt": attempt + 1}
+        event("llm_api_attempt", task, **meta)
         try:
             with urlopen(request, timeout=timeout) as response:
-                return json.load(response)
+                result = json.load(response)
+                event("llm_api_response", task, response=result, **meta)
+                return result
         except HTTPError as error:
             # Avoid printing remote response bodies or credentials.
+            event("llm_api_error", task, http_status=error.code, **meta)
             if error.code not in (429, 500, 502, 503, 504) or attempt == attempts - 1:
                 raise RuntimeError(f"OpenAI HTTP {error.code}") from None
             time.sleep(2 ** attempt)
-        except (URLError, TimeoutError):
+        except (URLError, TimeoutError, OSError):
             # Ambiguous network failures may have been billed; do not auto-repeat.
+            event("llm_api_error", task, error_type="connection", **meta)
             raise RuntimeError("OpenAI connection failed; inspect before retrying") from None
+        except (ValueError, UnicodeError):
+            event("llm_api_error", task, error_type="invalid_json", **meta)
+            raise RuntimeError("OpenAI response was not valid JSON") from None
 
 
 def parse_response(response):
@@ -160,6 +172,14 @@ def normalize_name(name):
     return re.sub(r"[\s·ㆍ]", "", name).casefold()
 
 
+CONDITION_CUE = re.compile(r"경우|해당|때에는|필요시|신청시|제출시|에한하|에따라|이라면|면제|생략|불요|제출하지")
+EXEMPTION_CUE = re.compile(r"면제|생략|제출불요|제출하지아니|제출하지않|제출할필요없")
+ALTERNATIVE_CUE = re.compile(r"또는|택1|대신|갈음|대체")
+LIMITED_CUE = re.compile(r"경우에만|에한하여|해당자만|필요시|신청시")
+MANDATORY_CUE = re.compile(r"반드시제출|필수제출|제출하여야|제출해야")
+OPTIONAL_CUE = re.compile(r"선택제출|선택적으로제출|제출할수있")
+
+
 def validate_output(result, sources):
     if not isinstance(result, dict) or set(result) != set(OUTPUT_SCHEMA["required"]):
         raise ValueError("Invalid extraction object")
@@ -176,6 +196,7 @@ def validate_output(result, sources):
     if not isinstance(result["items"], list):
         raise ValueError("items must be an array")
     seen = set()
+    groups = {}
     for item in result["items"]:
         if not isinstance(item, dict) or set(item) != set(ITEM_PROPERTIES):
             raise ValueError("Invalid item fields")
@@ -202,15 +223,31 @@ def validate_output(result, sources):
             raise ValueError("Unknown source attachment")
         if item["source_quote"] not in source_map[attachment]["content"]:
             raise ValueError("Source quote does not occur in original")
+        quote = normalize_name(item["source_quote"])
+        note = normalize_name(item["condition_note"] or "")
+        if item["requirement_type"] == "CONDITIONAL" and not CONDITION_CUE.search(quote):
+            raise ValueError("Conditional document quote must include the condition")
+        if EXEMPTION_CUE.search(quote) and (item["requirement_type"] != "CONDITIONAL"
+                                            or not EXEMPTION_CUE.search(note)):
+            raise ValueError("Document exemption must be preserved in the condition")
+        if item["requirement_type"] == "REQUIRED" and (LIMITED_CUE.search(quote) or OPTIONAL_CUE.search(quote)):
+            raise ValueError("Conditional or optional wording cannot be saved as unconditional")
+        if item["requirement_type"] == "OPTIONAL" and MANDATORY_CUE.search(quote) and not OPTIONAL_CUE.search(quote):
+            raise ValueError("Mandatory wording cannot be saved as optional")
         key = (item["stage"], normalize_name(item["name"]), item["condition_note"],
                item["validity_note"], item["alternative_group"])
         if key in seen:
             raise ValueError("Duplicate document item")
         seen.add(key)
-    groups = Counter(item["alternative_group"] for item in result["items"]
-                     if item["alternative_group"])
-    if any(count < 2 for count in groups.values()):
-        raise ValueError("An alternative group needs at least two items")
+        if item["alternative_group"]:
+            group_key = (item["stage"], item["submit_to"], item["alternative_group"])
+            groups.setdefault(group_key, []).append((normalize_name(item["name"]), quote))
+    for group in groups.values():
+        names = {name for name, _ in group}
+        if len(names) < 2:
+            raise ValueError("An alternative group needs at least two distinct items")
+        if not any(ALTERNATIVE_CUE.search(quote) and all(name in quote for name in names) for _, quote in group):
+            raise ValueError("Alternative documents require a shared quote showing the alternatives")
 
 
 def stage_output(connection, notice, version, sources, result, provenance):

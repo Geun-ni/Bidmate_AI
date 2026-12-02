@@ -77,7 +77,7 @@ class NoticeExtractionTest(unittest.TestCase):
 
         result = process_notice_extraction(self.db, "N1", caller=fail_if_called,
                                            reserve_document_llm=fail_if_called,
-                                           release_document_llm=fail_if_called)
+                                           reserve_evaluation_llm=fail_if_called)
         self.assertEqual(result["evaluation"]["status"], "skipped")
         self.assertEqual(result["documents"]["status"], "rule_only")
         self.assertEqual(len(self.document_rows()), 1)
@@ -94,7 +94,7 @@ class NoticeExtractionTest(unittest.TestCase):
         process_notice_extraction(self.db, "N1", caller=unavailable)
         self.assertEqual(self.db.execute("SELECT id FROM required_document_item").fetchall(), [(item_id,)])
 
-    def test_failed_attempt_releases_slot_and_success_consumes_it(self):
+    def test_failed_attempts_consume_separate_run_slots(self):
         self.db.executescript("""
             INSERT INTO bid_notice(notice_no,title,api_raw,first_seen_at,updated_at)
             VALUES ('N2','공고2','{}','now','now');
@@ -105,65 +105,59 @@ class NoticeExtractionTest(unittest.TestCase):
             SELECT attachment_id+2,read_status,text,read_at,rule_extracted
             FROM bid_document_content WHERE attachment_id IN (1,2);
         """)
-        remaining = 1
+        remaining = {"evaluation_rules": 1, "required_documents": 1}
         calls = []
 
-        def reserve(notice):
-            nonlocal remaining
-            if not remaining:
+        def reserve(task):
+            if not remaining[task]:
                 return False
-            remaining -= 1
+            remaining[task] -= 1
             return True
 
-        def release(notice):
-            nonlocal remaining
-            remaining += 1
-
         def fake_call(payload, key):
-            self.assertEqual(payload["text"]["format"]["name"], "required_documents")
+            task = payload["text"]["format"]["name"]
             data = json.loads(payload["input"][0]["content"])
-            calls.append(data["notice_no"])
-            if calls == ["N1"]:
+            calls.append((data["notice_no"], task))
+            if data["notice_no"] == "N1":
                 raise RuntimeError("API unavailable")
-            result = {"covered_attachment_ids": [1, 2] if data["notice_no"] == "N1" else [3, 4],
-                      "issues": [], "items": []}
+            result = {"covered_attachment_ids": [3, 4], "issues": [], "items": []}
             return {"status": "completed", "output": [{"content": [
                 {"type": "output_text", "text": json.dumps(result)},
             ]}]}
 
-        def process(notice):
+        def process(notice, *, skip_evaluation=False):
             return process_notice_extraction(self.db, notice, caller=fake_call,
-                                             reserve_document_llm=reserve, release_document_llm=release,
-                                             skip_evaluation=True)
+                                             reserve_document_llm=lambda _: reserve("required_documents"),
+                                             reserve_evaluation_llm=lambda _: reserve("evaluation_rules"),
+                                             skip_evaluation=skip_evaluation)
 
-        self.assertEqual(process("N1")["documents"]["status"], "failed")
-        self.assertEqual(remaining, 1)
-        self.assertEqual(process("N2")["documents"]["status"], "review")
-        self.assertEqual(remaining, 0)
-        deferred = process("N1")
-        self.assertEqual(deferred["evaluation"]["status"], "skipped")
+        first = process("N1")
+        self.assertEqual(first["evaluation"]["status"], "failed")
+        self.assertEqual(first["documents"]["status"], "failed")
+        deferred = process("N2")
+        self.assertEqual(deferred["evaluation"], {"status": "deferred", "reason": "evaluation_llm_limit"})
         self.assertEqual(deferred["documents"],
-                         {"status": "deferred", "reason": "document_llm_limit", "rule_saved": 0})
-        self.assertEqual(calls, ["N1", "N2"])
+                         {"status": "deferred", "reason": "document_llm_limit", "rule_saved": 1})
+        self.assertEqual(calls, [("N1", "evaluation_rules"), ("N1", "required_documents")])
         self.assertEqual(self.db.execute(
-            "SELECT analysis_status FROM notice_analysis_cache WHERE notice_no='N1'").fetchone()[0], "PENDING")
+            "SELECT analysis_status FROM notice_analysis_cache WHERE notice_no='N2'").fetchone()[0], "PENDING")
         item_id = self.db.execute(
-            "SELECT id FROM required_document_item WHERE notice_no='N1'").fetchone()[0]
+            "SELECT id FROM required_document_item WHERE notice_no='N2'").fetchone()[0]
 
-        remaining = 1
-        self.assertEqual(process("N1")["documents"]["status"], "review")
-        self.assertEqual(calls, ["N1", "N2", "N1"])
+        remaining["required_documents"] = 1
+        self.assertEqual(process("N2", skip_evaluation=True)["documents"]["status"], "review")
+        self.assertEqual(calls[-1], ("N2", "required_documents"))
         self.assertEqual(self.db.execute(
-            "SELECT analysis_status FROM notice_analysis_cache WHERE notice_no='N1'").fetchone()[0], "DONE")
+            "SELECT analysis_status FROM notice_analysis_cache WHERE notice_no='N2'").fetchone()[0], "DONE")
         self.assertEqual(self.db.execute(
-            "SELECT id FROM required_document_item WHERE notice_no='N1'").fetchall(), [(item_id,)])
+            "SELECT id FROM required_document_item WHERE notice_no='N2'").fetchall(), [(item_id,)])
 
     def test_payload_rejected_before_reserving_document_attempt(self):
         def unexpected_call(*args):
             self.fail("An oversized request must not reserve or call the API")
 
         result = process_notice_extraction(self.db, "N1", caller=unexpected_call, max_chars=1,
-                                           reserve_document_llm=unexpected_call, release_document_llm=unexpected_call,
+                                           reserve_document_llm=unexpected_call,
                                            skip_evaluation=True)
         self.assertEqual(result["documents"]["status"], "failed")
         self.assertIn("size limit", result["documents"]["error"])

@@ -2,6 +2,7 @@
 
 import sqlite3
 import unittest
+import json
 
 from ai.llm_evaluation import apply, load_case, source_version, validate
 
@@ -10,6 +11,8 @@ def database():
     db = sqlite3.connect(":memory:")
     db.row_factory = sqlite3.Row
     db.executescript("""
+        CREATE TABLE bid_notice(notice_no TEXT PRIMARY KEY, presumed_price INTEGER);
+        INSERT INTO bid_notice VALUES ('N1', 1000000000);
         CREATE TABLE bid_attachment(id INTEGER PRIMARY KEY, notice_no TEXT, filename TEXT,
             doc_kind TEXT, sha256 TEXT);
         CREATE TABLE bid_document_content(attachment_id INTEGER PRIMARY KEY, read_status TEXT,
@@ -74,6 +77,27 @@ class EvaluationLLMTest(unittest.TestCase):
         _, sources, existing = load_case(db, "N1")
         with self.assertRaisesRegex(ValueError, "Source quote"):
             validate({"issues": [], "rows": [row(source_quote="없는 근거")]}, "FULL", sources, existing)
+
+    def test_explicit_total_and_price_boundary_are_checked(self):
+        db = database()
+        self.addCleanup(db.close)
+        quote = "총 배점: 100점\n가격 50점"
+        band_quote = "추정가격 10억원 미만"
+        db.execute("UPDATE bid_document_content SET text=?", (quote + "\n실적 50점\n" + band_quote,))
+        mode, sources, existing = load_case(db, "N1")
+        price = row(source_quote=quote)
+        performance = row(category="PERFORMANCE", item_name="실적", source_quote="실적 50점")
+        validate({"issues": [], "rows": [price, performance]}, mode, sources, existing)
+        with self.assertRaisesRegex(ValueError, "stated total"):
+            validate({"issues": [], "rows": [price, {**performance, "max_score": 45}]},
+                     mode, sources, existing)
+        band = {"max_krw": 1000000000, "max_inclusive": False, "source_quote": band_quote}
+        with self.assertRaisesRegex(ValueError, "outside"):
+            validate({"issues": [], "rows": [{**price, "parameters": json.dumps({"price_band": band})}, performance]},
+                     mode, sources, existing, 1000000000)
+        with self.assertRaisesRegex(ValueError, "quoted text"):
+            validate({"issues": [], "rows": [{**price, "rounding_mode": "ROUND", "rounding_digits": 2}, performance]},
+                     mode, sources, existing)
 
 
 if __name__ == "__main__":
