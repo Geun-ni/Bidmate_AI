@@ -3,9 +3,12 @@
 import argparse
 import hashlib
 import json
+import math
 import os
+import re
 import sqlite3
 from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 
 from ai.env import load_env
@@ -38,6 +41,7 @@ SCHEMA = {"type": "object", "additionalProperties": False, "required": ["issues"
                          "rows": {"type": "array", "items": {"type": "object",
                                   "additionalProperties": False, "required": list(ROW_FIELDS),
                                   "properties": ROW_FIELDS}}}}
+PRICE_BOUND = re.compile(r"추정\s*가격\s*(?:이|은|:)?\s*([0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?)\s*(억|만)?\s*원\s*(이상|초과|이하|미만)")
 
 
 def source_version(sources, rows=()):
@@ -85,7 +89,12 @@ def load_case(db, notice):
     return mode, sources, rows
 
 
-def payload_for(notice, mode, sources, rows, model, max_output_tokens):
+def notice_price(db, notice):
+    row = db.execute("SELECT presumed_price FROM bid_notice WHERE notice_no=?", (notice,)).fetchone()
+    return row[0] if row else None
+
+
+def payload_for(notice, mode, sources, rows, model, max_output_tokens, *, presumed_price=None):
     if mode == "FULL":
         selected = [dict(attachment_id=s["attachment_id"], filename=s["filename"],
                          doc_kind=s["doc_kind"], content=s["content"]) for s in sources
@@ -110,7 +119,7 @@ def payload_for(notice, mode, sources, rows, model, max_output_tokens):
                                      doc_kind=source["doc_kind"], content="\n[...]\n".join(spans)))
         if not selected:
             raise ValueError("REVIEW source quote not found; inspect original before LLM")
-    inputs = {"notice_no": notice, "mode": mode, "sources": selected,
+    inputs = {"notice_no": notice, "mode": mode, "sources": selected, "presumed_price_krw": presumed_price,
               "existing_rows": [{key: r[key] for key in ("id", "position", "parent_id", "category",
                   "item_name", "rule_type", "max_score", "formula", "source_location",
                   "source_quote", "verification_status")} for r in rows],
@@ -123,7 +132,53 @@ def payload_for(notice, mode, sources, rows, model, max_output_tokens):
                                 "strict": True, "schema": SCHEMA}}}
 
 
-def validate(result, mode, sources, existing):
+def validate_price_band(band, source, price):
+    if not isinstance(band, dict):
+        raise ValueError("Invalid price band")
+    quote = band.get("source_quote")
+    if not isinstance(quote, str) or not quote.strip() or quote not in source:
+        raise ValueError("Price band requires a quote from the source")
+    bounds = [band.get("min_krw"), band.get("max_krw")]
+    if all(bound is None for bound in bounds):
+        raise ValueError("Price band requires a bound")
+    for bound, key in zip(bounds, ("min_inclusive", "max_inclusive")):
+        if bound is not None and (type(bound) is not int or bound < 0 or type(band.get(key)) is not bool):
+            raise ValueError("Price band requires won amounts and explicit boundary inclusivity")
+    lo, hi = bounds
+    matches = PRICE_BOUND.findall(quote)
+    if len(matches) == 1:
+        value, unit, relation = matches[0]
+        amount = Decimal(value.replace(",", "")) * {"억": 100000000, "만": 10000, "": 1}[unit]
+        key = "min" if relation in ("이상", "초과") else "max"
+        if band.get(f"{key}_krw") != amount or band.get(f"{key}_inclusive") != (relation in ("이상", "이하")):
+            raise ValueError("Price band does not match the quoted amount or boundary")
+    if lo is not None and hi is not None and (
+            lo > hi or (lo == hi and not (band["min_inclusive"] and band["max_inclusive"]))):
+        raise ValueError("Price band has an empty range")
+    if price is not None and (
+            (lo is not None and (price < lo or (price == lo and not band["min_inclusive"]))) or
+            (hi is not None and (price > hi or (price == hi and not band["max_inclusive"])))):
+        raise ValueError("Evaluation rule is outside the notice's estimated price range")
+
+
+def validate_totals(rows):
+    for position, row in enumerate(rows, 1):
+        children = [child for child in rows if child["parent_position"] == position
+                    and child["category"] not in ("BONUS", "PENALTY", "PASS_SCORE")]
+        cap = row["max_score"]
+        if row["rule_type"] == "GROUP" and cap is not None and any(
+                child["max_score"] is not None and child["max_score"] > cap for child in children):
+            raise ValueError("An evaluation item exceeds its parent score cap")
+    roots = [row for row in rows if row["parent_position"] is None
+             and row["category"] not in ("BONUS", "PENALTY", "PASS_SCORE")]
+    totals = {float(value) for row in roots for value in re.findall(
+        r"(?m)^\s*(?:총\s*배점|총\s*합계)\s*[:|]?\s*(\d+(?:\.\d+)?)\s*점", row["source_quote"])}
+    if len(totals) == 1 and len(roots) > 1 and all(row["max_score"] is not None for row in roots):
+        if not math.isclose(sum(row["max_score"] for row in roots), totals.pop(), abs_tol=1e-6):
+            raise ValueError("Extracted scores do not match the stated total")
+
+
+def validate(result, mode, sources, existing, presumed_price=None):
     if not isinstance(result, dict) or set(result) != {"issues", "rows"}:
         raise ValueError("Invalid LLM result")
     if not isinstance(result["issues"], list) or any(not isinstance(x, str) for x in result["issues"]):
@@ -131,7 +186,7 @@ def validate(result, mode, sources, existing):
     if not isinstance(result["rows"], list):
         raise ValueError("Invalid rows")
     source_map = {s["attachment_id"]: s for s in sources}
-    review_ids = {r["id"] for r in existing
+    review_rows = {r["id"]: r for r in existing
                   if r["updated_by"] == "PARSER" and r["verification_status"] == "REVIEW"}
     seen = set()
     for position, row in enumerate(result["rows"], 1):
@@ -139,33 +194,64 @@ def validate(result, mode, sources, existing):
             raise ValueError("Invalid row fields")
         if row["category"] not in CATEGORIES or row["rule_type"] not in TYPES:
             raise ValueError("Unknown evaluation type")
-        if not row["item_name"].strip() or not row["source_quote"].strip() or not row["source_location"].strip():
+        if any(not isinstance(row[field], str) or not row[field].strip()
+               for field in ("item_name", "source_quote", "source_location")):
             raise ValueError("Name and source evidence required")
+        if type(row["attachment_id"]) is not int:
+            raise ValueError("Invalid source attachment")
         source = source_map.get(row["attachment_id"])
         if not source or source["read_status"] != "SUCCESS" or row["source_quote"] not in source["content"]:
             raise ValueError("Source quote is not in the original document")
         if row["verification_status"] not in ("UNVERIFIED", "REVIEW"):
             raise ValueError("LLM cannot verify its own result")
-        if row["rule_type"] == "FORMULA" and not row["formula"]:
+        if row["rule_type"] == "FORMULA" and (not isinstance(row["formula"], str) or not row["formula"].strip()):
             raise ValueError("FORMULA row needs a formula")
+        params = {}
         if row["parameters"] is not None:
-            if not isinstance(row["parameters"], str) or not isinstance(json.loads(row["parameters"]), dict):
+            params = json.loads(row["parameters"]) if isinstance(row["parameters"], str) else None
+            if not isinstance(params, dict):
                 raise ValueError("parameters must be a JSON object string")
-        if row["max_score"] is not None and (type(row["max_score"]) not in (int, float)):
+            if "price_band" in params:
+                validate_price_band(params["price_band"], source["content"], presumed_price)
+        if PRICE_BOUND.search(row["source_quote"]) and "price_band" not in params:
+            raise ValueError("An explicitly quoted price band must be supplied")
+        if row["category"] == "PASS_SCORE":
+            score = params.get("pass_score")
+            if row["rule_type"] != "THRESHOLD" or type(score) not in (int, float) or not math.isfinite(score) or score < 0:
+                raise ValueError("Pass score requires a numeric threshold")
+        if row["max_score"] is not None and (type(row["max_score"]) not in (int, float)
+                or not math.isfinite(row["max_score"]) or (row["max_score"] < 0 and row["category"] != "PENALTY")):
             raise ValueError("Invalid max_score")
-        if row["rounding_mode"] not in (None, "ROUND", "FLOOR", "CEIL"):
-            raise ValueError("Invalid rounding mode")
+        digits, rounding = row["rounding_digits"], row["rounding_mode"]
+        if (rounding not in (None, "ROUND", "FLOOR", "CEIL") or (digits is None) != (rounding is None)
+                or (digits is not None and (type(digits) is not int or digits < 0))):
+            raise ValueError("Rounding mode and precision must be specified together")
+        rounding_cues = {"ROUND": r"반올림|사사오입", "FLOOR": r"절사|버림|절삭",
+                         "CEIL": r"(?<!반)올림|절상"}
+        if rounding and not re.search(rounding_cues[rounding], row["source_quote"]):
+            raise ValueError("Rounding rule must be supported by the quoted text")
+        if rounding == "ROUND":
+            precision = re.findall(r"소[수숫]점\s*(?:이하\s*)?(첫|둘|셋|넷|다섯|여섯)\s*째\s*자리\s*에서\s*반올림",
+                                   row["source_quote"])
+            orders = ("첫", "둘", "셋", "넷", "다섯", "여섯")
+            if len(set(precision)) == 1 and digits != orders.index(precision[0]):
+                raise ValueError("Rounding precision does not match the quoted digit")
         if mode == "REVIEW":
-            if row["row_id"] not in review_ids or row["row_id"] in seen or row["parent_position"] is not None:
+            if (type(row["row_id"]) is not int or row["row_id"] not in review_rows
+                    or row["row_id"] in seen or row["parent_position"] is not None):
                 raise ValueError("REVIEW may update each existing REVIEW row once")
+            if row["category"] != review_rows[row["row_id"]]["category"]:
+                raise ValueError("REVIEW cannot change the target row category")
             seen.add(row["row_id"])
         elif row["row_id"] is not None or (row["parent_position"] is not None and
-                                           not 1 <= row["parent_position"] < position):
+                (type(row["parent_position"]) is not int or not 1 <= row["parent_position"] < position)):
             raise ValueError("Invalid FULL row hierarchy")
-    if mode == "REVIEW" and seen != review_ids:
+    if mode == "REVIEW" and seen != set(review_rows):
         raise ValueError("LLM did not cover every REVIEW row")
     if mode == "FULL" and (not result["rows"] or result["issues"]):
         raise ValueError("Full extraction incomplete; draft cannot be saved")
+    if mode == "FULL":
+        validate_totals(result["rows"])
 
 
 def apply(db, notice, version, mode, result):
@@ -174,7 +260,7 @@ def apply(db, notice, version, mode, result):
         current_mode, sources, existing = load_case(db, notice)
         if current_mode != mode or source_version(sources, existing) != version:
             raise ValueError("Source or parser results changed during LLM call")
-        validate(result, mode, sources, existing)
+        validate(result, mode, sources, existing, notice_price(db, notice))
         now = datetime.now(timezone.utc).isoformat()
         if mode == "FULL":
             ids = []
@@ -237,7 +323,9 @@ def main():
             print(json.dumps({"notice_no": args.notice, "mode": mode, "rows": len(draft["result"]["rows"]),
                               "applied": True}, ensure_ascii=False))
             return
-        payload = payload_for(args.notice, mode, sources, rows, args.model, args.max_output_tokens)
+        presumed_price = notice_price(db, args.notice)
+        payload = payload_for(args.notice, mode, sources, rows, args.model, args.max_output_tokens,
+                              presumed_price=presumed_price)
         chars = len(json.dumps(payload, ensure_ascii=False))
         if chars > args.max_chars:
             raise ValueError(f"Input exceeds --max-chars ({chars}); no text was truncated")
@@ -251,7 +339,7 @@ def main():
             raise ValueError("Set OPENAI_API_KEY before --execute")
         response = call_openai(payload, key)
         result = parse_response(response)
-        validate(result, mode, sources, rows)
+        validate(result, mode, sources, rows, presumed_price)
         args.output.mkdir(parents=True, exist_ok=True)
         path = args.output / f"{args.notice}-{version[:12]}.json"
         path.write_text(json.dumps({"notice_no": args.notice, "mode": mode, "version": version,

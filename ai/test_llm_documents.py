@@ -98,6 +98,33 @@ class LLMDocumentsTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 parse_response(response)
 
+    def test_exemption_cannot_be_saved_as_unconditional(self):
+        _, sources = load_notice(self.db, "E001")
+        result = copy.deepcopy(self.result)
+        quote = "참여감리원 수첩 사본은 이미 제출한 경우 재제출을 생략한다."
+        sources[1]["content"] = quote
+        result["items"][0]["source_quote"] = quote
+        with self.assertRaisesRegex(ValueError, "exemption"):
+            validate_output(result, sources)
+        result["items"][0].update(requirement_type="CONDITIONAL", condition_note="이미 제출한 경우 재제출 생략")
+        validate_output(result, sources)
+
+    def test_alternative_group_requires_the_shared_clause(self):
+        _, sources = load_notice(self.db, "E001")
+        result = copy.deepcopy(self.result)
+        first = result["items"][0]
+        second = dict(first, name="감리원 경력확인서")
+        result["items"].append(second)
+        for item in result["items"]:
+            item["alternative_group"] = "one-of"
+        with self.assertRaisesRegex(ValueError, "shared quote"):
+            validate_output(result, sources)
+        quote = "참여감리원 수첩 사본 또는 감리원 경력확인서를 제출한다."
+        sources[1]["content"] = quote
+        for item in result["items"]:
+            item["source_quote"] = quote
+        validate_output(result, sources)
+
     def test_ollama_schema_and_native_response(self):
         _, sources = load_notice(self.db, "E001")
         native = {"done": True, "done_reason": "stop", "model": "qwen3.5:4b",

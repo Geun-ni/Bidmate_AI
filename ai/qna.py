@@ -13,6 +13,7 @@ from threading import Lock
 from ai import rag_index
 from ai.env import load_env
 from ai.llm_documents import DEFAULT_MODEL, call_openai, parse_response
+from ai.llm_usage import event
 from backend import notices_api, schedule
 
 
@@ -61,6 +62,7 @@ SOURCE_ONLY = re.compile(r"원문|인용|근거|출처|조항|별표")
 SUBMISSION = re.compile(r"제출|구비|첨부|증빙")
 RESUBMIT_CLAUSE = re.compile(r"(?:재제출|다시제출|추가로제출|중복제출).{0,35}(?:하지|생략|면제|불필요|필요|하여야|한다)|(?:이미제출|기제출|제출된|제출한).{0,45}(?:생략|면제|불필요|제출하지)")
 SUBSTITUTE_CLAUSE = re.compile(r"대신|대체|갈음|택\s*1|또는")
+RULE_SUBJECTS = re.compile(r"입찰\s*가격|시공\s*경험|재무\s*비율|유동\s*비율|부채\s*비율|신용\s*평가|경영\s*상태|숙지도|사업\s*수행\s*능력")
 NOTICE_CODE = re.compile(r"\bE\d{9}\b", re.I)
 STOP_WORDS = {
     "공고", "이공고", "있어", "뭐야", "뭐예요", "뭔가요", "됩니까", "되나요", "하나요", "내야",
@@ -277,23 +279,32 @@ def excerpts(evidence, reason):
 
 def interpretation_evidence(question, context, evidence):
     names = named_documents(context)
+    def clauses(text):
+        return re.split(r"\n|(?<=[.!?。])\s+", text)
+
     if RESUBMIT.search(question):
         # A generic exemption can answer conditionally, for example "only if
         # it was submitted during the prior performance evaluation".
         return [(ref, data) for ref, data in evidence if ref["field"] == "document"
-                and RESUBMIT_CLAUSE.search(compact(data))]
+                and any(RESUBMIT_CLAUSE.search(compact(part)) and (
+                    not names or names & named_documents(part)
+                    or (not named_documents(part) and re.search(r"서류|자료", part)))
+                        for part in clauses(data))]
     if SUBSTITUTE.search(question):
         return [(ref, data) for ref, data in evidence if ref["field"] == "document"
-                and SUBMISSION.search(data) and SUBSTITUTE_CLAUSE.search(data)
-                and all(name in compact(data) for name in names)]
+                and any(SUBSTITUTE_CLAUSE.search(part) and (names or len(named_documents(part)) >= 2)
+                        and all(name in compact(part) for name in names)
+                        for part in clauses(data))]
     if DOC_QUESTION.search(context):
         return [(ref, data) for ref, data in evidence
-                if (ref["field"] == "document" and SUBMISSION.search(data)
-                    and all(name in compact(data) for name in names))
+                if (ref["field"] == "document" and any(SUBMISSION.search(part)
+                    and all(name in compact(part) for name in names) for part in clauses(data)))
                 or (ref["field"] == "required_document_item" and data["verification_status"] == "VERIFIED"
                     and (not names or compact(data["name"]) in names))]
     if RULE_QUESTION.search(context):
+        subjects = {compact(subject) for subject in RULE_SUBJECTS.findall(context)}
         return [(ref, data) for ref, data in evidence if ref["field"] == "document"
+                and all(subject in compact(data) for subject in subjects)
                 and (RULE_QUESTION.search(data) or re.search(r"\[수식\]|평가\s*기준", data))]
     fields = condition_fields(context)
     if fields and INTERPRET.search(question):
@@ -339,6 +350,9 @@ def document_answer(db, user, no, question, evidence, caller):
         return excerpts(selected, "오늘의 AI 답변 한도에 도달해 관련 자료를 표시합니다.")
     try:
         raw = caller(payload, key, attempts=1, timeout=20)
+    except (RuntimeError, OSError, ValueError):
+        return excerpts(selected, "AI 답변을 만들지 못해 관련 자료를 표시합니다.")
+    try:
         result = parse_response(raw)
         refs = {f"S{i}": ref for i, (ref, _) in enumerate(selected, 1)}
         if (not isinstance(result, dict) or not isinstance(result.get("answer"), str)
@@ -350,10 +364,9 @@ def document_answer(db, user, no, question, evidence, caller):
             raise ValueError("Answer cites missing source IDs")
         answer = response(result["answer"], [refs[s] for s in ids])
     except (ValueError, RuntimeError, OSError, TypeError, AttributeError, KeyError):
-        LOG.warning("Q&A LLM failed for %s", no)
+        event("llm_validation_failed", "notice_qna", notice_no=no, response=raw)
         return excerpts(selected, "AI 답변을 만들지 못해 관련 자료를 표시합니다.")
-    usage = raw.get("usage") or {}
-    LOG.info("Q&A notice=%s input_tokens=%s output_tokens=%s", no, usage.get("input_tokens"), usage.get("output_tokens"))
+    event("llm_answered", "notice_qna", notice_no=no, response=raw)
     with CACHE_LOCK:
         CACHE[cache_key] = answer
         CACHE.move_to_end(cache_key)
