@@ -20,6 +20,7 @@
     세부 표가 없는 GROUP → 직접 점수 (배점 범위 안으로 자름)
 """
 import math
+from decimal import ROUND_DOWN, ROUND_HALF_UP, ROUND_UP, Decimal
 
 from backend import notices_api
 
@@ -29,10 +30,19 @@ CREDIT_ORDER = ["AAA", "AA+", "AA0", "AA-", "A+", "A0", "A-", "BBB+", "BBB0", "B
                 "B+", "B0", "B-", "CCC+", "CCC", "CCC-", "CC", "C", "D"]
 
 
+# 공고 문구 → 규칙의 rounding_mode: 반올림 ROUND(5 이상 올림), 절사·버림 FLOOR(자리 아래 버림), 올림 CEIL(자리 아래 있으면 올림).
+# 감점처럼 음수여도 크기 기준으로 자른다 (절사 -1.239 → -1.23)
+ROUNDING = {"ROUND": ROUND_HALF_UP, "FLOOR": ROUND_DOWN, "CEIL": ROUND_UP}
+
+
 def _round(value, rounding):
-    if value is None or not rounding:
+    """rounding = {"digits": 소수 자리, "mode": ROUND|FLOOR|CEIL (없으면 ROUND)}. 자리가 없으면 그대로"""
+    if value is None or not rounding or rounding.get("digits") is None:
         return value
-    return round(value + 1e-12 if value >= 0 else value - 1e-12, rounding["digits"])
+    # 2진 소수 오차 제거 (0.1+0.2 → 0.30000000000000004, 0.7*100 → 70.00000000000001) 뒤 10진수로 자른다
+    exact = Decimal(repr(round(value, 10)))
+    step = Decimal(1).scaleb(-int(rounding["digits"]))
+    return float(exact.quantize(step, rounding=ROUNDING[rounding.get("mode") or "ROUND"]))
 
 
 def _in_row(value, row):

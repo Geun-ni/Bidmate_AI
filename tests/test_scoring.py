@@ -540,3 +540,39 @@ class OfficeConditionTest(unittest.TestCase):
                                                       "특별자치도 또는 도에 법인등기부상 본점소재지")
         self.assertIsNone(office_condition(body + ["- 인접 시·군이면 2점"], 4.0))
         self.assertIsNone(office_condition(["본점이 있으면 배점한다."], 4.0))
+
+
+class RoundingModeTest(unittest.TestCase):
+    """이슈 #57: 규칙의 rounding_mode(ROUND·FLOOR·CEIL)·rounding_digits 를 점수에 그대로 적용"""
+
+    def test_modes_differ_at_boundary(self):
+        from backend.scoring import _round
+        cases = [  # (값, 자리) → (반올림, 절사, 올림)
+            (2.675, 2, (2.68, 2.67, 2.68)),          # 2진 오차로 2.67499… 인 값도 공고 의도대로
+            (87.6545, 2, (87.65, 87.65, 87.66)),
+            (95.12345, 4, (95.1235, 95.1234, 95.1235)),
+            (88.5, 0, (89.0, 88.0, 89.0)),
+            (-1.2345, 2, (-1.23, -1.23, -1.24)),     # 감점: 크기 기준
+            (0.1 + 0.2, 2, (0.3, 0.3, 0.3)),         # 2진 오차가 버림·올림을 바꾸지 않음
+            (70.00000000000001, 2, (70.0, 70.0, 70.0)),
+        ]
+        for value, digits, expected in cases:
+            got = tuple(_round(value, {"digits": digits, "mode": m}) for m in ("ROUND", "FLOOR", "CEIL"))
+            self.assertEqual(got, expected, (value, digits))
+
+    def test_no_rounding_and_default_mode(self):
+        from backend.scoring import _round
+        self.assertEqual(_round(1.23456, None), 1.23456)
+        self.assertEqual(_round(1.23456, {"digits": None, "mode": "FLOOR"}), 1.23456)
+        self.assertEqual(_round(1.2345, {"digits": 3, "mode": None}), 1.235)   # 모드 없으면 반올림
+
+    def test_mode_used_in_formula_score(self):
+        from backend.scoring import _leaf
+        node = {"key": "1", "name": "실적", "category": "PERFORMANCE", "max_score": 10, "rule_type": "FORMULA",
+                "input_key": "performance_amount", "verification_status": "UNVERIFIED",
+                "parameters": {"denominator": "사정액", "multiplier": 1, "points": 10, "cap": 10,
+                               "base_amount": 300_000_000},
+                "rounding": {"digits": 2, "mode": "FLOOR"}}
+        self.assertEqual(_leaf(node, {"1": 100_000_000}, {})["score"], 3.33)   # 10/3 = 3.333… 절사
+        node["rounding"]["mode"] = "CEIL"
+        self.assertEqual(_leaf(node, {"1": 100_000_000}, {})["score"], 3.34)
