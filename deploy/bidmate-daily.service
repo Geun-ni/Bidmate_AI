@@ -14,6 +14,7 @@ Group=bidmate
 WorkingDirectory=/opt/bidmate/app
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONIOENCODING=utf-8
-ExecStart=/opt/bidmate/venv/bin/python -m backend.collector.collect
+# SRM 은 연속 요청하면 막힌다 (2026-12-02 106건 몰아 받다 차단) → 요청 간격 10초
+ExecStart=/opt/bidmate/venv/bin/python -m backend.collector.collect --interval 10
 ExecStart=/opt/bidmate/venv/bin/python -m backend.collector.analyze_documents
 TimeoutStartSec=3h
