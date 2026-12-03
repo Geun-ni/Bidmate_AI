@@ -15,7 +15,9 @@ from ai.llm_usage import event
 from backend.db.init_db import DEFAULT_DB_PATH, init_db
 
 
-UNCERTAIN = re.compile(r"또는|및|[;,·]|제외|생략|면제|갈음|경우|해당|필요\s*시|예시|별도|등(?:\s|$)")
+MULTIPLE = re.compile(r"또는|및|[;,·]|등(?:\s|$)")  # the name lists more than one document
+CONDITION = re.compile(r"제외|생략|면제|갈음|경우|해당|필요\s*시|예시|별도")
+SINGLE_DOC = re.compile(r"자기평가\s*및\s*심사표")  # "및" inside one document's name
 DOC_FIELDS = (*ITEM_FIELDS, "source_quote", "source_sha256", "updated_by")
 
 
@@ -35,8 +37,10 @@ def rule_documents_for(sources):
     """Rule items that need no interpretation; anything uncertain is left to the LLM."""
     candidates = rule_documents.extract_items(s for s in sources if s["doc_kind"] == "CRITERIA")
     return [item for item in candidates
-            if not (item["condition_note"] or UNCERTAIN.search(item["source_quote"])
-                    or not rule_documents.LIST_ITEM.match(item["source_quote"]))]
+            if not (item["condition_note"] or CONDITION.search(item["source_quote"])
+                    or MULTIPLE.search(SINGLE_DOC.sub("", item["name"]))
+                    or not (rule_documents.LIST_ITEM.match(item["source_quote"])
+                            or item["source_quote"] == item["name"]))]
 
 
 def same_document(rule_item, item):
