@@ -108,3 +108,12 @@ class QnaApiTest(unittest.TestCase):
             code = exc.code
             exc.close()
         self.assertEqual(code, 401)
+
+    def test_llm_usage_api_and_page_are_public(self):
+        base = self.url.replace("/qna", "/llm-usage")
+        with urllib.request.urlopen(base) as res:
+            data = json.loads(res.read())
+        self.assertTrue({"rows", "total", "model_prices_usd_per_1m"} <= data.keys())
+        with urllib.request.urlopen(base + "/page") as res:
+            self.assertIn("text/html", res.headers["Content-Type"])
+            self.assertIn("LLM 사용량", res.read().decode("utf-8"))

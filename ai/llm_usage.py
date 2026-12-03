@@ -21,3 +21,8 @@ def event(action, task, *, payload=None, response=None, **metadata):
             record["response_id"] = response["id"]
     # Both the collector and the service runner capture stderr.
     print(json.dumps(record, ensure_ascii=False), file=sys.stderr, flush=True)
+    try:  # 같은 기록을 DB(llm_usage_event)에도 남긴다 — 사용량 조회 화면용. 실패해도 서비스는 계속
+        from backend.llm_usage_store import record_event
+        record_event(record)
+    except Exception:
+        pass

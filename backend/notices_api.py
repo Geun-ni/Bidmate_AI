@@ -105,7 +105,22 @@ def get_notice(db, notice_no):
         SELECT id, doc_kind, filename, file_ext, source, download_status, size_bytes, fetched_at
         FROM bid_attachment WHERE notice_no=? ORDER BY doc_kind, filename
     """, (notice_no,))]
+    notice["required_documents"] = _required_documents(db, notice_no)
     return notice
+
+
+def _required_documents(db, notice_no):
+    """제출서류 분석 결과 (required_document_item, AI 파트가 저장) → 상세 응답 required_documents.
+    status: 분석 상태 (notice_analysis_cache: PENDING·DONE·FAILED·INVALIDATED, 아직 안 했으면 null).
+    FAILED 여도 규칙으로 뽑은 항목(updated_by=PARSER)은 items 에 있다 (LLM 보완만 못 한 것)."""
+    cache = db.execute("SELECT analysis_status, analyzed_at FROM notice_analysis_cache WHERE notice_no=?",
+                       (notice_no,)).fetchone()
+    items = [dict(r) for r in db.execute("""
+        SELECT stage, submit_to, position, name, requirement_type, alternative_group, condition_note, validity_note,
+               source_attachment_id, source_location, source_quote, verification_status, updated_by
+        FROM required_document_item WHERE notice_no=? ORDER BY stage, position""", (notice_no,))]
+    return {"status": cache["analysis_status"] if cache else None,
+            "analyzed_at": cache["analyzed_at"] if cache else None, "items": items}
 
 
 FILES_ROOT = Path(__file__).resolve().parents[1]  # 수집기가 local_path 를 이 폴더 기준 상대경로로 저장

@@ -110,3 +110,25 @@ CREATE TABLE IF NOT EXISTS beta_feedback (
     status_updated_at  TEXT,
     status_updated_by  TEXT REFERENCES app_user(user_id) ON DELETE SET NULL
 );
+
+-- LLM 호출·사용량 기록 (이슈 #56). AI 모듈 사용량 이벤트(ai/llm_usage.py) 한 건 = 한 행.
+-- 질문·첨부 본문·API 키는 저장하지 않는다. 토큰은 llm_api_response 행에만 있다 (합산은 그 행만).
+CREATE TABLE IF NOT EXISTS llm_usage_event (
+    id               INTEGER PRIMARY KEY,
+    at               TEXT NOT NULL,          -- UTC ISO 시각 (이벤트 기록 시각)
+    day              TEXT NOT NULL,          -- 한국 날짜 YYYY-MM-DD (집계용)
+    event            TEXT NOT NULL,          -- llm_api_attempt | llm_api_response | llm_api_error | llm_validation_failed | llm_save_failed | llm_saved | llm_answered
+    task             TEXT NOT NULL,          -- evaluation_rules(산식) | required_documents(제출서류) | notice_qna(챗봇)
+    notice_no        TEXT,
+    model            TEXT,
+    response_id      TEXT,
+    provider_status  TEXT,
+    http_status      INTEGER,
+    error_type       TEXT,
+    input_tokens     INTEGER,
+    output_tokens    INTEGER,
+    total_tokens     INTEGER
+);
+CREATE INDEX IF NOT EXISTS llm_usage_event_day ON llm_usage_event (day, task);
+-- 같은 이벤트를 두 번 넣지 않게 (로그를 다시 읽어도). response_id 가 없는 이벤트도 막도록 빈 문자열로 비교
+CREATE UNIQUE INDEX IF NOT EXISTS llm_usage_event_once ON llm_usage_event (at, event, task, ifnull(response_id, ''));

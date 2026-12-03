@@ -487,6 +487,38 @@ def fetch_list(api_key, begin, end):
     return rows, failed
 
 
+LLM_ATTEMPTS_PER_RUN = 1  # 산식·제출서류 LLM 각각 수집 실행당 1회 시도 (하루 1회 실행 → 하루 최대 2회, 이슈 #54)
+PENDING_DOC_CANDIDATES = 20  # 수집 끝 대기 서류 재시도: 자리를 쓸 때까지 마감 가까운 순으로 최대 이만큼 본다
+
+
+class LlmBudget:
+    """LLM 시도 자리 — AI 파트 process_notice_extraction 의 reserve_evaluation_llm / reserve_document_llm 콜백.
+    유료 호출 직전에 부르면 처음 limit 번만 True. 실패해도 돌려받지 않는다 (같은 실행에서 재시도 없음).
+    자리가 없으면 산식은 deferred, 서류는 규칙 결과만 남고 PENDING → 다음 실행에서 다시 대상"""
+
+    def __init__(self, limit=LLM_ATTEMPTS_PER_RUN):
+        self.limit, self.used = limit, []
+
+    def reserve(self, notice_no):
+        if len(self.used) >= self.limit:
+            return False
+        self.used.append(notice_no)
+        return True
+
+    @property
+    def spent(self):
+        return len(self.used) >= self.limit
+
+
+def pending_document_targets(db, limit=PENDING_DOC_CANDIDATES):
+    """제출서류 LLM 을 다시 시도할 공고: 접수 중 + 분석이 PENDING(한도 대기) 또는 FAILED(키 없음·호출 실패 등)
+    + 정정 재수집 대기 아님 → 신청 마감이 가까운 순. 공고문·기준서 본문이 없으면 AI 함수가 호출 전에 거른다"""
+    return [r[0] for r in db.execute("""
+        SELECT n.notice_no FROM bid_notice n JOIN notice_analysis_cache c ON c.notice_no = n.notice_no
+        WHERE c.analysis_status IN ('PENDING', 'FAILED') AND n.attend_req_close_at >= ? AND n.needs_recollect = 0
+        ORDER BY n.attend_req_close_at, n.notice_no LIMIT ?""", (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), limit))]
+
+
 def srm_place_name(basic):
     """SRM 상세 → 공식 API placeName 모양 ('경기본부' + '기획관리실' → '경기본부 기획관리실', '경영지원처'+'경영지원처' → '경영지원처').
     공식 API 값이 있는 공고 10건으로 같은 값인지 확인함 (2026-11-26)"""
@@ -598,10 +630,13 @@ def main():
     ap.add_argument("--with-llm", action="store_true",
                     help="배점 저장 후 서류를 LLM으로 보완, 규칙 추출 실패 산식은 실행당 1건만 LLM으로 보완 (유료, 하루 1회 실행)")
     ap.add_argument("--srm-list", action="store_true",
-                    help="Open API 장애 때 목록을 SRM 에서 받음 (일회성). DB에 없는 새 공고만 추가, 마지막 반영 시점은 안 옮김")
+                    help="목록을 처음부터 SRM 에서 받음. (안 붙여도 공식 API 가 실패하면 자동으로 SRM 목록으로 대신 받는다) "
+                         "SRM 목록은 DB에 없는 새 공고만 추가, 마지막 반영 시점은 안 옮김")
     ap.add_argument("--dry-run", action="store_true", help="목록 저장 후 상세 수집 대상만 출력 (SRM 요청 없음)")
     args = ap.parse_args()
     after_evaluation = None
+    eval_budget, doc_budget = LlmBudget(), LlmBudget()  # 이번 실행의 산식·서류 LLM 시도 자리 (수집 중·끝 처리가 같이 씀)
+    budgets = {"reserve_evaluation_llm": eval_budget.reserve, "reserve_document_llm": doc_budget.reserve}
     if args.with_llm:
         from ai.llm_evaluation import needs_evaluation_fallback
         from ai.notice_extraction import process_notice_extraction
@@ -610,7 +645,7 @@ def main():
             # 산식 LLM 이 필요한 공고는 여기서 부르지 않고 수집 끝에 1건만 (llm_evaluation_target)
             if needs_evaluation_fallback(db, notice_no):
                 return {"notice_no": notice_no, "evaluation": {"status": "deferred"}}
-            return process_notice_extraction(db, notice_no)
+            return process_notice_extraction(db, notice_no, **budgets)
     conf = MODE_DEFAULTS[args.mode]
     interval = args.interval or conf["interval"]
 
@@ -622,9 +657,17 @@ def main():
     begin, end, why = list_window(db, args, today)
     if args.srm_list:
         rows, list_errors = fetch_srm_list(begin, end, interval)
+        rows = latest_per_notice(rows)
     else:
         rows, list_errors = fetch_list(clients.load_api_key(ROOT), begin, end)
-    rows = latest_per_notice(rows)
+        rows = latest_per_notice(rows)
+        if list_errors:  # Open API 장애 → 같은 기간을 SRM 목록으로 대신 (공식 API 로 받은 공고는 그대로 둔다)
+            print("  공식 API 목록 조회 실패 → SRM 목록으로 대신 받음")
+            got = {r["no"] for r in rows}
+            srm_rows, srm_errors = fetch_srm_list(begin, end, interval)
+            rows += [r for r in srm_rows if r["no"] not in got]
+            list_errors += srm_errors
+    source = "SRM" if args.srm_list else "공식 API + SRM 대체" if list_errors else "공식 API"
     # SRM 목록은 대체용: 반영 시점을 옮기지 않아 Open API 가 돌아오면 같은 기간을 공식 API 로 다시 받는다
     list_synced = int(not list_errors and not args.srm_list)
     wanted = set(args.notice or [])
@@ -632,7 +675,8 @@ def main():
     for row in rows:  # 서비스 범위 밖 공고는 저장하지 않음 (직접 지정한 공고는 예외)
         if not (row["no"] in wanted or in_scope(row)):
             continue
-        if args.srm_list and db.execute("SELECT 1 FROM bid_notice WHERE notice_no=?", (row["no"],)).fetchone():
+        if row.get("listSource") == "SRM" and db.execute("SELECT 1 FROM bid_notice WHERE notice_no=?",
+                                                         (row["no"],)).fetchone():
             continue  # 공식 API 로 받은 공고는 SRM 모양으로 덮어쓰지 않음
         # [알림 연결 지점] NEW = 공식 API에서 처음 본 공고 (실행 후에는 first_seen_at >= collect_run.started_at)
         change = upsert_notice(db, row)
@@ -643,7 +687,7 @@ def main():
                (begin.strftime("%Y%m%d"), end.strftime("%Y%m%d"), list_synced, len(rows), len(changes[NEW]),
                 len(changes[UPDATED]), len(changes[CORRECTED]), run_id))
     db.commit()
-    print(f"[{args.mode}] 목록 {begin}~{end} ({why}): {'SRM' if args.srm_list else '공식 API'} {len(rows)}건 → 서비스 범위 "
+    print(f"[{args.mode}] 목록 {begin}~{end} ({why}): {source} {len(rows)}건 → 서비스 범위 "
           f"{sum(map(in_scope, rows))}건 / 신규 {len(changes[NEW])}, 기본정보 갱신 {len(changes[UPDATED])}, "
           f"정정·첨부변경 {len(changes[CORRECTED])}")
     for err in list_errors:
@@ -718,11 +762,24 @@ def main():
                 print("LLM 산식 보완: 대상 없음")
             else:
                 try:
-                    result = process_notice_extraction(db, target)
+                    result = process_notice_extraction(db, target, **budgets)
                 except Exception as exc:
                     db.rollback()
                     result = {"notice_no": target, "error": f"{type(exc).__name__}: {exc}"[:300]}
                 print(f"LLM 산식 보완 (1건): {json.dumps(result, ensure_ascii=False)}")
+            # 서류 자리가 남았으면: 예전 실행에서 한도·실패로 대기한 공고를 마감 가까운 순으로 (자리 쓰면 멈춤)
+            for notice_no in ([] if doc_budget.spent else pending_document_targets(db)):
+                try:
+                    result = process_notice_extraction(db, notice_no, skip_evaluation=True,
+                                                       reserve_document_llm=doc_budget.reserve)
+                except Exception as exc:
+                    db.rollback()
+                    result = {"notice_no": notice_no, "error": f"{type(exc).__name__}: {exc}"[:300]}
+                if doc_budget.spent:
+                    print(f"LLM 서류 보완 (대기 공고 1건): {json.dumps(result, ensure_ascii=False)}")
+                    break
+            else:
+                print("LLM 서류 보완: " + ("이번 실행 자리 사용함" if doc_budget.spent else "LLM 이 필요한 대기 공고 없음"))
     except clients.SrmBlocked as exc:
         reason = f"SRM 차단 의심으로 중단: {exc}"
         print(reason)
