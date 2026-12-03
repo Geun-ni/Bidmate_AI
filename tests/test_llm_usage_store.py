@@ -75,6 +75,32 @@ class LlmUsageStoreTest(unittest.TestCase):
         self.assertIn("HTTP 429", page)
         self.assertIn("r9", page)
 
+    def test_failure_case_kept_and_admin_only(self):
+        old = datetime(2020, 1, 1, tzinfo=timezone.utc).isoformat()
+        fail = dict(notice_no="E1", response_id="r1", error_type="ValueError", reason="항목 '시공실적' 조건 문구",
+                    raw_output='{"items": []}' + "x" * 30_000, document_version="v1", attachment_ids=[516, 517])
+        with self.db:
+            store.record(self.db, ev("llm_validation_failed", "required_documents", **fail))
+            store.record(self.db, ev("llm_validation_failed", "required_documents", **{**fail, "response_id": "r2"}))
+            store.record(self.db, ev("llm_save_failed", "evaluation_rules", old, raw_output="옛 응답"))
+            store.record(self.db, ev("llm_saved", "required_documents", raw_output="저장 성공은 실패 사례 아님"))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM llm_failure_case").fetchone()[0], 3)  # 재실행해도 쌓임
+        with self.assertRaises(PermissionError):
+            store.list_failures(self.db, {"is_admin": False})
+        admin = {"is_admin": True}
+        listed = store.list_failures(self.db, admin)
+        first = next(i for i in listed["items"] if i["response_id"] == "r1")
+        self.assertNotIn("raw_output", first)                                              # 목록엔 본문 없음
+        self.assertEqual((first["phase"], first["attachment_ids"], first["has_raw_output"]),
+                         ("validation", [516, 517], True))
+        self.assertEqual((first["input_tokens"], first["model"]), (200_000, "gpt-6-luna"))  # 응답 이벤트에서 채움
+        self.assertEqual(listed["counts"][0]["count"], 2)
+        one = store.get_failure(self.db, admin, first["id"])
+        self.assertEqual(len(one["raw_output"]), store.RAW_OUTPUT_MAX)
+        self.assertEqual(store.purge_raw_outputs(self.db), 1)                              # 30일 지난 것만
+        self.assertIsNone(self.db.execute("SELECT raw_output FROM llm_failure_case WHERE at=?", (old,)).fetchone()[0])
+        self.assertIsNotNone(store.get_failure(self.db, admin, first["id"])["raw_output"])
+
     def test_ingest_from_log_lines(self):
         db = init_db(":memory:")
         self.addCleanup(db.close)

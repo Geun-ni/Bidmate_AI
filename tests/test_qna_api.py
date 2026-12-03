@@ -117,3 +117,12 @@ class QnaApiTest(unittest.TestCase):
         with urllib.request.urlopen(base + "/page") as res:
             self.assertIn("text/html", res.headers["Content-Type"])
             self.assertIn("LLM 사용량", res.read().decode("utf-8"))
+
+    def test_llm_failures_need_login(self):
+        try:
+            urllib.request.urlopen(self.url.replace("/qna", "/admin/llm-failures"))
+            code = 200
+        except urllib.error.HTTPError as exc:
+            code = exc.code
+            exc.close()
+        self.assertEqual(code, 401)

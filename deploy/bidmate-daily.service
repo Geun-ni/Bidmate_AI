@@ -19,4 +19,6 @@ Environment=PYTHONIOENCODING=utf-8
 # --with-llm: 산식·제출서류 LLM 각각 실행당 1회 시도 (.env OPENAI_API_KEY 필요, 이슈 #54)
 ExecStart=/opt/bidmate/venv/bin/python -m backend.collector.collect --interval 60 --limit 10 --with-llm
 ExecStart=/opt/bidmate/venv/bin/python -m backend.collector.analyze_documents
+# 3) LLM 실패 응답 본문 30일 지난 것 지우기 (이슈 #63)
+ExecStart=/opt/bidmate/venv/bin/python -m backend.llm_usage_store --purge
 TimeoutStartSec=3h

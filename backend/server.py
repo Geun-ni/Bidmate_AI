@@ -151,6 +151,11 @@ window.close();</script>""")
                 return (lambda db, b: feedback.get_feedback(db, user, fid)), True
             case ("PUT", ["api", "admin", "feedback", fid]):          # 처리 상태 {"status": NEW|CHECKED|DONE}
                 return (lambda db, b: feedback.set_status(db, user, fid, b)), True
+            case ("GET", ["api", "admin", "llm-failures"]):           # LLM 실패 사례 목록·유형별 건수 (관리자만, ?days=&task=&limit=)
+                return (lambda db, b: llm_usage_store.list_failures(
+                    db, user, q("days") or 30, q("task") or None, q("limit") or 100)), True
+            case ("GET", ["api", "admin", "llm-failures", fid]):      # 실패 1건 + 응답 본문 (관리자만)
+                return (lambda db, b: llm_usage_store.get_failure(db, user, fid)), True
             case ("GET", ["api", "llm-usage"]):                       # LLM 호출·토큰·예상 비용 (누구나, ?days=30)
                 return (lambda db, b: llm_usage_store.summary(db, int(q("days") or 30))), False
             case ("GET", ["api", "llm-usage", "page"]):               # 위 내용을 표 화면으로

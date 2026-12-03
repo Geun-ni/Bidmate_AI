@@ -6,10 +6,16 @@
     journalctl -u bidmate-backend -u bidmate-daily --since "2026-12-01" -o cat | python -m backend.llm_usage_store
 
 조회: GET /api/llm-usage (JSON), GET /api/llm-usage/page (표 화면). 로그인 없이 누구나 (공고·질문 내용은 없음).
+
+실패 사례 (이슈 #63): llm_*_failed 이벤트는 llm_failure_case 에도 쌓는다 (응답 본문 raw_output 포함, 30일 보관).
+    GET /api/admin/llm-failures (목록·유형별 건수), GET /api/admin/llm-failures/<id> (응답 본문) — 관리자만
+    python -m backend.llm_usage_store --purge   # 30일 지난 응답 본문 지우기 (매일 수집에서 실행)
 """
 import argparse
 import fileinput
+import json
 import os
+import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
@@ -26,6 +32,8 @@ FIELDS = ("at", "event", "task", "notice_no", "model", "response_id", "provider_
 RESULTS = {"llm_api_error": "오류", "llm_validation_failed": "검증 실패", "llm_save_failed": "저장 실패",
            "llm_saved": "저장", "llm_answered": "답변"}
 KST = timezone(timedelta(hours=9))
+FAILED = re.compile(r"llm_(\w+)_failed")      # llm_validation_failed → validation (실패 사례로도 저장)
+REASON_MAX, RAW_OUTPUT_MAX, RAW_OUTPUT_DAYS = 2000, 20_000, 30
 
 
 def _int(value):
@@ -43,7 +51,77 @@ def record(db, rec):
     row["day"] = day_of(rec)
     cur = db.execute(f"INSERT OR IGNORE INTO llm_usage_event ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
                      tuple(row.values()))
+    if FAILED.fullmatch(rec["event"]):
+        record_failure(db, rec)
     return cur.rowcount == 1
+
+
+def record_failure(db, rec):
+    """llm_*_failed 이벤트 → llm_failure_case 1줄 (이슈 #63). 토큰은 같은 response_id 의 응답 이벤트에서 채운다"""
+    row = {"at": rec["at"], "task": rec["task"], "notice_no": rec.get("notice_no"),
+           "phase": FAILED.fullmatch(rec["event"]).group(1), "error_type": rec.get("error_type"),
+           "reason": str(rec["reason"])[:REASON_MAX] if rec.get("reason") else None,
+           "document_version": rec.get("document_version"), "model": rec.get("model"),
+           "response_id": rec.get("response_id"), "input_chars": _int(rec.get("input_chars")),
+           "attachment_ids": json.dumps(rec["attachment_ids"]) if rec.get("attachment_ids") is not None else None,
+           "raw_output": str(rec["raw_output"])[:RAW_OUTPUT_MAX] if rec.get("raw_output") is not None else None}
+    tokens = ("input_tokens", "output_tokens", "total_tokens")
+    found = db.execute(f"SELECT {', '.join(tokens)}, model FROM llm_usage_event WHERE event='llm_api_response' "
+                       "AND response_id=?", (row["response_id"],)).fetchone() if row["response_id"] else None
+    for i, k in enumerate(tokens):
+        row[k] = _int(rec.get(k)) if _int(rec.get(k)) is not None else (found[i] if found else None)
+    row["model"] = row["model"] or (found[3] if found else None)
+    db.execute(f"INSERT OR IGNORE INTO llm_failure_case ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
+               tuple(row.values()))
+
+
+def purge_raw_outputs(db, days=RAW_OUTPUT_DAYS):
+    """보관 기간이 지난 실패 응답 본문을 지운다 (나머지 칸은 남김) → 지운 건수. 매일 수집 끝에 실행"""
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    with db:
+        return db.execute("UPDATE llm_failure_case SET raw_output=NULL WHERE raw_output IS NOT NULL AND at < ?",
+                          (cutoff,)).rowcount
+
+
+FAILURE_LIST = ("id", "at", "task", "notice_no", "phase", "error_type", "reason", "document_version",
+                "attachment_ids", "model", "response_id", "input_chars", "input_tokens", "output_tokens", "total_tokens")
+
+
+def _require_admin(user):
+    if not user or not user.get("is_admin"):
+        raise PermissionError("관리자만 볼 수 있습니다.")
+
+
+def list_failures(db, user, days=30, task=None, limit=100):
+    """GET /api/admin/llm-failures — 실패 사례 목록 (응답 본문 제외, 새것부터). 관리자만"""
+    _require_admin(user)
+    since = (datetime.now(timezone.utc) - timedelta(days=int(days or 30))).isoformat()
+    where, params = "at >= ?", [since]
+    if task:
+        where, params = where + " AND task = ?", params + [task]
+    rows = db.execute(f"SELECT {', '.join(FAILURE_LIST)}, raw_output IS NOT NULL AS has_raw_output FROM llm_failure_case "
+                      f"WHERE {where} ORDER BY at DESC, id DESC LIMIT ?", (*params, min(int(limit or 100), 500)))
+    keys = (*FAILURE_LIST, "has_raw_output")
+    items = [dict(zip(keys, r)) for r in rows]
+    for item in items:
+        item["attachment_ids"] = json.loads(item["attachment_ids"]) if item["attachment_ids"] else None
+        item["has_raw_output"] = bool(item["has_raw_output"])
+    by_reason = db.execute(f"""SELECT task, phase, error_type, count(*) FROM llm_failure_case WHERE {where}
+                               GROUP BY 1, 2, 3 ORDER BY 4 DESC""", params).fetchall()
+    return {"days": int(days or 30), "items": items, "raw_output_days": RAW_OUTPUT_DAYS,
+            "counts": [{"task": t, "phase": p, "error_type": e, "count": c} for t, p, e, c in by_reason]}
+
+
+def get_failure(db, user, failure_id):
+    """GET /api/admin/llm-failures/<id> — 실패 1건 + 응답 본문. 관리자만"""
+    _require_admin(user)
+    row = db.execute(f"SELECT {', '.join(FAILURE_LIST)}, raw_output FROM llm_failure_case WHERE id=?",
+                     (failure_id,)).fetchone()
+    if row is None:
+        return None
+    item = dict(zip((*FAILURE_LIST, "raw_output"), row))
+    item["attachment_ids"] = json.loads(item["attachment_ids"]) if item["attachment_ids"] else None
+    return item
 
 
 def record_event(rec, db_path=None):
@@ -170,7 +248,7 @@ td:nth-child(-n+2),th:nth-child(-n+2){{text-align:left}}.wrap{{overflow-x:auto}}
 검증 실패 {t['counts']['llm_validation_failed']}회 · 토큰 {t['total_tokens']:,} · 예상 비용 {_money(t['cost_usd'], s['usd_krw'])}</p>
 <div class="wrap"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>
 <h2>최근 LLM 기록</h2>
-<p class="muted">결과만 최근 {len(s['recent'])}건 (한국 시간). 응답 내용은 response_id 로 OpenAI 대시보드 로그에서 찾습니다.</p>
+<p class="muted">결과만 최근 {len(s['recent'])}건 (한국 시간). 실패한 응답 본문은 관리자 API(/api/admin/llm-failures)에서 {RAW_OUTPUT_DAYS}일간 봅니다.</p>
 <div class="wrap"><table class="recent"><thead><tr><th>시각</th><th>기능</th><th>결과</th><th>공고번호</th><th>이유</th>
 <th>response_id</th></tr></thead><tbody>{recent_rows}</tbody></table></div>
 <p class="muted">시도 = 실제 API 요청(재시도 포함). 토큰·비용은 응답에 사용량이 있는 호출만 합산, 없으면 '사용량 미확인'.
@@ -182,10 +260,14 @@ def main():
     ap = argparse.ArgumentParser(description="로그의 LLM 사용량 이벤트를 DB 에 넣는다")
     ap.add_argument("files", nargs="*", help="로그 파일 (없으면 표준 입력)")
     ap.add_argument("--db", default=str(DEFAULT_DB_PATH))
+    ap.add_argument("--purge", action="store_true", help=f"{RAW_OUTPUT_DAYS}일 지난 실패 응답 본문만 지우고 끝낸다")
     args = ap.parse_args()
     db = sqlite3.connect(args.db)
-    with fileinput.input(args.files, encoding="utf-8", errors="replace") as lines:
-        print(f"새로 넣은 이벤트 {ingest(db, lines)}건")
+    if args.purge:
+        print(f"보관 기간 지난 실패 응답 본문 {purge_raw_outputs(db)}건 삭제")
+    else:
+        with fileinput.input(args.files, encoding="utf-8", errors="replace") as lines:
+            print(f"새로 넣은 이벤트 {ingest(db, lines)}건")
     db.close()
 
 
