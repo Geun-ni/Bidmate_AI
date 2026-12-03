@@ -176,6 +176,7 @@ CONDITION_CUE = re.compile(r"경우|해당|때에는|필요시|신청시|제출�
 EXEMPTION_CUE = re.compile(r"면제|생략|제출불요|제출하지아니|제출하지않|제출할필요없")
 ALTERNATIVE_CUE = re.compile(r"또는|택1|대신|갈음|대체")
 LIMITED_CUE = re.compile(r"경우에만|에한하여|해당자만|필요시|신청시")
+SUBMIT_REQUIREMENT = re.compile(r"제출(?:한|하는|했을|하지아니한|하지않은)경우에만")  # 제출 자체가 요건인 문장
 MANDATORY_CUE = re.compile(r"반드시제출|필수제출|제출하여야|제출해야")
 OPTIONAL_CUE = re.compile(r"선택제출|선택적으로제출|제출할수있")
 
@@ -231,7 +232,8 @@ def validate_output(result, sources):
         if EXEMPTION_CUE.search(quote) and (item["requirement_type"] != "CONDITIONAL"
                                             or not EXEMPTION_CUE.search(note)):
             raise ValueError("Document exemption must be preserved in the condition" + where)
-        if item["requirement_type"] == "REQUIRED" and (LIMITED_CUE.search(quote) or OPTIONAL_CUE.search(quote)):
+        if item["requirement_type"] == "REQUIRED" and (
+                LIMITED_CUE.search(SUBMIT_REQUIREMENT.sub("", quote)) or OPTIONAL_CUE.search(quote)):
             raise ValueError("Conditional or optional wording cannot be saved as unconditional" + where)
         if item["requirement_type"] == "OPTIONAL" and MANDATORY_CUE.search(quote) and not OPTIONAL_CUE.search(quote):
             raise ValueError("Mandatory wording cannot be saved as optional" + where)
