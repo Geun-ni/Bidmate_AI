@@ -221,23 +221,24 @@ def validate_output(result, sources):
         attachment = item["source_attachment_id"]
         if type(attachment) is not int or attachment not in source_map:
             raise ValueError("Unknown source attachment")
+        where = f" [name={item['name'][:60]!r} quote={item['source_quote'][:120]!r}]"
         if item["source_quote"] not in source_map[attachment]["content"]:
-            raise ValueError("Source quote does not occur in original")
+            raise ValueError("Source quote does not occur in original" + where)
         quote = normalize_name(item["source_quote"])
         note = normalize_name(item["condition_note"] or "")
         if item["requirement_type"] == "CONDITIONAL" and not CONDITION_CUE.search(quote):
-            raise ValueError("Conditional document quote must include the condition")
+            raise ValueError("Conditional document quote must include the condition" + where)
         if EXEMPTION_CUE.search(quote) and (item["requirement_type"] != "CONDITIONAL"
                                             or not EXEMPTION_CUE.search(note)):
-            raise ValueError("Document exemption must be preserved in the condition")
+            raise ValueError("Document exemption must be preserved in the condition" + where)
         if item["requirement_type"] == "REQUIRED" and (LIMITED_CUE.search(quote) or OPTIONAL_CUE.search(quote)):
-            raise ValueError("Conditional or optional wording cannot be saved as unconditional")
+            raise ValueError("Conditional or optional wording cannot be saved as unconditional" + where)
         if item["requirement_type"] == "OPTIONAL" and MANDATORY_CUE.search(quote) and not OPTIONAL_CUE.search(quote):
-            raise ValueError("Mandatory wording cannot be saved as optional")
+            raise ValueError("Mandatory wording cannot be saved as optional" + where)
         key = (item["stage"], normalize_name(item["name"]), item["condition_note"],
                item["validity_note"], item["alternative_group"])
         if key in seen:
-            raise ValueError("Duplicate document item")
+            raise ValueError("Duplicate document item" + where)
         seen.add(key)
         if item["alternative_group"]:
             group_key = (item["stage"], item["submit_to"], item["alternative_group"])
