@@ -127,7 +127,8 @@ CREATE TABLE IF NOT EXISTS llm_usage_event (
     error_type       TEXT,
     input_tokens     INTEGER,
     output_tokens    INTEGER,
-    total_tokens     INTEGER
+    total_tokens     INTEGER,
+    reason           TEXT                    -- 실패 이유 (검증·저장 실패 시 AI 모듈이 남긴 문장)
 );
 CREATE INDEX IF NOT EXISTS llm_usage_event_day ON llm_usage_event (day, task);
 -- 같은 이벤트를 두 번 넣지 않게 (로그를 다시 읽어도). response_id 가 없는 이벤트도 막도록 빈 문자열로 비교

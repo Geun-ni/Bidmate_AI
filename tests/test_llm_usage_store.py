@@ -60,6 +60,21 @@ class LlmUsageStoreTest(unittest.TestCase):
         self.assertIn("제출서류", page)
         store.record_event(ev("llm_api_attempt", "notice_qna"), db_path="Z:/없는/경로/db.sqlite3")  # 예외 없이 넘어감
 
+    def test_recent_results_with_reason(self):
+        with self.db:
+            store.record(self.db, ev("llm_validation_failed", "required_documents", notice_no="E2", response_id="r9",
+                                     reason="Conditional or optional wording cannot be saved as unconditional"))
+            store.record(self.db, ev("llm_api_error", "notice_qna", http_status=429))
+        recent = store.summary(self.db)["recent"]
+        self.assertEqual({e["event"] for e in recent},
+                         {"llm_saved", "llm_validation_failed", "llm_api_error"})      # 요청·응답 줄은 빠짐
+        failed = next(e for e in recent if e["event"] == "llm_validation_failed")
+        self.assertEqual((failed["notice_no"], failed["result"], failed["task_name"]), ("E2", "검증 실패", "제출서류"))
+        page = store.render_html(store.summary(self.db))
+        self.assertIn("Conditional or optional wording", page)
+        self.assertIn("HTTP 429", page)
+        self.assertIn("r9", page)
+
     def test_ingest_from_log_lines(self):
         db = init_db(":memory:")
         self.addCleanup(db.close)
