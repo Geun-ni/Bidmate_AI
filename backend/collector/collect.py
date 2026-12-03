@@ -632,6 +632,10 @@ def main():
     ap.add_argument("--include-closed", action="store_true", help="마감된 공고도 상세 수집")
     ap.add_argument("--notice", nargs="*", help="특정 공고번호만 상세 수집 (DB에 기본정보가 있어야 함)")
     ap.add_argument("--interval", type=float, help="SRM 요청 간격(초). 기본 full 5초, daily 3초")
+    ap.add_argument("--pause-every", type=int, help="공고 N건마다 쉼 (기본 full 5, daily 10)")
+    ap.add_argument("--pause-seconds", type=int, help="쉬는 시간(초) (기본 full 60, daily 30)")
+    ap.add_argument("--max-blocks", type=int,
+                    help="차단 의심 후 쉬고 다시 시도할 횟수. 0=첫 신호에 바로 멈춤 (기본 full 20, daily 1)")
     ap.add_argument("--srm-revision-check", type=int, default=0, metavar="N",
                     help="완료된 진행 중 공고 N건의 SRM 정정 차수를 다시 확인 (SRM만 바뀐 경우 감지, 기본 0)")
     ap.add_argument("--refresh", action="store_true", help="이미 수집한 공고도 다시 처리")
@@ -654,7 +658,8 @@ def main():
             if needs_evaluation_fallback(db, notice_no):
                 return {"notice_no": notice_no, "evaluation": {"status": "deferred"}}
             return process_notice_extraction(db, notice_no, **budgets)
-    conf = MODE_DEFAULTS[args.mode]
+    conf = {**MODE_DEFAULTS[args.mode],
+            **{k: v for k in ("pause_every", "pause_seconds", "max_blocks") if (v := getattr(args, k)) is not None}}
     interval = args.interval or conf["interval"]
 
     db = connect(args.db)
@@ -762,6 +767,7 @@ def main():
                   f"공고문={'O' if 'NOTICE' in found else 'X'} 적격심사기준={'O' if 'CRITERIA' in found else 'X'}",
                   flush=True)
             if conf["pause_every"] and processed % conf["pause_every"] == 0 and i < len(targets):
+                print(f"  {conf['pause_every']}건마다 쉼: {conf['pause_seconds']}초", flush=True)
                 time.sleep(conf["pause_seconds"])
         if args.with_llm:  # LLM 비용 제한: 산식 보완은 실행당 1건. 실패하면 그대로 남아 다음 실행에서 다시 대상
             db.commit()
