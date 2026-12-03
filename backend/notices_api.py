@@ -9,6 +9,7 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
+from backend import participation
 from backend.db.init_db import DEFAULT_DB_PATH
 
 SCOPE = """company_id_src = 'COM01' AND purchase_type = 'ConstructionService' AND bid_type = 'QualifiedEval'"""
@@ -107,6 +108,7 @@ def get_notice(db, notice_no):
         FROM bid_attachment WHERE notice_no=? ORDER BY doc_kind, filename
     """, (notice_no,))]
     notice["required_documents"] = _required_documents(db, notice_no)
+    notice["participation"] = participation.for_notice(db, notice_no)  # 공고문 입찰참가자격 조항 원문
     return notice
 
 
