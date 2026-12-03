@@ -563,7 +563,7 @@ def llm_evaluation_target(db):
     return next((no for no, _ in rows if needs_evaluation_fallback(db, no)), None)
 
 
-def detail_targets(db, args, new_nos):
+def detail_targets(db, args):
     """상세 수집 대상 (DB 기준): 신규·정정·첨부변경(needs_recollect)·이전에 못 끝낸 공고. 완료 공고는 재사용."""
     if args.notice:
         rows = db.execute(f"SELECT notice_no, api_raw FROM bid_notice WHERE notice_no IN "
@@ -581,8 +581,9 @@ def detail_targets(db, args, new_nos):
             row = json.loads(raw)
             row["no"] = notice_no
             targets.append(row)
-    # 정정·첨부변경 → 신규 → 마감 임박 순
-    targets.sort(key=lambda r: (not is_flagged(db, r["no"]), r["no"] not in new_nos))
+    # 정정·첨부변경 → 마감 임박 순 (DB 정렬 그대로). 신규를 앞에 두면 하루 한도(--limit)에서
+    # 새 공고가 매일 먼저 차지해 밀린 공고가 마감될 때까지 못 받는다 (2026-12-03: 밀린 75건 대신 신규 10건)
+    targets.sort(key=lambda r: not is_flagged(db, r["no"]))
     return targets
 
 
@@ -702,7 +703,7 @@ def main():
             srm = clients.SrmClient(interval=interval)
             revision_changed = check_srm_revisions(db, srm, args.srm_revision_check)
             print(f"SRM 정정 차수 확인 {args.srm_revision_check}건 중 변경 {len(revision_changed)}건 {revision_changed}")
-        targets = detail_targets(db, args, set(changes[NEW]))
+        targets = detail_targets(db, args)
         pending = len(targets)
         if args.limit is not None:
             targets = targets[:args.limit]
