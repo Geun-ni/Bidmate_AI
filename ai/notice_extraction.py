@@ -173,9 +173,10 @@ def run_documents(db, notice, request, model, max_output_tokens):
                 return {"status": "already_processed", "usage": response.get("usage")}
             saved = upsert_documents(db, notice, readable, result["items"], "LLM")
             set_document_status(db, notice, version, "DONE")
-    except (RuntimeError, ValueError, sqlite3.Error, OSError):
+    except (RuntimeError, ValueError, sqlite3.Error, OSError) as error:
         if phase in ("validation", "save"):
-            event("llm_" + phase + "_failed", "required_documents", notice_no=notice, response=response)
+            event("llm_" + phase + "_failed", "required_documents", notice_no=notice, response=response,
+                  error_type=type(error).__name__, reason=str(error))
         with save_transaction(db):
             if (document_version(load_sources(db, notice)) == version
                     and not documents_done(db, notice, version)):
@@ -249,7 +250,8 @@ def process_notice_extraction(db, notice, *, caller=llm_documents.call_openai,
                                             "issues": draft["issues"], "usage": response.get("usage")}
         except (RuntimeError, ValueError, sqlite3.Error, OSError) as error:
             if phase:
-                event("llm_" + phase + "_failed", "evaluation_rules", notice_no=notice, response=response)
+                event("llm_" + phase + "_failed", "evaluation_rules", notice_no=notice, response=response,
+                      error_type=type(error).__name__, reason=str(error))
             result["evaluation"] = {"status": "failed", "error": str(error)}
         try:
             result["documents"] = run_documents(
