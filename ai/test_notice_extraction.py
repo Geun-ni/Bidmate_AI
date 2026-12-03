@@ -45,8 +45,13 @@ class NoticeExtractionTest(unittest.TestCase):
                 result = {"rows": [row()], "issues": []}
             else:
                 self.assertEqual(self.db.execute("SELECT updated_by FROM evaluation_rule").fetchone()[0], "LLM")
-                self.assertEqual([tuple(item)[:2] for item in self.document_rows()], [("실적증명서", "PARSER")])
+                self.assertEqual([tuple(item)[:3] for item in self.document_rows()],
+                                 [("실적증명서", "PARSER", "REVIEW")])
                 result = {"covered_attachment_ids": [1, 2], "issues": [], "items": [
+                    dict(stage="QUALIFICATION", submit_to="CONTRACT_DEPT", name="실적증명서",
+                         requirement_type="REQUIRED", alternative_group=None, validity_note=None,
+                         condition_note=None, source_attachment_id=1, source_location="제출서류",
+                         source_quote="1. 실적증명서 1부"),
                     dict(stage="QUALIFICATION", submit_to="CONTRACT_DEPT", name="특허증",
                          requirement_type="CONDITIONAL", alternative_group=None, validity_note=None,
                          condition_note="가점 신청 시", source_attachment_id=2, source_location="가점 안내",
@@ -59,28 +64,50 @@ class NoticeExtractionTest(unittest.TestCase):
         first = process_notice_extraction(self.db, "N1", caller=fake_call)
         self.assertEqual(first["evaluation"]["saved"], 1)
         self.assertEqual(first["documents"]["llm_saved"], 1)
+        self.assertEqual(first["documents"]["verified"], 1)
         self.assertEqual([tuple(item)[:3] for item in self.document_rows()],
-                         [("실적증명서", "PARSER", "REVIEW"), ("특허증", "LLM", "REVIEW")])
+                         [("실적증명서", "PARSER", "VERIFIED"), ("특허증", "LLM", "REVIEW")])
         self.assertIsNone(self.db.row_factory)
         second = process_notice_extraction(self.db, "N1", caller=fake_call)
         self.assertEqual(second["evaluation"]["status"], "skipped")
         self.assertEqual(second["documents"]["status"], "already_processed")
         self.assertEqual(calls, ["evaluation_rules", "required_documents"])
 
-    def test_rule_only_notice_has_no_api_calls(self):
-        self.db.execute("UPDATE bid_document_content SET rule_extracted=1 WHERE attachment_id=1")
-        self.db.execute("UPDATE bid_document_content SET text='공고 기본 정보' WHERE attachment_id=2")
-        self.db.commit()
+    def llm_response(self, items):
+        result = {"covered_attachment_ids": [1, 2], "issues": [], "items": items}
+        return {"status": "completed", "output": [{"content": [
+            {"type": "output_text", "text": json.dumps(result)},
+        ]}]}
 
-        def fail_if_called(payload, key):
-            self.fail("Rule-only notice should not call the API")
+    def test_rule_item_without_llm_confirmation_stays_review(self):
+        calls = []
 
-        result = process_notice_extraction(self.db, "N1", caller=fail_if_called,
-                                           reserve_document_llm=fail_if_called,
-                                           reserve_evaluation_llm=fail_if_called)
-        self.assertEqual(result["evaluation"]["status"], "skipped")
-        self.assertEqual(result["documents"]["status"], "rule_only")
-        self.assertEqual(len(self.document_rows()), 1)
+        def fake_call(payload, key):
+            calls.append(payload["text"]["format"]["name"])
+            return self.llm_response([])
+
+        result = process_notice_extraction(self.db, "N1", caller=fake_call, skip_evaluation=True)
+        self.assertEqual(calls, ["required_documents"])
+        self.assertEqual(result["documents"]["status"], "review")
+        self.assertEqual([tuple(item)[:3] for item in self.document_rows()],
+                         [("실적증명서", "PARSER", "REVIEW")])
+
+    def test_invalid_llm_item_is_rejected_alone_and_wording_only_warns(self):
+        valid = dict(stage="QUALIFICATION", submit_to="CONTRACT_DEPT", name="특허증",
+                     requirement_type="REQUIRED", alternative_group=None, validity_note=None,
+                     condition_note=None, source_attachment_id=2, source_location="가점 안내",
+                     source_quote="가점 신청 시 특허증 제출서류")
+        invented = dict(valid, name="없는 서류", source_quote="원문에 없는 문장")
+
+        result = process_notice_extraction(
+            self.db, "N1", caller=lambda payload, key: self.llm_response([valid, invented]),
+            skip_evaluation=True)
+        documents = result["documents"]
+        self.assertEqual(documents["status"], "review")
+        self.assertEqual(documents["rejected"], ["Source quote does not occur in original"])
+        self.assertTrue(documents["warnings"][0].startswith("Conditional or optional wording"))
+        self.assertEqual([tuple(item)[:3] for item in self.document_rows()],
+                         [("실적증명서", "PARSER", "REVIEW"), ("특허증", "LLM", "REVIEW")])
 
     def test_api_failure_preserves_rule_results_and_retry_reuses_rows(self):
         def unavailable(payload, key):

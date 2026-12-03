@@ -16,7 +16,6 @@ from backend.db.init_db import DEFAULT_DB_PATH, init_db
 
 
 UNCERTAIN = re.compile(r"또는|및|[;,·]|제외|생략|면제|갈음|경우|해당|필요\s*시|예시|별도|등(?:\s|$)")
-SUBMISSION = re.compile(r"제출\s*(?:서류|자료|하[여는]|해야)|[가-힣]+(?:증명서|확인서).*제출")
 DOC_FIELDS = (*ITEM_FIELDS, "source_quote", "source_sha256", "updated_by")
 
 
@@ -33,31 +32,29 @@ def document_version(sources):
 
 
 def rule_documents_for(sources):
+    """Rule items that need no interpretation; anything uncertain is left to the LLM."""
     candidates = rule_documents.extract_items(s for s in sources if s["doc_kind"] == "CRITERIA")
-    confirmed = []
-    gaps = []
-    for item in candidates:
-        quote = item["source_quote"]
-        if (item["condition_note"] or UNCERTAIN.search(quote)
-                or not rule_documents.LIST_ITEM.match(quote)):
-            gaps.append({"attachment_id": item["source_attachment_id"], "quote": quote})
+    return [item for item in candidates
+            if not (item["condition_note"] or UNCERTAIN.search(item["source_quote"])
+                    or not rule_documents.LIST_ITEM.match(item["source_quote"]))]
+
+
+def same_document(rule_item, item):
+    a, b = (llm_documents.normalize_name(x["name"]) for x in (rule_item, item))
+    return rule_item["stage"] == item["stage"] and (a in b or b in a)
+
+
+def compare_results(rule_items, items):
+    """Rule items the LLM independently confirmed become VERIFIED; the rest stay REVIEW."""
+    agreed, extra = {}, []
+    for item in items:
+        match = next((rule for rule in rule_items if same_document(rule, item)), None)
+        if (match and item["requirement_type"] == match["requirement_type"]
+                and item["alternative_group"] == match["alternative_group"]):
+            agreed[match["position"]] = {**match, "verification_status": "VERIFIED"}
         else:
-            confirmed.append(item)
-    for source in sources:
-        attachment_id = source["attachment_id"]
-        covered = {item["source_quote"] for item in confirmed
-                   if item["source_attachment_id"] == attachment_id}
-        lines = source["content"].splitlines()
-        for index, line in enumerate(lines):
-            if not SUBMISSION.search(line) or line in covered:
-                continue
-            if (rule_documents.LIST_START.search(line) and not UNCERTAIN.search(line)
-                    and any(next_line in covered for next_line in lines[index + 1:index + 4])):
-                continue
-            gaps.append({"attachment_id": attachment_id, "quote": line})
-    if not confirmed and not gaps:
-        gaps.append({"reason": "No explicit qualification-document list was found"})
-    return confirmed, gaps
+            extra.append(item)
+    return list(agreed.values()), extra
 
 
 @contextmanager
@@ -73,8 +70,8 @@ def upsert_documents(db, notice, sources, items, updated_by):
     saved = 0
     for item in items:
         source = source_map[item["source_attachment_id"]]
-        values = {**item, "notice_no": notice, "source_sha256": source["sha256"],
-                  "verification_status": "REVIEW", "updated_by": updated_by}
+        values = {"verification_status": "REVIEW", **item, "notice_no": notice,
+                  "source_sha256": source["sha256"], "updated_by": updated_by}
         rows = db.execute("""SELECT * FROM required_document_item
                            WHERE notice_no=? AND stage=? ORDER BY position""",
                           (notice, item["stage"])).fetchall()
@@ -88,7 +85,7 @@ def upsert_documents(db, notice, sources, items, updated_by):
             raise ValueError("Multiple existing document items match the same result")
         if matches:
             row = matches[0]
-            if (row["updated_by"] not in ("PARSER", "LLM") or row["verification_status"] == "VERIFIED"
+            if (row["updated_by"] not in ("PARSER", "LLM")
                     or (updated_by == "PARSER" and row["updated_by"] == "LLM"
                         and row["source_sha256"] == source["sha256"])):
                 continue
@@ -128,31 +125,24 @@ def run_documents(db, notice, request, model, max_output_tokens):
     if documents_done(db, notice, version):
         return {"status": "already_processed"}
     readable = [s for s in sources if s["read_status"] == "SUCCESS" and (s["content"] or "").strip()]
-    candidates, gaps = rule_documents_for(readable)
+    rule_items = rule_documents_for(readable)
     complete_source = {"NOTICE", "CRITERIA"}.issubset({s["doc_kind"] for s in readable})
     with save_transaction(db):
         if document_version(load_sources(db, notice)) != version:
             raise ValueError("Document source changed before saving rule results")
         if documents_done(db, notice, version):
             return {"status": "already_processed"}
-        rule_count = upsert_documents(db, notice, readable, candidates, "PARSER")
-        set_document_status(db, notice, version,
-                            "PENDING" if gaps or not complete_source else "DONE")
-    if complete_source and not gaps:
-        return {"status": "rule_only", "rule_saved": rule_count}
+        rule_count = upsert_documents(db, notice, readable, rule_items, "PARSER")
+        set_document_status(db, notice, version, "PENDING")
     response = None
     phase = "preflight"
     try:
         if not complete_source:
-            raise ValueError("Readable notice and criteria are required before document fallback")
-        payload = llm_documents.request_payload(notice, readable, model, max_output_tokens, candidates)
-        data = json.loads(payload["input"][0]["content"])
-        data["unresolved_rule_evidence"] = gaps
-        payload["input"][0]["content"] = json.dumps(data, ensure_ascii=False)
+            raise ValueError("Readable notice and criteria are required for LLM extraction")
+        payload = llm_documents.request_payload(notice, readable, model, max_output_tokens)
         payload["instructions"] += (
             "\n이번 요청 범위는 적격심사 단계(QUALIFICATION)만이다. "
-            "rule_candidates는 이미 저장된 항목이다. 원문 전체 맥락에서 누락된 서류나 "
-            "보완할 조건이 있는 항목만 반환하고, 변경 없는 후보는 반복하지 않는다. "
+            "rule_candidates는 비어 있다. 원문만으로 이 단계의 제출서류를 빠짐없이 반환한다. "
             "확정 못 한 사항은 issues에 남긴다."
         )
         requested = request(payload)
@@ -160,18 +150,20 @@ def run_documents(db, notice, request, model, max_output_tokens):
             return {"status": "deferred", "reason": "document_llm_limit", "rule_saved": rule_count}
         response, result = requested
         phase = "validation"
-        llm_documents.validate_output(result, readable)
-        if any(item["stage"] != "QUALIFICATION" for item in result["items"]):
-            raise ValueError("Fallback returned documents outside the qualification stage")
+        items, rejected, warnings = llm_documents.check_output(result, readable)
+        outside = [item for item in items if item["stage"] != "QUALIFICATION"]
+        items = [item for item in items if item["stage"] == "QUALIFICATION"]
         if not result["items"] and result["issues"]:
-            raise ValueError("Document fallback reported unresolved issues without any items")
+            raise ValueError("Document extraction reported unresolved issues without any items")
+        agreed, extra = compare_results(rule_items, items)
         phase = "save"
         with save_transaction(db):
             if document_version(load_sources(db, notice)) != version:
                 raise ValueError("Document source changed during LLM extraction")
             if documents_done(db, notice, version):
                 return {"status": "already_processed", "usage": response.get("usage")}
-            saved = upsert_documents(db, notice, readable, result["items"], "LLM")
+            verified = upsert_documents(db, notice, readable, agreed, "PARSER")
+            saved = upsert_documents(db, notice, readable, extra, "LLM")
             set_document_status(db, notice, version, "DONE")
     except (RuntimeError, ValueError, sqlite3.Error, OSError) as error:
         if phase in ("validation", "save"):
@@ -182,8 +174,9 @@ def run_documents(db, notice, request, model, max_output_tokens):
                     and not documents_done(db, notice, version)):
                 set_document_status(db, notice, version, "FAILED")
         raise
-    event("llm_saved", "required_documents", notice_no=notice, response=response, rows=saved)
-    return {"status": "review", "rule_saved": rule_count, "llm_saved": saved,
+    event("llm_saved", "required_documents", notice_no=notice, response=response, rows=saved + verified)
+    return {"status": "review", "rule_saved": rule_count, "verified": verified, "llm_saved": saved,
+            "rejected": rejected, "warnings": warnings, "outside_stage": len(outside),
             "issues": result["issues"], "usage": response.get("usage")}
 
 
@@ -191,13 +184,14 @@ def process_notice_extraction(db, notice, *, caller=llm_documents.call_openai,
                               max_chars=300000, max_output_tokens=16000,
                               reserve_document_llm=None, reserve_evaluation_llm=None,
                               skip_evaluation=False):
-    """Run evaluation fallback, then save rule documents and fill their gaps.
+    """Run evaluation fallback, then save rule documents and cross-check them with an LLM.
 
     Call with a collected notice and a connection with no active transaction.
     Share each task's reservation callback across the collection run.
     Each callback returns True once, immediately before a paid attempt.
     A failed call still consumes the reservation. A deferred document
-    keeps its saved rule results and PENDING status.
+    keeps its saved rule results and PENDING status. A rule item the LLM
+    independently confirms is VERIFIED; any other item is REVIEW.
     Use skip_evaluation when processing documents outside the evaluation budget.
     """
     if db.in_transaction:
