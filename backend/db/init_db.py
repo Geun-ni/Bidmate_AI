@@ -48,6 +48,7 @@ def schema_files():
 # 기존 DB에 컬럼 추가 (CREATE TABLE IF NOT EXISTS 는 이미 있는 테이블에 컬럼을 더하지 않으므로)
 # (테이블, 컬럼, ADD COLUMN 정의) — 새 DB에는 schema/*.sql 정의로 이미 들어가 있어 건너뛴다
 COLUMN_MIGRATIONS = [
+    ("llm_usage_event", "reason", "TEXT"),
     ("bid_notice", "api_created_at", "TEXT"),
     ("bid_notice", "srm_revision", "TEXT"),
     ("bid_notice", "needs_recollect", "INTEGER NOT NULL DEFAULT 0 CHECK (needs_recollect IN (0, 1))"),

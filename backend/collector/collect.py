@@ -563,7 +563,7 @@ def llm_evaluation_target(db):
     return next((no for no, _ in rows if needs_evaluation_fallback(db, no)), None)
 
 
-def detail_targets(db, args, new_nos):
+def detail_targets(db, args):
     """상세 수집 대상 (DB 기준): 신규·정정·첨부변경(needs_recollect)·이전에 못 끝낸 공고. 완료 공고는 재사용."""
     if args.notice:
         rows = db.execute(f"SELECT notice_no, api_raw FROM bid_notice WHERE notice_no IN "
@@ -575,14 +575,22 @@ def detail_targets(db, args, new_nos):
         params = () if args.include_closed else (datetime.now().strftime("%Y-%m-%d %H:%M:%S"),)
         rows = db.execute(f"SELECT notice_no, api_raw FROM bid_notice WHERE {where} "
                           "ORDER BY needs_recollect DESC, attend_req_close_at, notice_no", params).fetchall()
-    targets = []
+    targets, today, held = [], datetime.now().strftime("%Y%m%d"), 0
     for notice_no, raw in rows:
         if args.refresh or args.notice or not is_done(db, notice_no):
             row = json.loads(raw)
             row["no"] = notice_no
+            # 오늘 공고된 건은 다음 날 받는다: SRM 이 당일 올린 첨부를 '페이지를 찾을 수 없습니다'(HTML)로 주는 경우가
+            # 있어 문서 없이 '완료'로 남는다 (2026-12-03 감리 3건). --notice 로 직접 고른 공고는 예외
+            if not args.notice and re.sub(r"\D", "", row.get("noticeDate") or "")[:8] >= today:
+                held += 1
+                continue
             targets.append(row)
-    # 정정·첨부변경 → 신규 → 마감 임박 순
-    targets.sort(key=lambda r: (not is_flagged(db, r["no"]), r["no"] not in new_nos))
+    if held:
+        print(f"  오늘 공고된 {held}건은 내일 받음 (당일 첨부는 SRM 에서 아직 안 받아질 수 있음)")
+    # 정정·첨부변경 → 마감 임박 순 (DB 정렬 그대로). 신규를 앞에 두면 하루 한도(--limit)에서
+    # 새 공고가 매일 먼저 차지해 밀린 공고가 마감될 때까지 못 받는다 (2026-12-03: 밀린 75건 대신 신규 10건)
+    targets.sort(key=lambda r: not is_flagged(db, r["no"]))
     return targets
 
 
@@ -702,7 +710,7 @@ def main():
             srm = clients.SrmClient(interval=interval)
             revision_changed = check_srm_revisions(db, srm, args.srm_revision_check)
             print(f"SRM 정정 차수 확인 {args.srm_revision_check}건 중 변경 {len(revision_changed)}건 {revision_changed}")
-        targets = detail_targets(db, args, set(changes[NEW]))
+        targets = detail_targets(db, args)
         pending = len(targets)
         if args.limit is not None:
             targets = targets[:args.limit]
