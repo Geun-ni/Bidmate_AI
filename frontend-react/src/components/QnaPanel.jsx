@@ -55,14 +55,15 @@ export function shapeServerAnswer(r) {
     text = text.replace(/\s*\[(S\d+)\]/g, (_, id) => (numbered ? ` [근거 ${cited.indexOf(id) + 1}]` : "")).trim();
     if (numbered) sources = sources.map((s, i) => ({ ...s, num: i + 1 }));
   }
-  const notice = NOTICE_KINDS.find(([re]) => re.test(text))?.[1] ?? null;
+  // note: 안내 종류 배지. (메시지의 notice 칸은 질문 기준 공고번호라 이름을 따로 쓴다)
+  const note = NOTICE_KINDS.find(([re]) => re.test(text))?.[1] ?? null;
   return {
     kind: "answer",
     text,
     sources,
-    notice,
+    note,
     // 원문을 달라고 한 질문은 첫 원문을 펼쳐서 보여 준다
-    openFirst: notice?.key === "original" || (hadExcerpts && sources.length === 1),
+    openFirst: note?.key === "original" || (hadExcerpts && sources.length === 1),
     answerId: r?.answer_id ?? null,
     documentItemIds: r?.document_item_ids ?? [],
   };
@@ -276,8 +277,8 @@ export default function QnaPanel() {
                         <p className="qna-bubble qna-typing" aria-label="답변 작성 중"><span /><span /><span /></p>
                       ) : (
                         <>
-                          <div className={`qna-bubble${m.notice ? ` qna-note qna-note-${m.notice.key}` : ""}`}>
-                            {m.notice && <span className="qna-note-badge">{m.notice.label}</span>}
+                          <div className={`qna-bubble${m.note ? ` qna-note qna-note-${m.note.key}` : ""}`}>
+                            {m.note && <span className="qna-note-badge">{m.note.label}</span>}
                             {m.text}
                           </div>
                           {m.sources?.length > 0 && <Sources sources={m.sources} openFirst={m.openFirst} />}
@@ -289,9 +290,18 @@ export default function QnaPanel() {
                               <FeedbackReaction
                                 compact
                                 target="qna"
-                                refId={String(m.id)}
+                                // 서버 답변이면 서버가 준 answer_id로, 화면이 만든 답변이면 화면 메시지 번호로 (이슈 #67)
+                                refId={m.answerId ?? `local-${m.id}`}
                                 question="이 답변이 도움이 됐나요?"
-                                extra={{ question: m.question, answer: m.text.slice(0, 1000), source: m.kind === "local" ? "rule" : "llm", notice_no: m.notice ?? pinned ?? null }}
+                                extra={{
+                                  question: m.question,
+                                  answer: m.text.slice(0, 1000),
+                                  source: m.kind === "local" ? "rule" : "server",
+                                  answer_id: m.answerId ?? null,
+                                  document_item_ids: m.documentItemIds ?? [],
+                                  notice_kind: m.note?.key ?? null, // 근거 부족·한도 소진 같은 안내였는지
+                                  notice_no: m.notice ?? pinned ?? null,
+                                }}
                               />
                             </>
                           )}
