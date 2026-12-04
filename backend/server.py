@@ -55,8 +55,9 @@ class DemoHandler(SimpleHTTPRequestHandler):
         response = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         if cookie is not None:  # 빈 문자열이면 쿠키 삭제 (로그아웃)
+            secure = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""  # nginx 뒤 https 배포
             self.send_header("Set-Cookie", f"{auth.COOKIE}={cookie}; Path=/; HttpOnly; SameSite=Lax; "
-                                           f"Max-Age={auth.SESSION_SECONDS if cookie else 0}")
+                                           f"Max-Age={auth.SESSION_SECONDS if cookie else 0}{secure}")
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(response)))
         self.send_header("Cache-Control", "no-store")
@@ -138,8 +139,8 @@ window.close();</script>""")
         """→ (함수, 로그인 필요 여부) 또는 None. 함수(db, body) → 결과(None 이면 404). GET 은 읽기 전용 DB"""
         q = lambda k: query.get(k, [""])[0]
         match (method, parts):
-            case ("POST", ["api", "qna"]):                            # 챗봇 답변 (LLM 은 로그인·하루 한도를 AI 모듈이 확인)
-                return (lambda db, b: qna.answer(db, b, user)), False
+            case ("POST", ["api", "qna"]):                            # 챗봇 답변 (하루 LLM 한도는 AI 모듈이 확인)
+                return (lambda db, b: qna.answer(db, b, user)), True
             case ("POST", ["api", "feedback"]):                       # 베타 의견 저장 (로그인 없이도 가능)
                 return (lambda db, b: feedback.save(db, b, user)), False
             case ("GET", ["api", "admin", "feedback"]):               # 베타 의견 목록 (관리자만, ?kind=&limit=&offset=)
@@ -168,7 +169,7 @@ window.close();</script>""")
                 return (lambda db, b: scoring.calculate(
                     db, no, b.get("inputs") or {},
                     company_id=b.get("company_id") if b.get("company_id") and user and
-                    auth.can_access_company(db, user, b.get("company_id")) else None)), False
+                    auth.can_access_company(db, user, b.get("company_id")) else None)), True
             case ("PUT", ["api", "companies", cid, "uploaded-criteria", no]):  # 기준서 직접 올리기 (본문=파일)
                 return (lambda db, b: uploaded_criteria.upload(db, cid, no, q("filename"), b, user)), True
             case ("GET", ["api", "companies", cid, "uploaded-criteria", no]):
@@ -179,7 +180,7 @@ window.close();</script>""")
                 return (lambda db, b: schedule.list_events(db, q("from") or None, q("to") or None,
                                                            user_id=user["user_id"])), True
             case ("GET", ["api", "schedule"]):                       # 달력: ?from=YYYY-MM-DD&to=YYYY-MM-DD
-                return (lambda db, b: schedule.list_events(db, q("from") or None, q("to") or None)), False
+                return (lambda db, b: schedule.list_events(db, q("from") or None, q("to") or None)), True
             case ("GET", ["api", "favorites"]):                      # 내 관심공고 목록
                 return (lambda db, b: favorites.list_favorites(db, user)), True
             case ("PUT", ["api", "favorites", no]):                  # 별표 켜기
@@ -312,6 +313,9 @@ window.close();</script>""")
             self.send_json(503, {"error": str(exc)})
             return
         try:
+            if self.session_user(db) is None:
+                self.send_json(401, {"error": "로그인이 필요합니다."})
+                return
             found = notices_api.attachment_file(db, int(attachment_id))
         finally:
             db.close()
@@ -334,6 +338,9 @@ window.close();</script>""")
             self.send_json(503, {"error": str(exc)})
             return
         try:
+            if self.session_user(db) is None:
+                self.send_json(401, {"error": "로그인이 필요합니다."})
+                return
             if url.path == "/api/notices":
                 query = parse_qs(url.query)
                 include_closed = query.get("include_closed", ["0"])[0] in ("1", "true")

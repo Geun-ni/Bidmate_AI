@@ -1,4 +1,4 @@
-"""POST /api/qna·/api/feedback 연결 테스트 — 수집 DB 사본(임시 폴더)으로 서버를 띄워 확인한다. LLM 은 부르지 않는다 (한도 0).
+"""POST /api/qna·/api/feedback·로그인 확인 연결 테스트 — 수집 DB 사본(임시 폴더)으로 서버를 띄워 확인한다. LLM 은 부르지 않는다 (한도 0).
 
     python -m unittest tests.test_qna_api -v
 """
@@ -16,7 +16,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-from backend import companies_api, notices_api, server
+from backend import auth, companies_api, notices_api, server
 from backend.db.init_db import DEFAULT_DB_PATH, init_db
 
 
@@ -39,6 +39,10 @@ class QnaApiTest(unittest.TestCase):
         db = notices_api.connect(path)
         cls.notice = db.execute("SELECT notice_no FROM bid_notice ORDER BY notice_no DESC LIMIT 1").fetchone()[0]
         db.close()
+        db = companies_api.connect(path)
+        _, token = auth.signup(db, {"email": "qna@bidmate.test", "password": "password-1"})
+        db.close()
+        cls.cookie = f"{auth.COOKIE}={token}"
 
     @classmethod
     def tearDownClass(cls):
@@ -48,14 +52,24 @@ class QnaApiTest(unittest.TestCase):
             p.stop()
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
-    def post(self, data, url=None):
-        req = urllib.request.Request(url or self.url, data=data, method="POST",
-                                     headers={"Content-Type": "application/json"})
+    def post(self, data, url=None, login=True):
+        headers = {"Content-Type": "application/json", **({"Cookie": self.cookie} if login else {})}
+        req = urllib.request.Request(url or self.url, data=data, method="POST", headers=headers)
         try:
             with urllib.request.urlopen(req) as res:
                 return res.status, json.loads(res.read())
         except urllib.error.HTTPError as exc:
             return exc.code, json.loads(exc.read())
+
+    def get_status(self, path, login):
+        req = urllib.request.Request(self.url.replace("/api/qna", path),
+                                     headers={"Cookie": self.cookie} if login else {})
+        try:
+            with urllib.request.urlopen(req) as res:
+                return res.status
+        except urllib.error.HTTPError as exc:
+            exc.close()
+            return exc.code
 
     def oversized(self, path, length):
         """본문 없이 Content-Length 만 크게 보낸다 (서버가 본문을 읽기 전에 거절하는지 확인. 실제로 큰 본문을
@@ -126,3 +140,29 @@ class QnaApiTest(unittest.TestCase):
             code = exc.code
             exc.close()
         self.assertEqual(code, 401)
+
+    def test_notice_data_needs_login(self):
+        """로그인 없이 공고·배점·일정·원본 파일·챗봇을 못 받는다 (#70)"""
+        for path in ("/api/notices", "/api/notices?include_closed=1", f"/api/notices/{self.notice}",
+                     f"/api/notices/{self.notice}/evaluation", f"/api/notices/{self.notice}/schedule",
+                     "/api/schedule", "/api/attachments/1"):
+            with self.subTest(path=path):
+                self.assertEqual(self.get_status(path, login=False), 401)
+        self.assertEqual(self.get_status("/api/notices", login=True), 200)
+        self.assertEqual(self.get_status(f"/api/notices/{self.notice}", login=True), 200)
+        body = json.dumps({"question": "면허 조건 알려줘", "notice_no": self.notice}, ensure_ascii=False).encode()
+        self.assertEqual(self.post(body, login=False)[0], 401)
+        self.assertEqual(self.post(json.dumps({"inputs": {}}).encode(),
+                                   self.url.replace("/qna", f"/notices/{self.notice}/score"), login=False)[0], 401)
+
+    def test_cookie_secure_behind_https(self):
+        def login_cookie(headers):
+            conn = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=10)
+            conn.request("POST", "/api/auth/login", json.dumps({"email": "qna@bidmate.test", "password": "password-1"}),
+                         {"Content-Type": "application/json", **headers})
+            res = conn.getresponse()
+            res.read()
+            conn.close()
+            return res.getheader("Set-Cookie")
+        self.assertIn("; Secure", login_cookie({"X-Forwarded-Proto": "https"}))
+        self.assertNotIn("Secure", login_cookie({}))
