@@ -109,6 +109,19 @@ class LLMDocumentsTest(unittest.TestCase):
         result["items"][0].update(requirement_type="CONDITIONAL", condition_note="이미 제출한 경우 재제출 생략")
         validate_output(result, sources)
 
+    def test_submission_requirement_is_not_conditional_wording(self):
+        _, sources = load_notice(self.db, "E001")
+        result = copy.deepcopy(self.result)
+        quote = "실적증명서를 제출마감일까지 제출한 경우에만 적격심사 대상자로 결정합니다."
+        sources[1]["content"] = quote
+        result["items"][0]["source_quote"] = quote
+        validate_output(result, sources)
+        for quote in ("해당하는 경우에만 실적증명서를 제출한다.", "필요시 실적증명서를 제출한 경우에만 인정한다."):
+            sources[1]["content"] = quote
+            result["items"][0]["source_quote"] = quote
+            with self.assertRaisesRegex(ValueError, "unconditional"):
+                validate_output(result, sources)
+
     def test_alternative_group_requires_the_shared_clause(self):
         _, sources = load_notice(self.db, "E001")
         result = copy.deepcopy(self.result)
