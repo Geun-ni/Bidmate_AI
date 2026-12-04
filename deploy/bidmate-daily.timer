@@ -1,0 +1,11 @@
+# 매일 12시(한국 시간)에 bidmate-daily.service 실행. 서버 경로: /etc/systemd/system/bidmate-daily.timer
+# 서버가 꺼져 있어 놓치면 켜진 뒤 한 번 실행 (Persistent). 다음 실행 시각: systemctl list-timers bidmate-daily
+[Unit]
+Description=BidMate daily collect at 12:00 KST
+
+[Timer]
+OnCalendar=*-*-* 12:00:00 Asia/Seoul
+Persistent=true
+
+[Install]
+WantedBy=timers.target

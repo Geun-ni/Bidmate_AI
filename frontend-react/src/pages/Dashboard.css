@@ -156,3 +156,7 @@ mark.hl { background: color-mix(in srgb, var(--accent) 28%, transparent); color:
   .filter-toggle { order: 3; }
 }
 .fp-area { width: 150px; }
+
+/* 마감건 포함일 때 목록 아래 안내 */
+.closed-note { text-align: center; padding: 14px 8px 4px; }
+.chip-check.is-disabled { opacity: .45; cursor: not-allowed; }

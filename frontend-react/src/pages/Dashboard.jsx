@@ -7,7 +7,7 @@ import FavoritesCalendar from "../components/dashboard/FavoritesCalendar.jsx";
 import NoticeCard from "../components/dashboard/NoticeCard.jsx";
 import Select from "../components/Select.jsx";
 import { Disclaimer, EmptyState, Highlight, Money, isInactive } from "../components/ui.jsx";
-import { nextDeadline } from "../lib/notice.js";
+import { nextDeadline, trackStage } from "../lib/notice.js";
 import { load, save } from "../lib/storage.js";
 import { fullDateTime, shortDateTime } from "../lib/format.js";
 import { useCountUp } from "../lib/motion.js";
@@ -83,7 +83,7 @@ const inArea = (n, code) => (code === "NONE" ? !n.areas?.length : n.areas?.inclu
 const isRestrictionFree = (n) => ["license", "qualification", "region", "licenseMain"].every((k) => n.conditions[k]?.status === "제한 없음");
 
 export default function Dashboard() {
-  const { user, company, companyLoading, notices: allNotices, lastRun, loading: noticesLoading, error, reload, favorites } = useAppState();
+  const { user, company, companyLoading, notices: allNotices, lastRun, loading: noticesLoading, error, reload, favorites, loadClosedNotices, closedLoading } = useAppState();
   // 업체 기준 판정 전에는 목록을 보여 주지 않는다 (판정 없는 목록이 추천처럼 보이지 않게)
   const loading = noticesLoading || user === undefined || companyLoading;
   const notices = allNotices;
@@ -208,6 +208,11 @@ export default function Dashboard() {
   }, [q, filters.showInactive, noticesLoading]);
   const searching = Boolean(q);
 
+  // '마감건 포함'을 켜면 마감 공고(상세 수집된 것)를 한 번 받아 목록에 넣는다
+  useEffect(() => {
+    if (filters.showInactive && !noticesLoading) loadClosedNotices();
+  }, [filters.showInactive, noticesLoading, loadClosedNotices]);
+
   const update = (patch) =>
     setFilters((f) => {
       const next = { ...f, ...patch };
@@ -218,12 +223,14 @@ export default function Dashboard() {
   /** 이 공고를 지금 필터가 숨기는지 (모든 필터를 한곳에서 판단) */
   const filterOut = useMemo(() => {
     const held = new Set((company?.licenses ?? []).map((l) => l.code));
+    // 관심공고만: 사용자가 직접 고른 공고라 마감·조건불일치여도 숨기지 않는다 (참가한 공고의 투찰·개찰 일정을 따라가기 위해)
+    const track = filters.favoritesOnly;
     return (n) => {
-      if (!filters.showMismatch && n.judgment.overall === "MISMATCH") return true;
-      if (filters.favoritesOnly && !favorites.includes(n.id)) return true;
-      // "참가 가능"/"확인 필요" 필터에는 마감된 공고를 넣지 않는다 (참가할 수 없으므로)
-      if (filters.judgment !== "ALL" && (n.judgment.overall !== filters.judgment || isInactive(n))) return true;
-      if (!filters.showInactive && isInactive(n)) return true;
+      if (track && !favorites.includes(n.id)) return true;
+      if (!track && !filters.showMismatch && n.judgment.overall === "MISMATCH") return true;
+      // "참가 가능"/"확인 필요" 필터에는 마감된 공고를 넣지 않는다 (참가할 수 없으므로). 관심공고 보기에서는 판정만 본다
+      if (filters.judgment !== "ALL" && (n.judgment.overall !== filters.judgment || (!track && isInactive(n)))) return true;
+      if (!track && !filters.showInactive && isInactive(n)) return true;
       if (filters.type !== "ALL" && n.type !== filters.type) return true;
       const region = n.conditions.region;
       if (filters.region === "NATIONWIDE" && region?.status !== "제한 없음") return true;
@@ -260,8 +267,24 @@ export default function Dashboard() {
     // 금액 낮은순: 금액이 없는 공고는 맨 뒤로
     const byPriceAsc = (a, b) => (a.estimatedPrice ?? Infinity) - (b.estimatedPrice ?? Infinity);
     const bySort = { price: byPrice, priceAsc: byPriceAsc, deadline: byDeadline };
-    // 종료(마감·취소) 공고는 항상 아래로
-    return list.sort((a, b) => isInactive(a) - isInactive(b) || (bySort[filters.sort] ?? byDeadline)(a, b));
+    // 관심공고 보기: 다음 일정(신청 마감·투찰 마감·개찰)이 가까운 순. 일정이 다 지난 공고는 아래로, 최근에 끝난 것부터
+    if (filters.favoritesOnly) {
+      const st = new Map(list.map((n) => [n.id, trackStage(n)]));
+      const t = (n) => new Date(st.get(n.id).iso ?? 0).getTime();
+      return list.sort((a, b) => {
+        const da = st.get(a.id).done, db = st.get(b.id).done;
+        if (da !== db) return da - db;
+        if ((filters.sort ?? "deadline") !== "deadline") return bySort[filters.sort](a, b);
+        return da ? t(b) - t(a) : t(a) - t(b);
+      });
+    }
+    // 종료(마감·취소) 공고는 항상 아래로. 종료 공고끼리 마감순이면 최근에 끝난 것부터
+    return list.sort((a, b) => {
+      const ia = isInactive(a), ib = isInactive(b);
+      if (ia !== ib) return ia - ib;
+      if (ia && (filters.sort ?? "deadline") === "deadline") return byDeadline(b, a);
+      return (bySort[filters.sort] ?? byDeadline)(a, b);
+    });
   }, [matched, filters, filterOut]);
 
   const stats = useMemo(() => {
@@ -408,7 +431,7 @@ export default function Dashboard() {
         ) : !loading && !user ? (
           <div className="card">
             <EmptyState title="로그인하고 업체정보를 등록해 주세요" action={<><Link to="/login" className="btn btn-primary">로그인 / 회원가입</Link><TestLoginButton /></>}>
-              보유 면허·제한경쟁입찰자격·본점 소재지를 등록하면 진행 중인 한전 SRM 공고 {allNotices.length}건 중 참가할 수 있는 공고를 추천해 드립니다.
+              보유 면허·제한경쟁입찰자격·본점 소재지를 등록하면 진행 중인 한전 SRM 공고 {allNotices.filter((n) => !isInactive(n)).length}건 중 참가할 수 있는 공고를 추천해 드립니다.
             </EmptyState>
           </div>
         ) : !loading && !company ? (
@@ -465,10 +488,17 @@ export default function Dashboard() {
             <ul className="notice-list">
               {visible.map((n, i) => (
                 <li key={n.id} data-reveal style={{ "--i": Math.min(i, 4) }}>
-                  <NoticeCard notice={n} highlight={searching ? q : undefined} />
+                  <NoticeCard notice={n} highlight={searching ? q : undefined} track={filters.favoritesOnly} />
                 </li>
               ))}
             </ul>
+            {filters.showInactive && !searching && (
+              <p className="small muted closed-note" aria-live="polite">
+                {closedLoading
+                  ? "마감 공고를 불러오는 중…"
+                  : "마감 공고는 참가조건까지 수집된 공고만 보입니다. 그 밖의 마감 공고는 위 검색창에서 공고명이나 공고번호로 찾을 수 있습니다."}
+              </p>
+            )}
             {searching && closedExtra.length > 0 && (
               <section className="card card-pad closed-results" aria-labelledby="closed-title">
                 <h2 id="closed-title">참가신청이 끝난 공고 <span className="muted small num">{closedExtra.length}건</span></h2>
@@ -513,9 +543,9 @@ function FilterPanel({ filters, update, onClose }) {
   };
   const presetOn = (p) => filters.priceMin === p.min && filters.priceMax === p.max;
   const noPrice = filters.priceMin == null && filters.priceMax == null;
-  const check = (key, label, hint) => (
-    <label className="chip-check" title={hint}>
-      <input type="checkbox" checked={filters[key]} onChange={(e) => update({ [key]: e.target.checked })} />
+  const check = (key, label, hint, disabled = false) => (
+    <label className={`chip-check${disabled ? " is-disabled" : ""}`} title={hint}>
+      <input type="checkbox" checked={filters[key]} disabled={disabled} onChange={(e) => update({ [key]: e.target.checked })} />
       {label}
     </label>
   );
@@ -524,9 +554,10 @@ function FilterPanel({ filters, update, onClose }) {
       <div className="fp-row">
         <span className="fp-label">보기 범위</span>
         <div className="fp-items">
-          {check("favoritesOnly", "★ 관심공고만")}
-          {check("showInactive", "마감건 포함", "참가신청이 끝난 관심공고·검색 결과도 함께")}
-          {check("showMismatch", "조건불일치 포함", "우리 업체 조건과 맞지 않아 기본으로 숨긴 공고도 함께")}
+          {check("favoritesOnly", "★ 관심공고만", "별표한 공고는 마감·조건불일치여도 모두 보이고, 투찰·개찰까지 다음 일정이 가까운 순으로 정렬합니다")}
+          {/* 관심공고만을 켜면 마감·조건불일치 공고도 이미 다 보여서 두 칸은 쓰지 않는다 */}
+          {check("showInactive", "마감건 포함", filters.favoritesOnly ? "관심공고만 보기에서는 마감 공고도 늘 함께 보입니다" : "투찰이 끝난 공고도 함께", filters.favoritesOnly)}
+          {check("showMismatch", "조건불일치 포함", filters.favoritesOnly ? "관심공고만 보기에서는 조건불일치 공고도 늘 함께 보입니다" : "우리 업체 조건과 맞지 않아 기본으로 숨긴 공고도 함께", filters.favoritesOnly)}
         </div>
       </div>
       <div className="fp-row">

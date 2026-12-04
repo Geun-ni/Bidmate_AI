@@ -1,13 +1,18 @@
 import { Link } from "react-router-dom";
-import { shortDateTime } from "../../lib/format.js";
-import { nextDeadline } from "../../lib/notice.js";
+import { dday, shortDateTime } from "../../lib/format.js";
+import { nextDeadline, trackStage } from "../../lib/notice.js";
 import { useAppState } from "../../state/AppState.jsx";
 import { Dday, Highlight, JudgmentBadge, Money, NoticeStatusBadge, Star, isInactive } from "../ui.jsx";
 import "./NoticeCard.css";
 
-export default function NoticeCard({ notice, highlight }) {
+/**
+ * track: 관심공고 따라가기 보기. 투찰 마감이 지나도 개찰 전이면 진행 중으로 보고,
+ * 다음 일정(신청 마감·투찰 마감·개찰)을 배지로 보여 준다.
+ */
+export default function NoticeCard({ notice, highlight, track = false }) {
   const { isFavorite, toggleFavorite } = useAppState();
-  const inactive = isInactive(notice);
+  const stage = track ? trackStage(notice) : null;
+  const inactive = track ? stage.done || notice.status === "CANCELLED" : isInactive(notice);
   const deadline = nextDeadline(notice);
   const missing = Object.entries(notice.documents).filter(([, d]) => d.status === "MISSING");
   const reviewReasons = notice.judgment?.reviewReasons ?? [];
@@ -17,8 +22,9 @@ export default function NoticeCard({ notice, highlight }) {
     <article className={`notice-card card j-${overall ?? "NONE"}${inactive ? " is-inactive" : ""}`}>
       <div className="nc-top">
         <div className="nc-badges">
-          <Dday iso={deadline.iso} inactive={inactive} />
-          <NoticeStatusBadge status={notice.status} />
+          {track ? <StageBadge stage={stage} /> : <Dday iso={deadline.iso} inactive={inactive} />}
+          {/* 따라가기 보기: '마감'(참가신청 마감)은 단계 배지가 대신 알려 주므로 뺀다 */}
+          {!(track && notice.status === "CLOSED") && <NoticeStatusBadge status={notice.status} />}
           {notice.notStarted && <span className="badge badge-outline" title="참가신청 기간이 아직 시작되지 않았습니다">신청 {shortDateTime(notice.schedule.applyStart)} 시작</span>}
           {overall && <JudgmentBadge status={overall} ended={inactive} />}
         </div>
@@ -42,14 +48,30 @@ export default function NoticeCard({ notice, highlight }) {
           <dt>추정가격</dt>
           <dd><Money value={notice.estimatedPrice} /></dd>
         </div>
-        <div>
-          <dt>참가신청 마감</dt>
-          <dd className="num">{shortDateTime(notice.schedule.applyEnd)}</dd>
-        </div>
-        <div>
-          <dt>투찰 마감</dt>
-          <dd className="num">{shortDateTime(notice.schedule.bidEnd)}</dd>
-        </div>
+        {/* 따라가기 보기에서 참가신청이 끝났으면 신청 마감 대신 개찰 일시를 보여 준다 (시간 순서: 투찰 마감 → 개찰) */}
+        {track && stage.key !== "applyEnd" ? (
+          <>
+            <div>
+              <dt>투찰 마감</dt>
+              <dd className="num">{shortDateTime(notice.schedule.bidEnd)}</dd>
+            </div>
+            <div>
+              <dt>개찰</dt>
+              <dd className="num">{notice.schedule.opening ? shortDateTime(notice.schedule.opening) : <span className="muted">-</span>}</dd>
+            </div>
+          </>
+        ) : (
+          <>
+            <div>
+              <dt>참가신청 마감</dt>
+              <dd className="num">{shortDateTime(notice.schedule.applyEnd)}</dd>
+            </div>
+            <div>
+              <dt>투찰 마감</dt>
+              <dd className="num">{shortDateTime(notice.schedule.bidEnd)}</dd>
+            </div>
+          </>
+        )}
       </dl>
 
       {(reviewReasons.length > 0 || notice.correction || missing.length > 0) && (
@@ -67,4 +89,11 @@ export default function NoticeCard({ notice, highlight }) {
       )}
     </article>
   );
+}
+
+/** 다음 일정 배지: "투찰 마감 D-2", "개찰 D-DAY", "개찰 끝남" */
+function StageBadge({ stage }) {
+  if (stage.done || !stage.iso) return <span className="dday dday-over">{stage.label}</span>;
+  const d = dday(stage.iso);
+  return <span className={`dday dday-${d.level}`}>{stage.label} {d.label}</span>;
 }

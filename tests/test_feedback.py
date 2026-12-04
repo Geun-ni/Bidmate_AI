@@ -24,6 +24,8 @@ class FeedbackTest(unittest.TestCase):
         shutil.copy(DEFAULT_DB_PATH, path)
         init_db(path).close()
         self.db = companies_api.connect(path)
+        with self.db:  # 사본에 이미 쌓인 의견(사이트·MCP 시험 등)은 비우고 시작
+            self.db.execute("DELETE FROM beta_feedback")
 
     def tearDown(self):
         self.db.close()

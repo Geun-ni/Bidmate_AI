@@ -36,7 +36,8 @@ python -m backend.collector.collect --notice E012607925       # 특정 공고 �
 - 이어하기: 공고 1건 상세 수집이 끝날 때마다 커밋한다. 실행이 중단(차단·종료·PC 꺼짐)돼도 끝난 공고는 남고, 다음 실행은 `is_done()`이 거짓인 공고만 다시 고른다.
 - 상세 수집 대상은 진행 중 공고(`is_open` + 신청 마감 전)만이다. 마감된 공고는 기본정보만 저장한다(`--include-closed`로 상세 수집 가능). 180일 범위 서비스 대상 3,210건 중 진행 중은 163건(2026-11-20).
 - 다운로드 파일: `downloads/<공고번호>/` (git 제외)
-- `--srm-list` (Open API 장애 때 일회성, 2026-11-23~ 포털 장애 대응): 목록을 SRM 입찰공고 검색(한전·공사입찰·적격심사 필터)에서 받는다. DB에 없는 새 공고만 추가하고, 첨부는 SRM에서 받는다. 마지막 반영 시점(`list_synced`)을 옮기지 않으므로 Open API가 돌아온 뒤 첫 실행이 같은 기간을 공식 API로 다시 받는다. 이때 첨부 링크가 새로 생겨 이 공고들은 한 번 더 상세 수집된다. SRM 목록엔 참가신청 시작일시·등록일시가 없다.
+- **공식 API 장애 시 자동 대체** (2026-12-02~): 옵션 없이 실행해도 공식 API 목록 조회가 실패하면 같은 기간을 SRM 목록으로 대신 받는다 (아래 `--srm-list`와 같은 규칙).
+- `--srm-list` (Open API 장애 때 일회성, 2026-11-23~ 포털 장애 대응): 목록을 처음부터 SRM 입찰공고 검색(한전·공사입찰·적격심사 필터)에서 받는다. DB에 없는 새 공고만 추가하고, 첨부는 SRM에서 받는다. 마지막 반영 시점(`list_synced`)을 옮기지 않으므로 Open API가 돌아온 뒤 첫 실행이 같은 기간을 공식 API로 다시 받는다. 이때 첨부 링크가 새로 생겨 이 공고들은 한 번 더 상세 수집된다. SRM 목록엔 참가신청 시작일시·등록일시가 없다.
 - `--with-llm` (유료, 하루 1회 실행 기준): 공고마다 배점 저장 뒤 `ai/notice_extraction.py`로 서류를 보완한다. 규칙 추출 실패 산식이 있는 공고는 바로 부르지 않고, 수집이 끝난 뒤 **실행당 1건**만 LLM으로 보완한다(`llm_evaluation_target()`: 접수 중, 아직 LLM 결과 없음, 신청 마감 가까운 순). 그 공고의 서류도 이때 같이 처리된다. LLM이 실패하면 저장된 게 없어 다음 실행에서 다시 고른다.
 
 ### 공식 API로 변경을 찾는 방법과 한계 (2026-11-20 확인)
@@ -58,7 +59,17 @@ python -m backend.collector.collect --notice E012607925       # 특정 공고 �
 - 그래서 공식 API 기본정보는 그대로인데 SRM 상세만 바뀐 경우는 목록만으로는 **감지할 수 없다.** `--srm-revision-check N`을 주면 완료된 진행 중 공고 N건(마지막 수집이 오래된 순)의 `bidRevision`을 다시 조회해 저장값(`srm_revision`)과 다르면 재수집한다. 공고마다 SRM 요청 1번이 들어서 기본값은 0(끔).
 - 차수 변화 없이 투찰제한 목록만 바뀌는 경우는 차수로도 알 수 없다(각 목록을 다시 받아야 함).
 
-## 매일 자동 수집 (Windows 작업 스케줄러)
+## 매일 자동 수집 (서버, systemd 타이머)
+
+서버에서 매일 12:00(한국시간)에 수집 → 제출서류 분석(규칙만, `backend.collector.analyze_documents`)을 실행한다: `deploy/bidmate-daily.service`, `deploy/bidmate-daily.timer`.
+
+```bash
+systemctl list-timers bidmate-daily        # 다음 실행 시각
+systemctl start bidmate-daily              # 지금 한 번 실행
+journalctl -u bidmate-daily --no-pager | tail -20   # 로그
+```
+
+## 매일 자동 수집 (Windows 작업 스케줄러, 예전 운영 PC 방식)
 
 운영 PC(Windows)에서 매일 12:00(한국시간)에 `--mode daily`를 실행한다. 최초 1회는 `--mode full`을 직접 실행한다.
 

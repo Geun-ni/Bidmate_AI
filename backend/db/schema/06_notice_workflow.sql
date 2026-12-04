@@ -110,3 +110,49 @@ CREATE TABLE IF NOT EXISTS beta_feedback (
     status_updated_at  TEXT,
     status_updated_by  TEXT REFERENCES app_user(user_id) ON DELETE SET NULL
 );
+
+-- LLM 호출·사용량 기록 (이슈 #56). AI 모듈 사용량 이벤트(ai/llm_usage.py) 한 건 = 한 행.
+-- 질문·첨부 본문·API 키는 저장하지 않는다. 토큰은 llm_api_response 행에만 있다 (합산은 그 행만).
+CREATE TABLE IF NOT EXISTS llm_usage_event (
+    id               INTEGER PRIMARY KEY,
+    at               TEXT NOT NULL,          -- UTC ISO 시각 (이벤트 기록 시각)
+    day              TEXT NOT NULL,          -- 한국 날짜 YYYY-MM-DD (집계용)
+    event            TEXT NOT NULL,          -- llm_api_attempt | llm_api_response | llm_api_error | llm_validation_failed | llm_save_failed | llm_saved | llm_answered
+    task             TEXT NOT NULL,          -- evaluation_rules(산식) | required_documents(제출서류) | notice_qna(챗봇)
+    notice_no        TEXT,
+    model            TEXT,
+    response_id      TEXT,
+    provider_status  TEXT,
+    http_status      INTEGER,
+    error_type       TEXT,
+    input_tokens     INTEGER,
+    output_tokens    INTEGER,
+    total_tokens     INTEGER,
+    reason           TEXT                    -- 실패 이유 (검증·저장 실패 시 AI 모듈이 남긴 문장)
+);
+CREATE INDEX IF NOT EXISTS llm_usage_event_day ON llm_usage_event (day, task);
+-- 같은 이벤트를 두 번 넣지 않게 (로그를 다시 읽어도). response_id 가 없는 이벤트도 막도록 빈 문자열로 비교
+CREATE UNIQUE INDEX IF NOT EXISTS llm_usage_event_once ON llm_usage_event (at, event, task, ifnull(response_id, ''));
+
+-- LLM 실패 사례 (이슈 #63): 검증·저장 실패(llm_*_failed) 때마다 한 줄씩 쌓는다 (덮어쓰지 않음).
+-- 응답 본문(raw_output)은 공고 원문 인용이 들어가므로 관리자 API 로만 보고, 30일 지나면 지운다 (나머지 칸은 남김)
+CREATE TABLE IF NOT EXISTS llm_failure_case (
+    id                INTEGER PRIMARY KEY,
+    at                TEXT NOT NULL,          -- UTC ISO 시각
+    task              TEXT NOT NULL,          -- required_documents | evaluation_rules | notice_qna
+    notice_no         TEXT,
+    phase             TEXT NOT NULL,          -- 이벤트 이름에서: llm_validation_failed → validation (preflight / validation / save)
+    error_type        TEXT,                   -- 예외 클래스
+    reason            TEXT,                   -- 에러 메시지 (항목 이름·인용문 포함)
+    document_version  TEXT,                   -- 같은 입력 재현용
+    attachment_ids    TEXT,                   -- JSON 배열
+    model             TEXT,
+    response_id       TEXT,
+    input_chars       INTEGER,
+    input_tokens      INTEGER,
+    output_tokens     INTEGER,
+    total_tokens      INTEGER,
+    raw_output        TEXT                    -- 응답 본문 (최대 20,000자). 30일 지나면 NULL
+);
+CREATE INDEX IF NOT EXISTS llm_failure_case_at ON llm_failure_case (at);
+CREATE UNIQUE INDEX IF NOT EXISTS llm_failure_case_once ON llm_failure_case (at, phase, task, ifnull(response_id, ''));

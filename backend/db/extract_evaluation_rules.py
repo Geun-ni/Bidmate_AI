@@ -1747,11 +1747,16 @@ def extract_notice(db, notice_no, docs=None):
     # 산식 바로 위에 금액 구간 제목이 있으면('2. 추정가격이 3억원 이상 10억원 미만인 전기·…공사') 그 구간으로 거른다
     for x in pick:
         before = text[max(0, x["pos"] - 400):x["pos"]].split("\n")[-4:]
-        bands = [band_for(l, gosi, special) for l in before if "추정가격" in l]
+        # 표 칸 하나에 구간이 여럿이면 산식 바로 앞 구간만 ('추정가격 / 고시금액 / 이상 / [수식…] / 추정가격 / 고시금액 / 미만 / [수식…]')
+        bands = [band_for(l[l.rfind("추정가격"):], gosi, special) for l in before if "추정가격" in l]
         x["band"] = next((b for b in reversed(bands) if b), None)
     if price is not None and any(x["band"] for x in pick):
         in_price = [x for x in pick if x["band"] and in_band(price, x["band"]) is True]
         pick = in_price or [x for x in pick if not x["band"]] or pick
+    # 구간마다 배점표+산식이 반복되는 문서: 고른 배점표 바로 뒤(다음 표 전) 산식을 쓴다
+    table_end = sum(len(l) + 1 for l in lines[:table["end"] + 1])
+    next_table = text.find("[표]", table_end)
+    pick = [x for x in pick if table_end <= x["pos"] < (next_table if next_table >= 0 else len(text))] or pick
     after = [f for f in pick if f["pos"] >= sum(len(l) + 1 for l in lines[:table["start"]])]
     f = (after or pick or [None])[0]
     variants = {(x["base"], x["coef"], x["ratio"], x["subtract_a"], json.dumps(x["cap"]), x["min_score"])
