@@ -109,6 +109,29 @@ class NoticeExtractionTest(unittest.TestCase):
         self.assertEqual([tuple(item)[:3] for item in self.document_rows()],
                          [("실적증명서", "PARSER", "REVIEW"), ("특허증", "LLM", "REVIEW")])
 
+    def test_disagreeing_requirement_type_keeps_one_review_row(self):
+        item = dict(stage="QUALIFICATION", submit_to="CONTRACT_DEPT", name="실적증명서",
+                    requirement_type="CONDITIONAL", alternative_group=None, validity_note=None,
+                    condition_note="신청 시", source_attachment_id=1, source_location="제출서류",
+                    source_quote="1. 실적증명서 1부")
+        result = process_notice_extraction(
+            self.db, "N1", caller=lambda payload, key: self.llm_response([item]), skip_evaluation=True)
+        self.assertEqual(result["documents"]["disagreed"], 1)
+        rows = self.db.execute("SELECT name,requirement_type,verification_status,condition_note "
+                               "FROM required_document_item").fetchall()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(tuple(rows[0])[:3], ("실적증명서", "REQUIRED", "REVIEW"))
+        self.assertIn("CONDITIONAL", rows[0][3])
+
+    def test_submission_requirement_sentence_is_required_in_rules(self):
+        from ai.notice_extraction import rule_documents_for
+        source = {"doc_kind": "CRITERIA", "attachment_id": 1, "filename": "c",
+                  "content": "제출서류는 다음과 같다" + chr(10) + "1. 실적증명서를 제출한 경우에만 적격심사 대상자로 결정" + chr(10)}
+        items = rule_documents_for([source])
+        self.assertEqual(len(items), 1)
+        for item in items:
+            self.assertEqual(item["requirement_type"], "REQUIRED")
+
     def test_api_failure_preserves_rule_results_and_retry_reuses_rows(self):
         def unavailable(payload, key):
             raise RuntimeError("API unavailable")

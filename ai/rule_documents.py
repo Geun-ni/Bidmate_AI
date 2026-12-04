@@ -19,6 +19,7 @@ DOC_NAME = re.compile(r"^[가-힣A-Za-z0-9·ㆍ/\s]{2,40}(?:서|증|원|표|등�
 NOT_DOC = re.compile(r"가감점|가점|기타|그\s*밖|별도|목록")
 ENUMERATION = re.compile(r"(?:기본|심사|제출|적격심사)서류\d*\s*\((.+)\)")
 QUOTED = re.compile(r"[「“]([^」”]{2,40})[」”]")
+SUBMIT_REQUIREMENT = re.compile(r"제출\s*(?:한|하는|했을|하지\s*아니한|하지\s*않은)\s*경우에만")  # 제출 자체가 요건인 문장
 REGISTRATION = re.compile(r"업종등록\s*기준\s*충족\s*여부를\s*확인할\s*수\s*있는\s*서류")
 
 
@@ -108,7 +109,7 @@ def extract_items(sources):
             if key in seen:
                 continue
             seen.add(key)
-            condition = (quote if re.search(r"필요시|필요 시|가점|경우|예시|또는", quote)
+            condition = (quote if re.search(r"필요시|필요 시|가점|경우|예시|또는", SUBMIT_REQUIREMENT.sub("", quote))
                          else context if re.search(r"이미 제출|예시|가점", context) else None)
             items.append({"name": name, "stage": "QUALIFICATION", "submit_to": "CONTRACT_DEPT",
                           "requirement_type": "CONDITIONAL" if condition else "REQUIRED",

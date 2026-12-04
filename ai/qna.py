@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import sqlite3
+import uuid
 from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 from threading import Lock
@@ -77,6 +78,12 @@ CACHE_LOCK = Lock()
 
 def response(text, sources=()):
     return {"answer": text, "sources": list(sources)}
+
+
+def with_ids(answer):
+    """Ids that tie a user's reaction to the answer and the extracted document rows behind it."""
+    return {**answer, "answer_id": uuid.uuid4().hex,
+            "document_item_ids": [ref["item_id"] for ref in answer["sources"] if "item_id" in ref]}
 
 
 def search_terms(question):
@@ -170,7 +177,7 @@ def document_rows(db, no):
     quote = "i.source_quote" if "source_quote" in columns else "NULL"
     freshness = ("AND (i.source_sha256 IS NULL OR i.source_sha256=a.sha256)"
                  if "source_sha256" in columns else "")
-    return db.execute(f"""SELECT i.name,i.requirement_type,i.condition_note,i.validity_note,
+    return db.execute(f"""SELECT i.id,i.updated_by,i.name,i.requirement_type,i.condition_note,i.validity_note,
             i.alternative_group,i.verification_status,i.source_location,{quote} AS source_quote,a.filename
             FROM required_document_item i LEFT JOIN bid_attachment a
             ON a.id=i.source_attachment_id AND a.notice_no=i.notice_no
@@ -179,7 +186,7 @@ def document_rows(db, no):
 
 def document_source(no, row):
     return source(no, f"{row['filename'] or '제출서류'} · {row['source_location'] or row['name']}",
-                  "required_document_item", excerpt=row["source_quote"])
+                  "required_document_item", excerpt=row["source_quote"], item_id=row["id"])
 
 
 def named_documents(question):
@@ -210,10 +217,12 @@ def verified_document_answer(no, question, rows):
     if not label:
         return None
     lines = [f"{row['name']}: {label}"]
+    if row["updated_by"] != "USER":
+        lines[0] += " (자동 추출 결과이며 사람이 확인하지 않았습니다. 아래 원문 근거를 확인해 주세요.)"
     for field, title in (("condition_note", "제출 조건"), ("validity_note", "유효기간")):
         if row[field]:
             lines.append(f"{title}: {row[field]}")
-    return response("\n".join(lines), [document_source(no, row)])
+    return with_ids(response("\n".join(lines), [document_source(no, row)]))
 
 
 def structured_evidence(db, no, question, notice, terms, documents):
@@ -362,7 +371,7 @@ def document_answer(db, user, no, question, evidence, caller):
         ids = list(dict.fromkeys(result["source_ids"]))
         if not set(re.findall(r"\[(S\d+)\]", result["answer"])).issubset(ids):
             raise ValueError("Answer cites missing source IDs")
-        answer = response(result["answer"], [refs[s] for s in ids])
+        answer = with_ids(response(result["answer"], [refs[s] for s in ids]))
     except (ValueError, RuntimeError, OSError, TypeError, AttributeError, KeyError):
         event("llm_validation_failed", "notice_qna", notice_no=no, response=raw)
         return excerpts(selected, "AI 답변을 만들지 못해 관련 자료를 표시합니다.")

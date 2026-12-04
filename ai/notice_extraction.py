@@ -37,7 +37,7 @@ def rule_documents_for(sources):
     """Rule items that need no interpretation; anything uncertain is left to the LLM."""
     candidates = rule_documents.extract_items(s for s in sources if s["doc_kind"] == "CRITERIA")
     return [item for item in candidates
-            if not (item["condition_note"] or CONDITION.search(item["source_quote"])
+            if not (item["condition_note"] or CONDITION.search(rule_documents.SUBMIT_REQUIREMENT.sub("", item["source_quote"]))
                     or MULTIPLE.search(SINGLE_DOC.sub("", item["name"]))
                     or not (rule_documents.LIST_ITEM.match(item["source_quote"])
                             or item["source_quote"] == item["name"]))]
@@ -49,16 +49,26 @@ def same_document(rule_item, item):
 
 
 def compare_results(rule_items, items):
-    """Rule items the LLM independently confirmed become VERIFIED; the rest stay REVIEW."""
-    agreed, extra = {}, []
+    """Same document and type: VERIFIED. Same document, different type: one REVIEW row.
+
+    Returns (agreed, disagreed, extra). A disagreeing LLM item is not saved as a second row;
+    its view is noted on the rule row so the document is listed once.
+    """
+    agreed, disagreed, extra = {}, {}, []
     for item in items:
         match = next((rule for rule in rule_items if same_document(rule, item)), None)
-        if (match and item["requirement_type"] == match["requirement_type"]
+        if not match:
+            extra.append(item)
+        elif (item["requirement_type"] == match["requirement_type"]
                 and item["alternative_group"] == match["alternative_group"]):
             agreed[match["position"]] = {**match, "verification_status": "VERIFIED"}
-        else:
-            extra.append(item)
-    return list(agreed.values()), extra
+        elif match["position"] not in agreed:
+            note = f"룰 {match['requirement_type']}, LLM {item['requirement_type']}로 판단이 다름"
+            disagreed[match["position"]] = {**match, "verification_status": "REVIEW",
+                                            "condition_note": match["condition_note"] or note}
+    for position in agreed:
+        disagreed.pop(position, None)
+    return list(agreed.values()), list(disagreed.values()), extra
 
 
 @contextmanager
@@ -159,7 +169,7 @@ def run_documents(db, notice, request, model, max_output_tokens):
         items = [item for item in items if item["stage"] == "QUALIFICATION"]
         if not result["items"] and result["issues"]:
             raise ValueError("Document extraction reported unresolved issues without any items")
-        agreed, extra = compare_results(rule_items, items)
+        agreed, disagreed, extra = compare_results(rule_items, items)
         phase = "save"
         with save_transaction(db):
             if document_version(load_sources(db, notice)) != version:
@@ -167,6 +177,7 @@ def run_documents(db, notice, request, model, max_output_tokens):
             if documents_done(db, notice, version):
                 return {"status": "already_processed", "usage": response.get("usage")}
             verified = upsert_documents(db, notice, readable, agreed, "PARSER")
+            upsert_documents(db, notice, readable, disagreed, "PARSER")
             saved = upsert_documents(db, notice, readable, extra, "LLM")
             set_document_status(db, notice, version, "DONE")
     except (RuntimeError, ValueError, sqlite3.Error, OSError) as error:
@@ -179,7 +190,8 @@ def run_documents(db, notice, request, model, max_output_tokens):
                 set_document_status(db, notice, version, "FAILED")
         raise
     event("llm_saved", "required_documents", notice_no=notice, response=response, rows=saved + verified)
-    return {"status": "review", "rule_saved": rule_count, "verified": verified, "llm_saved": saved,
+    return {"status": "review", "rule_saved": rule_count, "verified": verified, "disagreed": len(disagreed),
+            "llm_saved": saved,
             "rejected": rejected, "warnings": warnings, "outside_stage": len(outside),
             "issues": result["issues"], "usage": response.get("usage")}
 
