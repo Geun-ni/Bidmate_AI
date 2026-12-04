@@ -431,7 +431,7 @@ export default function Dashboard() {
         ) : !loading && !user ? (
           <div className="card">
             <EmptyState title="로그인하고 업체정보를 등록해 주세요" action={<><Link to="/login" className="btn btn-primary">로그인 / 회원가입</Link><TestLoginButton /></>}>
-              보유 면허·제한경쟁입찰자격·본점 소재지를 등록하면 진행 중인 한전 SRM 공고 {allNotices.filter((n) => !isInactive(n)).length}건 중 참가할 수 있는 공고를 추천해 드립니다.
+              보유 면허·제한경쟁입찰자격·본점 소재지를 등록하면 진행 중인 한전 SRM 공고 중 참가할 수 있는 공고를 추천해 드립니다.
             </EmptyState>
           </div>
         ) : !loading && !company ? (

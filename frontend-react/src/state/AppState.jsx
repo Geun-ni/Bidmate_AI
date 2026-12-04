@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import * as api from "../api/client.js";
 import { toCompany, toNotice } from "../lib/adapt.js";
 import { judge } from "../lib/judgment.js";
-import { load, save } from "../lib/storage.js";
+import { load, remove, save } from "../lib/storage.js";
 
 const AppState = createContext(null);
 
@@ -35,6 +35,39 @@ function usePersistent(key, initial) {
   return [value, setValue];
 }
 
+/** 계정 owner의 값. 예전에 계정 구분 없이 저장한 값(base)이 있으면 처음 로그인한 계정으로 옮긴다 */
+function loadOwned(base, key, initial) {
+  const own = load(key, undefined);
+  if (own !== undefined) return own;
+  const legacy = load(base, undefined);
+  if (legacy === undefined) return initial;
+  remove(base);
+  save(key, legacy);
+  return legacy;
+}
+
+/**
+ * 계정별로 나눠 브라우저에 저장하는 값 (같은 PC에서 다른 계정이 보지 못하게).
+ * owner가 바뀌면 그 계정의 값으로 바뀌고, owner가 없으면(로그아웃) 빈 값이며 저장하지 않는다.
+ */
+function useOwnedPersistent(base, owner, initial) {
+  const key = owner ? `${base}:${owner}` : null;
+  const [state, setState] = useState(() => ({ key, value: key ? loadOwned(base, key, initial) : initial }));
+  let current = state;
+  if (state.key !== key) {
+    current = { key, value: key ? loadOwned(base, key, initial) : initial };
+    setState(current);
+  }
+  const setValue = useCallback(
+    (next) => setState((s) => ({ key: s.key, value: typeof next === "function" ? next(s.value) : next })),
+    [],
+  );
+  useEffect(() => {
+    if (state.key) save(state.key, state.value);
+  }, [state]);
+  return [current.value, setValue];
+}
+
 export function AppStateProvider({ children }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -42,9 +75,6 @@ export function AppStateProvider({ children }) {
   // 화면 설정 (브라우저 저장)
   const [theme, setTheme] = usePersistent("theme", "system"); // system | light | dark
   const [fontSize, setFontSize] = usePersistent("fontSize", "normal"); // normal | large | xlarge
-  // 서류 준비 상태: 백엔드에 저장 API가 없어 이 브라우저에만 남긴다
-  const [checklists, setChecklists] = usePersistent("checklists", {});
-  const [companyId, setCompanyId] = usePersistent("companyId", null);
   // 테스트 모드 상태 (브라우저 저장)
   const [testFlag, setTestFlag] = usePersistent("testMode", false);
   const testMode = TEST_ENABLED && testFlag;
@@ -53,6 +83,12 @@ export function AppStateProvider({ children }) {
 
   // 로그인 사용자: undefined = 확인 중, null = 로그인 안 함
   const [user, setUser] = useState(undefined);
+  const userRef = useRef(user);
+  userRef.current = user;
+  // 서류 준비 상태·고른 업체: 백엔드에 저장 API가 없어 이 브라우저에 계정별로 남긴다
+  const owner = user?.user_id ?? null;
+  const [checklists, setChecklists] = useOwnedPersistent("checklists", owner, {});
+  const [companyId, setCompanyId] = useOwnedPersistent("companyId", owner, null);
   // 업체: 내 업체 목록과 고른 업체 상세
   const [companies, setCompanies] = useState([]);
   const [joinRequests, setJoinRequests] = useState([]);
@@ -88,7 +124,50 @@ export function AppStateProvider({ children }) {
     api.fetchMe().then((r) => setUser(r.user)).catch(() => setUser(null));
   }, [testMode]);
 
-  /* 공고 목록 (로그인과 무관) */
+  /** 로그인이 풀렸을 때(만료, 다른 창에서 로그아웃): 로그아웃 상태로 바꾸고 로그인 화면으로 */
+  const locationRef = useRef(location);
+  locationRef.current = location;
+  const sessionLost = useCallback(() => {
+    if (testMode || !userRef.current) return;
+    const { pathname, search } = locationRef.current;
+    navigate("/login", { replace: true, state: { from: pathname === "/login" ? "/" : pathname + search, expired: true } });
+    setUser(null);
+  }, [testMode, navigate]);
+
+  // 서버가 '로그인 필요'(401)로 답하면 (api/client.js 가 알림)
+  useEffect(() => {
+    window.addEventListener(api.UNAUTHORIZED_EVENT, sessionLost);
+    return () => window.removeEventListener(api.UNAUTHORIZED_EVENT, sessionLost);
+  }, [sessionLost]);
+
+  // 이 탭으로 돌아올 때 로그인 상태를 다시 확인한다 (다른 탭에서 로그아웃·로그인·계정 변경)
+  useEffect(() => {
+    if (testMode) return undefined;
+    let last = 0;
+    const check = () => {
+      if (document.visibilityState !== "visible" || userRef.current === undefined) return;
+      if (Date.now() - last < 5000) return; // 탭을 빠르게 오가도 한 번만
+      last = Date.now();
+      api
+        .fetchMe()
+        .then((r) => {
+          const now = r.user ?? null;
+          const before = userRef.current;
+          if (before && !now) sessionLost();
+          else if ((before?.user_id ?? null) !== (now?.user_id ?? null)) setUser(now);
+        })
+        .catch(() => {}); // 네트워크 오류는 무시 (다음에 다시 확인)
+    };
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("focus", check);
+    return () => {
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("focus", check);
+    };
+  }, [testMode, sessionLost]);
+
+  /* 공고 목록: 로그인한 사용자만 받는다. 로그인하지 않으면 공고 데이터를 부르지 않는다 */
+  const signedIn = Boolean(user);
   const reload = useCallback(() => {
     let alive = true;
     setLoading(true);
@@ -106,11 +185,22 @@ export function AppStateProvider({ children }) {
       alive = false;
     };
   }, []);
-  useEffect(() => reload(), [reload]);
+  useEffect(() => {
+    if (user === undefined) return undefined; // 로그인 확인 중
+    if (signedIn) return reload();
+    // 로그아웃: 받아 둔 공고를 비운다
+    setBaseNotices([]);
+    setClosedNotices(null);
+    closedRequested.current = false;
+    setLastRun(null);
+    setLoading(false);
+    return undefined;
+  }, [signedIn, user === undefined, reload]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* 업체 */
   // 고른 업체 ID는 ref로도 들고 있어, 바꿔도 refreshCompany가 새로 만들어지지 않게 한다
   const companyIdRef = useRef(companyId);
+  companyIdRef.current = companyId; // 계정이 바뀌면 그 계정이 고른 업체로
   const refreshCompany = useCallback(
     async (preferId = companyIdRef.current) => {
       if (testMode) {
