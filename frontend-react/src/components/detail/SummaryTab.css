@@ -1,0 +1,55 @@
+/* #65: 공고문 참가자격 조항 원문 */
+.pc { margin-top: 12px; }
+.pc-heading { font-size: .78rem; color: var(--text-3); font-weight: 600; }
+.pc-intro { margin-top: 2px; font-weight: 700; font-size: .92rem; }
+.pc-list { display: grid; gap: 12px; margin: 12px 0 0; padding: 0; list-style: none; }
+.pc-list > li { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 8px; align-items: start; }
+.pc-label {
+  display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 4px;
+  border-radius: 8px; background: var(--soft); color: var(--text-2); font-size: .78rem; font-weight: 700;
+}
+.pc-body { min-width: 0; }
+.pc-text { white-space: pre-line; font-size: .9rem; line-height: 1.6; overflow-wrap: anywhere; }
+.pc-foot { margin-top: 12px; }
+.pc-file { font-size: inherit; }
+
+/* 조항 아래 줄들: ①② 선택 조건, 세부 줄, 표 */
+.pc-lines { display: grid; gap: 4px; margin-top: 6px; font-size: .86rem; line-height: 1.55; overflow-wrap: anywhere; }
+.pc-options { padding-left: 2px; }
+.pc-rest { padding-left: 10px; border-left: 2px solid var(--border); color: var(--text-2); }
+.pc-table { margin: 4px 0; }
+.pc-table .table { font-size: .8rem; }
+.pc-table th, .pc-table td { padding: 6px 10px; white-space: nowrap; }
+
+/* 꼭 봐야 하는 줄 (자동 부적격, 담당자 연락 등) */
+.pc-must {
+  display: inline-grid; place-items: center; flex: none; width: 18px; height: 18px; margin-right: 6px; border-radius: 50%;
+  background: var(--warn); color: #fff; font-size: .7rem; font-weight: 800; vertical-align: 1px;
+}
+.pc-mustline { display: flex; align-items: flex-start; margin-top: 6px; padding: 8px 10px; border-radius: 10px; background: var(--warn-soft); color: var(--text); font-size: .85rem; line-height: 1.55; }
+.pc-mustline .pc-must { margin-top: 2px; }
+
+/* ※ 참고 사항 */
+.pc-notes { margin-top: 16px; padding: 12px 14px; border-radius: 12px; background: var(--surface-2); }
+.pc-notes-title { font-size: .8rem; font-weight: 700; color: var(--text-2); }
+.pc-notes ul { display: grid; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; }
+.pc-notes li { position: relative; padding-left: 14px; font-size: .84rem; line-height: 1.55; color: var(--text-2); overflow-wrap: anywhere; }
+.pc-notes li::before { content: "·"; position: absolute; left: 3px; font-weight: 800; }
+.pc-notes li.is-important { display: flex; align-items: flex-start; flex-wrap: wrap; padding: 8px 10px; border-radius: 10px; background: var(--warn-soft); color: var(--text); }
+.pc-notes li.is-important::before { content: none; }
+.pc-notes li.is-important .pc-must { margin-top: 2px; }
+.pc-notes li.is-important > span:not(.pc-must) { flex: 1; min-width: 0; }
+.pc-notes li .pc-lines { flex-basis: 100%; }
+
+.pc-more {
+  display: block; margin-top: 6px; padding: 0; border: 0; background: none; font: inherit; font-size: .78rem; font-weight: 650;
+  color: var(--text-2); cursor: pointer; text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 3px;
+}
+.pc-more:hover { color: var(--text); }
+.pc-src { margin-top: 4px; }
+.pc-common { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.pc-common > summary { cursor: pointer; font-size: .85rem; font-weight: 650; color: var(--text-2); list-style: none; }
+.pc-common > summary::-webkit-details-marker { display: none; }
+.pc-common > summary::before { content: "▸ "; }
+.pc-common[open] > summary::before { content: "▾ "; }
+.pc-common .pc-list { opacity: .85; }

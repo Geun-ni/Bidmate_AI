@@ -1,8 +1,11 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
+import { downloadAttachment } from "../../api/client.js";
+import "./SummaryTab.css";
 import { CATEGORY_LABEL, ruleDetail, useEvaluation } from "../../lib/useEvaluation.js";
 import { useAppState } from "../../state/AppState.jsx";
 import { Disclaimer, EmptyState, JudgmentBadge, NoticeBox, Source, Term } from "../ui.jsx";
-import Attachments from "./Attachments.jsx";
+import Attachments, { CriteriaFiles, criteriaHint } from "./Attachments.jsx";
 import { FeedbackReaction } from "../Feedback.jsx";
 
 export default function SummaryTab({ notice }) {
@@ -70,14 +73,12 @@ export default function SummaryTab({ notice }) {
       <section className="card card-pad" aria-labelledby="sum-extra" data-reveal>
         <h2 id="sum-extra" className="section-title">공고문 추가 참가 조건</h2>
         <p className="section-desc">SRM 코드로 확인할 수 없는 실적·대기업 제한·공동수급 같은 조건입니다.</p>
-        <p className="small muted" style={{ marginTop: 8 }}>
-          공고문 분석(AI) 결과가 아직 연결되지 않았습니다. 아래 원본 문서의 공고문에서 참가 자격 항목을 직접 확인하세요.
-        </p>
+        <Participation notice={notice} />
       </section>
 
       <section className="card card-pad" aria-labelledby="sum-criteria" data-reveal>
         <h2 id="sum-criteria" className="section-title"><Term>적격심사</Term> 기준</h2>
-        <Criteria ev={ev} />
+        <Criteria ev={ev} notice={notice} />
       </section>
 
       <Attachments notice={notice} />
@@ -85,7 +86,164 @@ export default function SummaryTab({ notice }) {
   );
 }
 
-function Criteria({ ev }) {
+/** #65: 공고문 입찰참가자격 조항 원문 */
+function Participation({ notice }) {
+  const p = notice.participation;
+  const [dl, setDl] = useState({ busy: false, error: null });
+
+  if (!p) {
+    return (
+      <p className="small muted" style={{ marginTop: 8 }}>
+        공고문 참가자격 조항을 불러오지 못했습니다. 아래 원본 문서의 공고문에서 직접 확인하세요.
+      </p>
+    );
+  }
+  if (p.status === "공고문 없음") {
+    return <EmptyState title="공고문을 확보하지 못했습니다">SRM에서 공고문 원문을 직접 확인해 주세요.</EmptyState>;
+  }
+  if (p.status !== "추출됨" || !p.items.length) {
+    return (
+      <p className="small muted" style={{ marginTop: 8 }}>
+        공고문에서 참가자격 조항을 찾지 못했습니다. 원문을 확인하세요.
+      </p>
+    );
+  }
+
+  // 공고마다 다른 조건을 먼저. ※ 항목은 자격 조건이 아니라 참고 사항이라 따로 모으고(꼭 볼 것 먼저),
+  // 거의 모든 공고에 같은 일반 제한 조항은 접어서 맨 아래에
+  const main = p.items.filter((it) => !it.common && !it.note);
+  const notes = p.items.filter((it) => !it.common && it.note).sort((x, y) => Number(y.important) - Number(x.important));
+  const common = p.items.filter((it) => it.common);
+
+  // 조항 제목 뒤 문장(intro)은 따로 굵게 보여 주므로 제목에서는 뺀다
+  const heading = p.intro && p.heading?.includes(p.intro) ? p.heading.replace(p.intro, "").replace(/[\s:：]+$/, "") : p.heading;
+
+  const download = async () => {
+    setDl({ busy: true, error: null });
+    try {
+      await downloadAttachment(p.attachmentId, p.fileName);
+      setDl({ busy: false, error: null });
+    } catch (e) {
+      setDl({ busy: false, error: `받지 못했습니다: ${e.message}` });
+    }
+  };
+
+  return (
+    <div className="pc">
+      {heading && <p className="pc-heading">{heading}</p>}
+      {p.intro && <p className="pc-intro">{p.intro}</p>}
+      {main.length > 0 && (
+        <ol className="pc-list">
+          {main.map((it) => <Clause key={it.key} item={it} />)}
+        </ol>
+      )}
+      {notes.length > 0 && (
+        <div className="pc-notes">
+          <p className="pc-notes-title">참고 사항</p>
+          <ul>
+            {notes.map((it) => (
+              <li key={it.key} className={it.important ? "is-important" : undefined} title={it.source ?? undefined}>
+                {it.important && <span className="pc-must" aria-label="꼭 확인">!</span>}
+                <span>{it.head}</span>
+                {it.details.length > 0 && <ClauseLines lines={it.details} />}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {common.length > 0 && (
+        <details className="pc-common">
+          <summary>
+            모든 공고에 들어가는 일반 제한 조항 {common.length}개
+            <span className="xsmall muted"> · {common.map((it) => it.common).join(", ")}</span>
+          </summary>
+          <ol className="pc-list">
+            {common.map((it) => <Clause key={it.key} item={it} />)}
+          </ol>
+        </details>
+      )}
+      <p className="xsmall muted pc-foot">
+        공고문 원문에서 가져온 조항입니다. 우리 업체가 충족하는지는 직접 확인하세요.
+        {p.fileName && (
+          <>
+            {" "}파일:{" "}
+            {p.attachmentId ? (
+              <button type="button" className="att-link pc-file" onClick={download} disabled={dl.busy} title="눌러서 원본 파일 받기">
+                {dl.busy ? "받는 중…" : p.fileName}
+              </button>
+            ) : (
+              p.fileName
+            )}
+          </>
+        )}
+      </p>
+      {dl.error && <p className="xsmall att-error" role="status">{dl.error}</p>}
+    </div>
+  );
+}
+
+/**
+ * 조항 하나. 첫 문장, ①·② 선택 조건, 꼭 봐야 하는 줄(자동 부적격, 담당자 연락 등)은 항상 보이고
+ * ○·- 세부 줄과 표만 '세부 내용 보기'로 펼친다. 문장을 중간에서 자르지 않는다.
+ */
+function Clause({ item }) {
+  const [open, setOpen] = useState(false);
+  const n = item.details.length;
+  return (
+    <li>
+      <span className="pc-label" aria-hidden="true" title={item.source ?? undefined}>{item.label}</span>
+      <div className="pc-body">
+        <p className="pc-text">{item.head}</p>
+        {item.options.length > 0 && <ClauseLines lines={item.options} className="pc-options" />}
+        {item.mustRead.map((l) => (
+          <p key={l} className="pc-mustline"><span className="pc-must" aria-label="꼭 확인">!</span>{l.replace(/^※\s*/, "")}</p>
+        ))}
+        {n > 0 && (
+          <>
+            <button type="button" className="pc-more" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+              {open ? "세부 내용 접기" : `세부 내용 ${n}줄 보기`}
+            </button>
+            {open && <ClauseLines lines={item.details} className="pc-rest" />}
+          </>
+        )}
+        {open && item.source && <p className="xsmall muted pc-src">원문 위치: {item.source}</p>}
+      </div>
+    </li>
+  );
+}
+
+/** 세부 줄 묶음. " | "로 나뉜 줄이 이어지면 표로 보여 준다 */
+function ClauseLines({ lines, className = "" }) {
+  const blocks = [];
+  for (const l of lines) {
+    const isRow = l.includes(" | ");
+    const last = blocks[blocks.length - 1];
+    if (isRow && last?.table) last.rows.push(l.split(" | ").map((c) => c.trim()));
+    else if (isRow) blocks.push({ table: true, rows: [l.split(" | ").map((c) => c.trim())] });
+    else blocks.push({ table: false, text: l });
+  }
+  return (
+    <div className={`pc-lines ${className}`}>
+      {blocks.map((b, i) =>
+        b.table ? (
+          <div key={i} className="table-wrap pc-table">
+            <table className="table">
+              <tbody>
+                {b.rows.map((r, j) => (
+                  <tr key={j}>{r.map((c, k) => (j === 0 ? <th key={k} scope="col">{c}</th> : <td key={k}>{c}</td>))}</tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p key={i}>{b.text}</p>
+        ),
+      )}
+    </div>
+  );
+}
+
+function Criteria({ ev, notice }) {
   if (ev.state === "loading") return <div className="skeleton" style={{ height: 120, marginTop: 12 }} />;
   if (ev.state === "error") return <EmptyState title="배점을 불러오지 못했습니다">{ev.error.message}</EmptyState>;
   const { evaluation } = ev;
@@ -93,7 +251,8 @@ function Criteria({ ev }) {
     return (
       <div style={{ marginTop: 12 }}>
         <NoticeBox tone="danger" icon="!">
-          <strong>배점을 확인하지 못했습니다 — {evaluation.reason}.</strong> 점수 계산 탭에서 적격심사기준 파일을 직접 올리거나, SRM 첨부파일을 확인하세요.
+          <strong className="hint-line">배점을 확인하지 못했습니다.</strong>{criteriaHint(evaluation.reason, notice)}
+          <CriteriaFiles notice={notice} />
         </NoticeBox>
       </div>
     );

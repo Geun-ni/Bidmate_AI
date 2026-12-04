@@ -26,6 +26,49 @@ const SUGGEST_GENERAL = ["이번 주에 마감되는 공고 알려줘", "우리 
 const HISTORY_LIMIT = 6; // 이전 대화는 최근 6개만 함께 보낸다
 let qnaApiMissing = false; // 백엔드 질문 API가 없다고 확인되면 이번 접속 동안은 바로 규칙 기반으로 답한다
 
+/**
+ * 서버(/api/qna) 답변을 화면용으로 다듬는다 (이슈 #58).
+ * - 서버는 원문을 보여 줄 때 "안내 문장 + \n\n관련 원문\n + 원문"을 answer에 넣고, 같은 원문을 sources[].excerpt로도 준다.
+ *   본문에는 안내 문장만 남기고 원문은 근거 펼치기로만 보여 준다 (같은 글이 두 번 나오지 않게).
+ * - 근거 부족·한도 소진·AI 실패 같은 안내는 상태 필드가 아직 없어 문구로 구분한다. 서버에 상태 필드가 생기면 그 값을 쓴다.
+ * - AI 답변의 [S1] 표시는 근거 목록 번호로 바꾼다.
+ */
+const NOTICE_KINDS = [
+  [/한도에 도달/, { key: "limit", label: "AI 한도 소진" }],
+  [/AI 답변을 만들지 못해/, { key: "failed", label: "AI 답변 실패" }],
+  [/비활성화|설정이 없어/, { key: "off", label: "AI 해석 꺼짐" }],
+  [/로그인 후/, { key: "login", label: "로그인하면 AI 설명" }],
+  [/요청하신 원문/, { key: "original", label: "원문" }],
+  [/확인하지 못했|확인할 수 없|찾지 못했|분량이 많아/, { key: "insufficient", label: "근거 부족" }],
+];
+
+export function shapeServerAnswer(r) {
+  let text = String(r?.answer ?? "답변을 받지 못했습니다.");
+  const cut = text.indexOf("\n\n관련 원문\n");
+  const hadExcerpts = cut >= 0;
+  if (hadExcerpts) text = text.slice(0, cut);
+  let sources = r?.sources ?? [];
+  // [S3] [S1] … → 처음 나온 순서대로 근거 1, 2 … (서버가 주는 sources 순서와 같다)
+  const cited = [...new Set([...text.matchAll(/\[(S\d+)\]/g)].map((m) => m[1]))];
+  if (cited.length) {
+    const numbered = cited.length === sources.length;
+    text = text.replace(/\s*\[(S\d+)\]/g, (_, id) => (numbered ? ` [근거 ${cited.indexOf(id) + 1}]` : "")).trim();
+    if (numbered) sources = sources.map((s, i) => ({ ...s, num: i + 1 }));
+  }
+  // note: 안내 종류 배지. (메시지의 notice 칸은 질문 기준 공고번호라 이름을 따로 쓴다)
+  const note = NOTICE_KINDS.find(([re]) => re.test(text))?.[1] ?? null;
+  return {
+    kind: "answer",
+    text,
+    sources,
+    note,
+    // 원문을 달라고 한 질문은 첫 원문을 펼쳐서 보여 준다
+    openFirst: note?.key === "original" || (hadExcerpts && sources.length === 1),
+    answerId: r?.answer_id ?? null,
+    documentItemIds: r?.document_item_ids ?? [],
+  };
+}
+
 /** 지금 주소가 공고 상세면 그 공고번호 */
 function noticeFromPath(pathname) {
   const m = pathname.match(/^\/notices\/([^/?#]+)/);
@@ -63,7 +106,7 @@ export function QnaProvider({ children }) {
 /** 오른쪽 하단 고정 버튼 + 패널 */
 export default function QnaPanel() {
   const { open, setOpen, openQna, pinned, setPinned, messages, setMessages, consent, agree } = useQna();
-  const { company, testMode, notices, withJudgment } = useAppState();
+  const { user, company, testMode, notices, withJudgment } = useAppState();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [checked, setChecked] = useState(false);
@@ -115,7 +158,7 @@ export default function QnaPanel() {
           history,
         });
         // 백엔드가 "화면에서 답하라"(delegate: local)고 하면 아래 규칙 기반 답변으로 넘긴다 (이슈 #41)
-        if (r?.delegate !== "local") reply = { kind: "answer", text: r?.answer ?? "답변을 받지 못했습니다.", sources: r?.sources ?? [] };
+        if (r?.delegate !== "local") reply = shapeServerAnswer(r);
       } catch (e) {
         if (e.status === 404) qnaApiMissing = true;
         else reply = { kind: "error", text: `답변을 받지 못했습니다: ${e.message}`, retry: q };
@@ -152,6 +195,16 @@ export default function QnaPanel() {
   };
 
   const suggestions = pinned ? SUGGEST_NOTICE : SUGGEST_GENERAL;
+
+  // 로그아웃하거나 다른 계정으로 바뀌면 이전 대화를 지우고 패널을 닫는다
+  const userKey = user?.user_id ?? user?.email ?? null;
+  useEffect(() => {
+    setMessages([]);
+    setOpen(false);
+  }, [userKey, setMessages, setOpen]);
+
+  // 로그인하지 않으면 AI 질문을 쓸 수 없다 (공고 목록·상세와 같은 기준)
+  if (!user) return null;
 
   return (
     <>
@@ -224,8 +277,11 @@ export default function QnaPanel() {
                         <p className="qna-bubble qna-typing" aria-label="답변 작성 중"><span /><span /><span /></p>
                       ) : (
                         <>
-                          <p className="qna-bubble">{m.text}</p>
-                          {m.sources?.length > 0 && <Sources sources={m.sources} />}
+                          <div className={`qna-bubble${m.note ? ` qna-note qna-note-${m.note.key}` : ""}`}>
+                            {m.note && <span className="qna-note-badge">{m.note.label}</span>}
+                            {m.text}
+                          </div>
+                          {m.sources?.length > 0 && <Sources sources={m.sources} openFirst={m.openFirst} />}
                           {(m.kind === "answer" || m.kind === "local") && (
                             <>
                               <p className="xsmall qna-warn">
@@ -234,9 +290,18 @@ export default function QnaPanel() {
                               <FeedbackReaction
                                 compact
                                 target="qna"
-                                refId={String(m.id)}
+                                // 서버 답변이면 서버가 준 answer_id로, 화면이 만든 답변이면 화면 메시지 번호로 (이슈 #67)
+                                refId={m.answerId ?? `local-${m.id}`}
                                 question="이 답변이 도움이 됐나요?"
-                                extra={{ question: m.question, answer: m.text.slice(0, 1000), source: m.kind === "local" ? "rule" : "llm", notice_no: m.notice ?? pinned ?? null }}
+                                extra={{
+                                  question: m.question,
+                                  answer: m.text.slice(0, 1000),
+                                  source: m.kind === "local" ? "rule" : "server",
+                                  answer_id: m.answerId ?? null,
+                                  document_item_ids: m.documentItemIds ?? [],
+                                  notice_kind: m.note?.key ?? null, // 근거 부족·한도 소진 같은 안내였는지
+                                  notice_no: m.notice ?? pinned ?? null,
+                                }}
                               />
                             </>
                           )}
@@ -284,8 +349,8 @@ export default function QnaPanel() {
  * 답변 근거. 원문 발췌(excerpt)가 있는 근거는 제목을 누르면 채팅창 안에서 펼친다 (원문 줄바꿈 유지, 이슈 #41).
  * 발췌가 없고 공고번호만 있으면 공고 상세로 가는 링크.
  */
-function Sources({ sources }) {
-  const [open, setOpen] = useState(() => new Set());
+function Sources({ sources, openFirst = false }) {
+  const [open, setOpen] = useState(() => new Set(openFirst && sources[0]?.excerpt ? [0] : []));
   const toggle = (i) =>
     setOpen((prev) => {
       const next = new Set(prev);
@@ -304,7 +369,7 @@ function Sources({ sources }) {
               {s.excerpt ? (
                 <>
                   <button type="button" className="qna-src-toggle" aria-expanded={open.has(i)} onClick={() => toggle(i)}>
-                    <span aria-hidden="true">{open.has(i) ? "▾" : "▸"}</span> {s.label ?? "원문"}
+                    <span aria-hidden="true">{open.has(i) ? "▾" : "▸"}</span> {s.num ? `[근거 ${s.num}] ` : ""}{s.label ?? "원문"}
                   </button>
                   {open.has(i) && <blockquote className="qna-excerpt">{s.excerpt}</blockquote>}
                 </>

@@ -12,6 +12,7 @@ export default function Login() {
   const navigate = useNavigate();
   const location = useLocation();
   const from = location.state?.from ?? "/";
+  const expired = location.state?.expired === true; // 로그인이 풀려서 온 경우 (AppState.sessionLost)
   const [mode, setMode] = useState("login"); // login | signup
   const [form, setForm] = useState({ email: "", password: "", password2: "", displayName: "", brn: "" });
   const [found, setFound] = useState(null); // 사업자번호로 찾은 업체 목록
@@ -71,6 +72,12 @@ export default function Login() {
         <h1 className="page-title">{mode === "login" ? "로그인" : "회원가입"}</h1>
         <p className="page-sub">로그인하면 업체정보·관심공고·점수 계산 결과를 저장할 수 있습니다.</p>
       </div>
+
+      {expired && (
+        <NoticeBox tone="warn" icon="!">
+          로그인이 만료되었거나 다른 창에서 로그아웃되었습니다. 다시 로그인하면 보던 화면으로 돌아갑니다.
+        </NoticeBox>
+      )}
 
       <div className="seg-light" role="group" aria-label="로그인 또는 회원가입">
         <button type="button" aria-pressed={mode === "login"} onClick={() => switchMode("login")}>로그인</button>

@@ -5,7 +5,7 @@ import SummaryTab from "../components/detail/SummaryTab.jsx";
 import ScoreTab from "../components/detail/ScoreTab.jsx";
 import DocsTab from "../components/detail/DocsTab.jsx";
 import { Dday, EmptyState, JudgmentBadge, Money, NoticeBox, NoticeStatusBadge, Star, Term, isInactive } from "../components/ui.jsx";
-import { downloadIcs, googleCalendarUrl } from "../lib/calendar.js";
+import { downloadIcs } from "../lib/calendar.js";
 import { fullDateTime, shortDateTime, timeLeft } from "../lib/format.js";
 import { STEPS, currentStep, nextDeadline } from "../lib/notice.js";
 import { useAppState } from "../state/AppState.jsx";
@@ -79,7 +79,6 @@ export default function NoticeDetail() {
   // 기준서 문구에서 '통보일로부터 N일 이상'의 N
   const dueDays = docDue?.note?.match(/(\d+)\s*일\s*이상/)?.[1] ?? docDue?.note?.match(/(\d+)\s*일/)?.[1] ?? null;
   const deadline = nextDeadline(notice);
-  const gcal = googleCalendarUrl(notice);
   const selectTab = (next) => setParams(next === "summary" ? {} : { tab: next }, { replace: true });
   const onTabKey = (e, index) => {
     const delta = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
@@ -166,10 +165,7 @@ export default function NoticeDetail() {
           <span className="spacer" />
           <button type="button" className="btn btn-sm btn-primary" onClick={() => qna.openQna(notice.id)}>💬 이 공고에 대해 묻기</button>
           {!inactive && (
-            <>
-              <button type="button" className="btn btn-sm" onClick={() => downloadIcs(notice)}>📅 내 캘린더에 추가 (.ics)</button>
-              {gcal && <a className="btn btn-sm" href={gcal} target="_blank" rel="noreferrer">구글 캘린더</a>}
-            </>
+            <button type="button" className="btn btn-sm" onClick={() => downloadIcs(notice)}>📅 내 캘린더에 추가 (.ics)</button>
           )}
         </div>
       </header>

@@ -12,6 +12,13 @@ export class ApiError extends Error {
   }
 }
 
+/** 서버가 '로그인 필요'(401)로 답하면 이 이벤트를 보낸다. AppState가 받아 로그아웃 상태로 바꾸고 로그인 화면으로 보낸다.
+ *  로그인·회원가입·내 정보(/api/auth/*)는 401이 정상 응답(비밀번호 틀림 등)이라 빼고 알린다. */
+export const UNAUTHORIZED_EVENT = "bidmate:unauthorized";
+function notifyUnauthorized(status, path) {
+  if (status === 401 && !path.startsWith("/api/auth/")) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+}
+
 async function request(method, path, body, { raw = false } = {}) {
   const init = { method, credentials: "same-origin", headers: {} };
   if (raw) {
@@ -32,7 +39,10 @@ async function request(method, path, body, { raw = false } = {}) {
   } catch {
     /* 본문이 JSON이 아니면 아래에서 상태 코드로만 알린다 */
   }
-  if (!res.ok) throw new ApiError(res.status, data?.error ?? `서버 오류 (HTTP ${res.status})`);
+  if (!res.ok) {
+    notifyUnauthorized(res.status, path);
+    throw new ApiError(res.status, data?.error ?? `서버 오류 (HTTP ${res.status})`);
+  }
   return data;
 }
 
@@ -153,6 +163,7 @@ async function downloadFile(path, fallbackName) {
     throw new ApiError(0, "서버에 연결하지 못했습니다.");
   }
   const type = res.headers.get("Content-Type") ?? "";
+  notifyUnauthorized(res.status, path);
   if (!res.ok || type.includes("application/json")) {
     let message = `HTTP ${res.status}`;
     try {
