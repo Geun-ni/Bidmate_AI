@@ -59,19 +59,3 @@ export function downloadIcs(notice) {
   a.click();
   URL.revokeObjectURL(url);
 }
-
-/** 구글 캘린더 일정 추가 링크 (투찰 마감 기준) */
-export function googleCalendarUrl(notice) {
-  const date = notice.schedule?.bidEnd;
-  if (!date) return null;
-  const d = new Date(date);
-  const end = new Date(d.getTime() + 30 * 60000);
-  const params = new URLSearchParams({
-    action: "TEMPLATE",
-    text: `[투찰 마감] ${notice.title}`,
-    dates: `${icsDate(d)}/${icsDate(end)}`,
-    ctz: "Asia/Seoul",
-    details: `공고번호 ${notice.id}`,
-  });
-  return `https://calendar.google.com/calendar/render?${params}`;
-}

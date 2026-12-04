@@ -164,3 +164,9 @@
 @media (max-width: 640px) {
   .score-slot { min-width: 84px; }
 }
+
+/* 파일 고르기: 브라우저 기본 파일 칸 대신 다른 버튼과 같은 모양 */
+.file-pick { position: relative; cursor: pointer; }
+.file-pick input[type="file"] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.file-pick:has(input:focus-visible) { box-shadow: var(--focus); }
+.file-pick-name { min-width: 0; overflow-wrap: anywhere; }

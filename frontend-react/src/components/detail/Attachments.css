@@ -25,3 +25,11 @@
 .att-link { display: block; padding: 0; border: 0; background: none; font: inherit; font-weight: 650; color: var(--brand, var(--text)); text-align: left; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
 .att-link:hover { text-decoration-thickness: 2px; }
 .att-error { display: block; margin-top: 2px; color: var(--danger, #c33); }
+
+/* 배점을 못 읽었을 때 기준서 받기: 버튼 아래에 파일 이름 */
+.criteria-files { display: grid; gap: 10px; margin-top: 12px; justify-items: start; }
+.criteria-file { display: grid; gap: 4px; justify-items: start; }
+.criteria-file-name { color: var(--text-3); font-size: .75rem; overflow-wrap: anywhere; }
+.empty .criteria-files, .empty .criteria-file { justify-items: center; text-align: center; }
+.hint-line { display: block; }
+.hint-line + .hint-line { margin-top: 2px; }

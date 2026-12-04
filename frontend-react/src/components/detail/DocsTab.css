@@ -34,3 +34,12 @@
 .doc-info dt { color: var(--text-3); font-size: .72rem; }
 .doc-info dd { color: var(--text-2); }
 @media print { .doc-status-pick .dsp:not(.on) { display: none; } }
+
+/* ── #61: 원문 확인 표시, 택1 묶음 ── */
+.doc-verify { font-size: .7rem; }
+.doc-alt { padding: 12px 14px !important; margin: 6px 0; border: 1px dashed var(--border-strong); border-radius: 12px; }
+.doc-alt-head { font-size: .78rem; font-weight: 700; color: var(--text-2); }
+.doc-alt > .doc-list { margin-top: 0; }
+
+/* 확인 필요 배지가 생겨도 줄 높이가 그대로이게 배지 높이만큼 미리 잡아 둔다 */
+.docs-count { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; min-height: 28px; margin-bottom: 8px; }

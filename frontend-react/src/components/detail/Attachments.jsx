@@ -72,3 +72,61 @@ export default function Attachments({ notice }) {
     </section>
   );
 }
+
+/**
+ * 받아 온 적격심사기준 파일 받기 버튼. 배점을 못 읽었을 때 안내 상자 안에서 원문을 바로 열 수 있게 한다.
+ * 받은 기준서가 없으면 아무것도 그리지 않는다.
+ */
+export function CriteriaFiles({ notice }) {
+  const files = notice.attachments.filter((f) => f.ok && f.kind === "적격심사기준");
+  const [state, setState] = useState({}); // 첨부 id → { busy, error }
+  if (!files.length) return null;
+
+  const download = async (f) => {
+    setState((s) => ({ ...s, [f.id]: { busy: true } }));
+    try {
+      await downloadAttachment(f.id, f.name);
+      setState((s) => ({ ...s, [f.id]: {} }));
+    } catch (e) {
+      setState((s) => ({ ...s, [f.id]: { error: `받지 못했습니다: ${e.message}` } }));
+    }
+  };
+
+  return (
+    <div className="criteria-files">
+      {files.map((f) => (
+        <div key={f.id} className="criteria-file">
+          <button type="button" className="btn btn-sm btn-primary" onClick={() => download(f)} disabled={state[f.id]?.busy}>
+            {state[f.id]?.busy ? "받는 중…" : "⬇ 기준서 받기"}
+          </button>
+          <span className="criteria-file-name">{f.name}{f.size ? ` · ${f.size}` : ""}</span>
+          {state[f.id]?.error && <span className="xsmall att-error" role="status">{state[f.id].error}</span>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * 배점이 없을 때 안내 문구. 이유(서버 reason)와 사용자가 할 일을 줄을 나눠 보여 준다.
+ * inScoreTab: 점수 계산 탭(올리기 칸이 바로 아래)에서 쓸 때
+ */
+export function criteriaHint(reason = "", notice, { inScoreTab = false } = {}) {
+  const hasFile = notice.attachments.some((f) => f.ok && f.kind === "적격심사기준");
+  const upload = inScoreTab ? "아래에서 올려 주세요" : "점수 계산 탭에서 올려 주세요";
+  let lines;
+  if (/AI 분석 대기/.test(reason) && hasFile) {
+    lines = [
+      "기준서 파일은 받았지만 배점표 모양이 달라 자동으로 읽지 못했습니다.",
+      "AI 분석은 하루 호출 한도가 있어 지금은 분석할 수 없습니다. 한도가 풀리면 차례로 분석합니다.",
+      "그동안 아래 기준서를 열어 배점을 직접 확인하세요.",
+    ];
+  } else if (/DRM/.test(reason)) {
+    lines = ["기준서에 문서보안(DRM)이 걸려 자동으로 읽지 못했습니다.", `SRM에서 기준서를 받아 ${upload}.`];
+  } else {
+    lines = [`${reason}.`, `SRM 첨부파일을 확인하거나, 적격심사기준 파일을 ${upload}.`];
+  }
+  return lines.map((l, i) => (
+    <span key={i} className="hint-line">{l}</span>
+  ));
+}

@@ -210,7 +210,7 @@ a { color: var(--text); text-underline-offset: 3px; }
 .source summary::-webkit-details-marker { display: none; }
 .source summary::before { content: "▸ "; }
 .source[open] summary::before { content: "▾ "; }
-.source blockquote { margin: 6px 0 0; padding: 10px 12px; border-left: 2px solid var(--text); background: var(--surface-2); border-radius: 0; color: var(--text-2); }
+.source blockquote { white-space: pre-line; margin: 6px 0 0; padding: 10px 12px; border-left: 2px solid var(--text); background: var(--surface-2); border-radius: 0; color: var(--text-2); }
 .source-missing { color: var(--warn); font-size: .8rem; font-weight: 650; }
 
 /* ═════════ 안내 박스 ═════════ */
