@@ -166,3 +166,9 @@ class QnaApiTest(unittest.TestCase):
             return res.getheader("Set-Cookie")
         self.assertIn("; Secure", login_cookie({"X-Forwarded-Proto": "https"}))
         self.assertNotIn("Secure", login_cookie({}))
+
+    def test_extraction_reaction_needs_login(self):
+        url = self.url.replace("/qna", "/feedback")
+        body = json.dumps({"kind": "reaction", "target": "documents", "ref_id": 1, "value": "up"}).encode()
+        self.assertEqual(self.post(body, url, login=False)[0], 401)
+        self.assertEqual(self.post(body, url)[0], 200)

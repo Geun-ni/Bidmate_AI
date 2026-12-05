@@ -291,6 +291,8 @@ window.close();</script>""")
                 self.wfile.write(data)
             else:
                 self.send_json(201 if method == "POST" and parts[1] == "companies" else 200, result)
+        except auth.AuthError as exc:  # 로그인 필요 (추출 결과·챗봇 반응)
+            self.send_json(401, {"error": str(exc)})
         except PermissionError as exc:  # 관리자 전용 (feedback 조회)
             self.send_json(403, {"error": str(exc)})
         except (companies_api.InputError, uploaded_criteria.UploadError) as exc:

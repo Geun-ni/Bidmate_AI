@@ -1,6 +1,8 @@
 """베타 의견 저장 (POST /api/feedback, UI-10) — 형식: docs/design/frontend-requirements.md 11장.
 
 세 종류(kind)를 beta_feedback 한 테이블에 쌓는다. 로그인 없이도 보낼 수 있고, 로그인했으면 세션 사용자로 기록한다.
+추출 결과·챗봇 반응(target documents·rules·qna, #66)은 로그인 사용자만, 같은 사용자·target·ref_id 는 마지막 값으로 덮어쓴다.
+누락 서류 신고: target=documents, value=down, ref_id 없이 extra={"missing": {"name", "stage", "note"}}.
 조회·처리는 관리자(.env ADMIN_EMAIL)만: GET /api/admin/feedback (목록), GET /api/admin/feedback/export (CSV),
 GET /api/admin/feedback/<id> (1건 + 첨부 이미지), PUT /api/admin/feedback/<id> {"status"} (처리 상태).
 """
@@ -12,8 +14,11 @@ import json
 import re
 from datetime import datetime
 
+from backend.auth import AuthError
+
 CATEGORIES = {"BUG", "INCONVENIENT", "IDEA", "GOOD"}
-TARGETS = {"judgment", "score", "qna"}
+TARGETS = {"judgment", "score", "qna", "documents", "rules"}
+LOGIN_TARGETS = {"documents", "rules", "qna"}  # 로그인 필수 + 덮어쓰기 (ref_id: 서류 행 id / 배점 행 id / answer_id)
 MAX_MESSAGE = 2000
 MAX_COMMENT = 500
 MAX_JSON = 20_000           # answers·extra·context 각각 (JSON 문자열 길이)
@@ -79,6 +84,26 @@ def save(db, body, user=None):
         row.update(target=body["target"], value=body["value"],
                    ref_id=_text(str(body["ref_id"]) if body.get("ref_id") is not None else None, 200, "ref_id"),
                    message=_text(body.get("comment"), MAX_COMMENT, "이유"), payload=_json(body.get("extra"), "extra"))
+        if row["target"] in LOGIN_TARGETS:
+            if not user:
+                raise AuthError("로그인이 필요합니다.")
+            missing = (body.get("extra") or {}).get("missing")
+            if row["target"] == "documents" and row["ref_id"] is None:  # 누락 서류 신고
+                if row["value"] != "down" or not isinstance(missing, dict):
+                    raise ValueError("누락 신고는 value=down, extra.missing 으로 보내세요.")
+                _text(missing.get("name"), 200, "서류명", required=True)
+            elif row["target"] in ("documents", "rules") and row["ref_id"] is None:
+                raise ValueError("ref_id 를 확인하세요.")
+            if row["ref_id"] is not None:
+                old = db.execute("SELECT id FROM beta_feedback WHERE kind='reaction' AND user_id=? AND target=? "
+                                 "AND ref_id=? ORDER BY id DESC LIMIT 1",
+                                 (row["user_id"], row["target"], row["ref_id"])).fetchone()
+                if old:
+                    with db:
+                        db.execute("UPDATE beta_feedback SET value=?, message=?, payload=?, context=?, notice_no=?, "
+                                   "created_at=? WHERE id=?", (row["value"], row["message"], row["payload"],
+                                                               row["context"], row["notice_no"], row["created_at"], old[0]))
+                    return {"ok": True, "id": old[0]}
     else:
         answers = body.get("answers")
         nps = answers.get("nps") if isinstance(answers, dict) else None

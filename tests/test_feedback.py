@@ -5,6 +5,7 @@
 import base64
 import json
 import shutil
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -70,7 +71,7 @@ class FeedbackTest(unittest.TestCase):
         user, _ = auth.signup(self.db, {"email": "fb@bidmate.test", "password": "password-1"})
         g = feedback.save(self.db, {"kind": "general", "category": "BUG", "message": "오류",
                                     "attachment": {"name": "a.png", "data": PNG}, "context": CTX}, user)
-        feedback.save(self.db, {"kind": "reaction", "target": "qna", "ref_id": "1", "value": "up", "context": CTX})
+        feedback.save(self.db, {"kind": "reaction", "target": "qna", "ref_id": "1", "value": "up", "context": CTX}, user)
         admin = {**user, "is_admin": True}
         everything = feedback.list_feedback(self.db, admin)
         self.assertEqual((everything["count"], everything["summary"]), (2, {"general": 1, "reaction": 1}))
@@ -118,3 +119,48 @@ class FeedbackTest(unittest.TestCase):
                          ('엑셀, "따옴표"\n줄바꿈', "DONE", "/notices/E1"))
         with self.assertRaises(PermissionError):
             feedback.export_csv(self.db, user)
+
+    def test_extraction_reactions_need_login_and_overwrite(self):
+        """documents·rules·qna 반응: 익명 거절, 같은 사용자·대상은 덮어쓰기, 누락 신고는 extra 로 (#66)"""
+        body = {"kind": "reaction", "target": "documents", "ref_id": 7, "value": "up", "context": CTX}
+        for target in ("documents", "rules", "qna"):
+            with self.subTest(target=target), self.assertRaises(auth.AuthError):
+                feedback.save(self.db, {**body, "target": target})
+        user, _ = auth.signup(self.db, {"email": "fb@bidmate.test", "password": "password-1"})
+        other, _ = auth.signup(self.db, {"email": "fb2@bidmate.test", "password": "password-2"})
+        first = feedback.save(self.db, body, user)["id"]
+        again = feedback.save(self.db, {**body, "value": "down", "comment": "조건이 틀림"}, user)["id"]
+        feedback.save(self.db, body, other)
+        feedback.save(self.db, {**body, "target": "rules"}, user)
+        self.assertEqual(first, again)
+        self.assertEqual((self.row(first)["value"], self.row(first)["message"]), ("down", "조건이 틀림"))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM beta_feedback").fetchone()[0], 3)
+        missing = {"missing": {"name": "법인등기부등본", "stage": "QUALIFICATION", "note": "공고문 7항"}}
+        reports = [feedback.save(self.db, {"kind": "reaction", "target": "documents", "value": "down", "extra": missing,
+                                           "context": CTX}, user)["id"] for _ in range(2)]
+        self.assertNotEqual(*reports)                                                 # 누락 신고는 매번 새 행
+        self.assertEqual(json.loads(self.row(reports[0])["payload"]), missing)
+        csv_text = feedback.export_csv(self.db, {**user, "is_admin": True})[1].decode("utf-8-sig")
+        self.assertIn("missing.name", csv_text)
+        self.assertIn("법인등기부등본", csv_text)
+        for bad in ({"kind": "reaction", "target": "documents", "value": "up", "extra": missing},
+                    {"kind": "reaction", "target": "documents", "value": "down", "extra": {"missing": {}}},
+                    {"kind": "reaction", "target": "rules", "value": "down"}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                feedback.save(self.db, bad, user)
+
+    def test_old_target_check_widened_with_rows_kept(self):
+        """target 이 judgment·score·qna 만 되던 옛 DB → 행은 그대로, documents·rules 저장 가능"""
+        path = Path(self.tmp) / "old.sqlite3"
+        old = sqlite3.connect(path)
+        old.executescript("""CREATE TABLE app_user (user_id TEXT PRIMARY KEY);
+            CREATE TABLE beta_feedback (id INTEGER PRIMARY KEY, kind TEXT NOT NULL,
+                user_id TEXT REFERENCES app_user(user_id) ON DELETE SET NULL,
+                target TEXT CHECK (target IN ('judgment', 'score', 'qna')), value TEXT, created_at TEXT NOT NULL);
+            INSERT INTO beta_feedback (kind, target, value, created_at) VALUES ('reaction', 'qna', 'up', 't');""")
+        old.close()
+        db = init_db(path)
+        self.addCleanup(db.close)
+        self.assertEqual(db.execute("SELECT kind, target, value FROM beta_feedback").fetchall(), [("reaction", "qna", "up")])
+        db.execute("INSERT INTO beta_feedback (kind, target, value, created_at) VALUES ('reaction', 'rules', 'up', 't')")
+        self.assertNotIn("beta_feedback_old", {r[0] for r in db.execute("SELECT name FROM sqlite_master")})
