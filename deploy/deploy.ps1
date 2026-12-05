@@ -68,8 +68,12 @@ if (-not $SkipFrontend) {
 }
 
 Write-Host "4. 확인"
-foreach ($path in "/", "/api/notices") {
-    $code = (Invoke-WebRequest -Uri "$Site$path" -UseBasicParsing -TimeoutSec 30).StatusCode
+# 공고 API 는 로그인해야 열린다 (#70) → 로그인 없이 401 이면 정상
+foreach ($check in @(@("/", 200), @("/api/notices", 401))) {
+    $path, $want = $check
+    try { $code = (Invoke-WebRequest -Uri "$Site$path" -UseBasicParsing -TimeoutSec 30).StatusCode }
+    catch [System.Net.WebException] { $code = [int]$_.Exception.Response.StatusCode }
     Write-Host "   $path → $code"
+    if ($code -ne $want) { throw "$path 응답이 $want 가 아닙니다 ($code)" }
 }
 Write-Host "배포 끝: $Site"
