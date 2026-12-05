@@ -140,6 +140,24 @@ def migrate(db):
     return added
 
 
+FEEDBACK_TARGETS_OLD = "CHECK (target IN ('judgment', 'score', 'qna'))"
+FEEDBACK_TARGETS_NEW = "CHECK (target IN ('judgment', 'score', 'qna', 'documents', 'rules'))"
+
+
+def widen_feedback_targets(db):
+    """beta_feedback.target 에 documents·rules 추가 (#66). SQLite 는 CHECK 를 못 바꿔서 표를 새로 만들고 행을 옮긴다"""
+    sql = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='beta_feedback'").fetchone()[0]
+    if FEEDBACK_TARGETS_OLD not in sql:
+        return False
+    columns = ", ".join(r[1] for r in db.execute("PRAGMA table_info(beta_feedback)"))
+    with db:
+        db.execute("ALTER TABLE beta_feedback RENAME TO beta_feedback_old")
+        db.execute(sql.replace(FEEDBACK_TARGETS_OLD, FEEDBACK_TARGETS_NEW))
+        db.execute(f"INSERT INTO beta_feedback ({columns}) SELECT {columns} FROM beta_feedback_old")
+        db.execute("DROP TABLE beta_feedback_old")
+    return True
+
+
 def init_db(db_path=DEFAULT_DB_PATH):
     """스키마를 적용한 연결을 반환한다. 외래키 검사를 켠다."""
     db = sqlite3.connect(db_path)
@@ -148,6 +166,7 @@ def init_db(db_path=DEFAULT_DB_PATH):
     for path in schema_files():
         db.executescript(path.read_text(encoding="utf-8"))
     migrate(db)
+    widen_feedback_targets(db)
     return db
 
 
