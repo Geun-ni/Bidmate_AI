@@ -17,3 +17,11 @@ export function save(key, value) {
     /* 저장 실패는 무시: 새로고침하면 초기화될 뿐이다. */
   }
 }
+
+export function remove(key) {
+  try {
+    localStorage.removeItem(PREFIX + key);
+  } catch {
+    /* 무시 */
+  }
+}

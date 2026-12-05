@@ -9,6 +9,7 @@ import MoneyInput from "../MoneyInput.jsx";
 import Select from "../Select.jsx";
 import { EmptyState, NoticeBox, Term } from "../ui.jsx";
 import { FeedbackReaction } from "../Feedback.jsx";
+import { CriteriaFiles, criteriaHint } from "./Attachments.jsx";
 import "./ScoreTab.css";
 
 /**
@@ -630,7 +631,7 @@ export default function ScoreTab({ notice }) {
           {evaluation.summary?.source === "업체 업로드" && " 우리 업체가 올린 기준서로 계산했습니다."}
         </p>
         <div className="span-all save-row">
-          {user && company ? (
+          {!uploadNeeded ? null : user && company ? (
             <>
               <button type="button" className="btn btn-sm btn-primary" onClick={doSave} disabled={save.state === "saving"}>
                 {save.state === "saving" ? "저장 중…" : "입력값 저장"}
@@ -733,6 +734,10 @@ function NoRules({ notice, ev, user, company, testMode }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const up = ev.uploaded;
+  // 수집한 기준서가 있는데 배점표 모양 때문에 못 읽은 경우, 같은 파일을 또 올려도 같은 이유로 못 읽는다.
+  // 이때는 올리기 칸을 숨기고 AI 분석을 기다린다. (이미 올린 파일이 있으면 지울 수 있게 칸을 둔다)
+  const hasCollected = notice.attachments.some((f) => f.ok && f.kind === "적격심사기준");
+  const uploadNeeded = !(hasCollected && /AI 분석 대기/.test(ev.evaluation.reason ?? "")) || Boolean(up);
 
   const upload = async () => {
     setBusy(true);
@@ -759,10 +764,10 @@ function NoRules({ notice, ev, user, company, testMode }) {
 
   return (
     <section className="card card-pad">
-      <EmptyState title="배점을 확인하지 못해 점수를 계산할 수 없습니다">
-        {ev.evaluation.reason}. 임의 기준으로 계산하지 않습니다.
+      <EmptyState title="배점을 확인하지 못해 점수를 계산할 수 없습니다" action={<CriteriaFiles notice={notice} />}>
+        {criteriaHint(ev.evaluation.reason, notice, { inScoreTab: true })}
       </EmptyState>
-      {user && company ? (
+      {!uploadNeeded ? null : user && company ? (
         <div className="upload-box">
           <h3 className="card-title">적격심사기준 파일 직접 올리기</h3>
           <p className="small muted">SRM에서 받은 적격심사기준(hwp·hwpx·pdf, 20MB 이하)을 올리면 배점을 추출해 우리 업체 계산에만 씁니다.</p>
@@ -773,7 +778,11 @@ function NoRules({ notice, ev, user, company, testMode }) {
             </p>
           )}
           <div className="join-row">
-            <input type="file" accept=".hwp,.hwpx,.pdf" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+            <label className="btn btn-sm file-pick">
+              <input type="file" accept=".hwp,.hwpx,.pdf" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+              파일 고르기
+            </label>
+            <span className={`small file-pick-name${file ? "" : " muted"}`}>{file ? file.name : "고른 파일 없음"}</span>
             <button type="button" className="btn btn-primary btn-sm" onClick={upload} disabled={!file || busy}>{busy ? "올리는 중…" : "올리기"}</button>
           </div>
           {error && <NoticeBox tone="danger" icon="!">{error}</NoticeBox>}

@@ -176,11 +176,64 @@ CONDITION_CUE = re.compile(r"경우|해당|때에는|필요시|신청시|제출�
 EXEMPTION_CUE = re.compile(r"면제|생략|제출불요|제출하지아니|제출하지않|제출할필요없")
 ALTERNATIVE_CUE = re.compile(r"또는|택1|대신|갈음|대체")
 LIMITED_CUE = re.compile(r"경우에만|에한하여|해당자만|필요시|신청시")
+SUBMIT_REQUIREMENT = re.compile(r"제출(?:한|하는|했을|하지아니한|하지않은)경우에만")  # 제출 자체가 요건인 문장
 MANDATORY_CUE = re.compile(r"반드시제출|필수제출|제출하여야|제출해야")
 OPTIONAL_CUE = re.compile(r"선택제출|선택적으로제출|제출할수있")
 
 
-def validate_output(result, sources):
+def check_item(item, source_map):
+    """Hard checks: an item that fails cannot be stored safely."""
+    if not isinstance(item, dict) or set(item) != set(ITEM_PROPERTIES):
+        raise ValueError("Invalid item fields")
+    for field in ("name", "source_location", "source_quote"):
+        if not isinstance(item[field], str) or not item[field].strip():
+            raise ValueError(f"Missing {field}")
+    if len(item["name"]) > 200 or "\n" in item["name"]:
+        raise ValueError("Document name must be a concise single item")
+    if item["stage"] not in STAGES or item["submit_to"] not in DEPARTMENTS:
+        raise ValueError("Invalid stage or department")
+    if item["requirement_type"] not in REQUIREMENTS:
+        raise ValueError("Invalid requirement type")
+    for field in ("alternative_group", "condition_note", "validity_note"):
+        if item[field] is not None and (
+            not isinstance(item[field], str) or not item[field].strip()
+        ):
+            raise ValueError(f"Invalid {field}")
+    if (item["stage"] == "SUPERVISOR") != (item["submit_to"] == "SUPERVISOR_DEPT"):
+        raise ValueError("Supervisor stage/department mismatch")
+    attachment = item["source_attachment_id"]
+    if type(attachment) is not int or attachment not in source_map:
+        raise ValueError("Unknown source attachment")
+    if item["source_quote"] not in source_map[attachment]["content"]:
+        raise ValueError("Source quote does not occur in original")
+
+
+def wording_problems(item):
+    """Soft checks: wording that may not match requirement_type. They only warn."""
+    problems = []
+    quote = normalize_name(item["source_quote"])
+    note = normalize_name(item["condition_note"] or "")
+    if item["requirement_type"] == "CONDITIONAL" and not item["condition_note"]:
+        problems.append("Conditional documents need a condition")
+    if item["requirement_type"] == "CONDITIONAL" and not CONDITION_CUE.search(quote):
+        problems.append("Conditional document quote must include the condition")
+    if EXEMPTION_CUE.search(quote) and (item["requirement_type"] != "CONDITIONAL"
+                                        or not EXEMPTION_CUE.search(note)):
+        problems.append("Document exemption must be preserved in the condition")
+    if item["requirement_type"] == "REQUIRED" and (
+            LIMITED_CUE.search(SUBMIT_REQUIREMENT.sub("", quote)) or OPTIONAL_CUE.search(quote)):
+        problems.append("Conditional or optional wording cannot be saved as unconditional")
+    if item["requirement_type"] == "OPTIONAL" and MANDATORY_CUE.search(quote) and not OPTIONAL_CUE.search(quote):
+        problems.append("Mandatory wording cannot be saved as optional")
+    return problems
+
+
+def check_output(result, sources):
+    """Return (items, rejected, warnings).
+
+    A malformed response raises. An item that fails check_item is rejected on its own;
+    wording problems only add warnings and the item is kept.
+    """
     if not isinstance(result, dict) or set(result) != set(OUTPUT_SCHEMA["required"]):
         raise ValueError("Invalid extraction object")
     covered = result["covered_attachment_ids"]
@@ -195,60 +248,41 @@ def validate_output(result, sources):
         raise ValueError("Invalid issues")
     if not isinstance(result["items"], list):
         raise ValueError("items must be an array")
+    items, rejected, warnings = [], [], []
     seen = set()
     groups = {}
     for item in result["items"]:
-        if not isinstance(item, dict) or set(item) != set(ITEM_PROPERTIES):
-            raise ValueError("Invalid item fields")
-        for field in ("name", "source_location", "source_quote"):
-            if not isinstance(item[field], str) or not item[field].strip():
-                raise ValueError(f"Missing {field}")
-        if len(item["name"]) > 200 or "\n" in item["name"]:
-            raise ValueError("Document name must be a concise single item")
-        if item["stage"] not in STAGES or item["submit_to"] not in DEPARTMENTS:
-            raise ValueError("Invalid stage or department")
-        if item["requirement_type"] not in REQUIREMENTS:
-            raise ValueError("Invalid requirement type")
-        for field in ("alternative_group", "condition_note", "validity_note"):
-            if item[field] is not None and (
-                not isinstance(item[field], str) or not item[field].strip()
-            ):
-                raise ValueError(f"Invalid {field}")
-        if item["requirement_type"] == "CONDITIONAL" and not item["condition_note"]:
-            raise ValueError("Conditional documents need a condition")
-        if (item["stage"] == "SUPERVISOR") != (item["submit_to"] == "SUPERVISOR_DEPT"):
-            raise ValueError("Supervisor stage/department mismatch")
-        attachment = item["source_attachment_id"]
-        if type(attachment) is not int or attachment not in source_map:
-            raise ValueError("Unknown source attachment")
+        try:
+            check_item(item, source_map)
+        except ValueError as error:
+            rejected.append(str(error))
+            continue
         where = f" [name={item['name'][:60]!r} quote={item['source_quote'][:120]!r}]"
-        if item["source_quote"] not in source_map[attachment]["content"]:
-            raise ValueError("Source quote does not occur in original" + where)
-        quote = normalize_name(item["source_quote"])
-        note = normalize_name(item["condition_note"] or "")
-        if item["requirement_type"] == "CONDITIONAL" and not CONDITION_CUE.search(quote):
-            raise ValueError("Conditional document quote must include the condition" + where)
-        if EXEMPTION_CUE.search(quote) and (item["requirement_type"] != "CONDITIONAL"
-                                            or not EXEMPTION_CUE.search(note)):
-            raise ValueError("Document exemption must be preserved in the condition" + where)
-        if item["requirement_type"] == "REQUIRED" and (LIMITED_CUE.search(quote) or OPTIONAL_CUE.search(quote)):
-            raise ValueError("Conditional or optional wording cannot be saved as unconditional" + where)
-        if item["requirement_type"] == "OPTIONAL" and MANDATORY_CUE.search(quote) and not OPTIONAL_CUE.search(quote):
-            raise ValueError("Mandatory wording cannot be saved as optional" + where)
         key = (item["stage"], normalize_name(item["name"]), item["condition_note"],
                item["validity_note"], item["alternative_group"])
         if key in seen:
-            raise ValueError("Duplicate document item" + where)
+            rejected.append("Duplicate document item" + where)
+            continue
         seen.add(key)
+        warnings.extend(problem + where for problem in wording_problems(item))
         if item["alternative_group"]:
             group_key = (item["stage"], item["submit_to"], item["alternative_group"])
-            groups.setdefault(group_key, []).append((normalize_name(item["name"]), quote))
-    for group in groups.values():
+            groups.setdefault(group_key, []).append((normalize_name(item["name"]), normalize_name(item["source_quote"])))
+        items.append(item)
+    for group_key, group in groups.items():
         names = {name for name, _ in group}
         if len(names) < 2:
-            raise ValueError("An alternative group needs at least two distinct items")
-        if not any(ALTERNATIVE_CUE.search(quote) and all(name in quote for name in names) for _, quote in group):
-            raise ValueError("Alternative documents require a shared quote showing the alternatives")
+            warnings.append(f"An alternative group needs at least two distinct items [group={group_key[2]!r}]")
+        elif not any(ALTERNATIVE_CUE.search(quote) and all(name in quote for name in names) for _, quote in group):
+            warnings.append(f"Alternative documents require a shared quote showing the alternatives [group={group_key[2]!r}]")
+    return items, rejected, warnings
+
+
+def validate_output(result, sources):
+    """Strict form of check_output: any rejected item or warning is an error."""
+    _, rejected, warnings = check_output(result, sources)
+    if rejected or warnings:
+        raise ValueError((rejected + warnings)[0])
 
 
 def stage_output(connection, notice, version, sources, result, provenance):

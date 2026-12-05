@@ -141,9 +141,104 @@ export function toNotice(row, detail, now = new Date()) {
       origin: ORIGIN[a.source] ?? a.source ?? "",
       ok: a.download_status === "SUCCESS",
     })),
-    // 아직 백엔드에 없는 분석 결과 (공고문 추가 조건, 필요서류). 연결되면 여기서 채운다.
-    extraConditions: null,
-    requiredDocs: [],
+    // 공고문 입찰참가자격 조항 원문 (#65). 상세를 못 받았거나 서버에 아직 없으면 null
+    participation: toParticipation(d.participation),
+    // 제출서류 추출 결과 (#61). status: null(분석 전) · PENDING · DONE · FAILED
+    requiredDocs: (d.required_documents?.items ?? []).map(toRequiredDoc),
+    requiredDocsStatus: d.required_documents?.status ?? null,
+  };
+}
+
+/* ───────── 제출서류 (#61) ───────── */
+
+function toRequiredDoc(i) {
+  const quote = i.source_quote?.trim();
+  return {
+    key: `${i.stage}-${i.position}-${i.name}`,
+    stage: i.stage,
+    submitTo: i.submit_to ?? null, // CONTRACT_DEPT · SUPERVISOR_DEPT
+    position: i.position ?? 0,
+    name: i.name,
+    requirement: i.requirement_type ?? "REQUIRED", // REQUIRED · CONDITIONAL · OPTIONAL
+    altGroup: i.alternative_group ?? null, // 같은 값끼리 택1
+    condition: i.condition_note ?? null,
+    validity: i.validity_note ?? null,
+    source: quote ? (i.source_location ? `${quote}\n(${i.source_location})` : quote) : null,
+    sourceAttachmentId: i.source_attachment_id ?? null,
+    needsCheck: i.verification_status !== "VERIFIED",
+    by: i.updated_by ?? null,
+  };
+}
+
+/* ───────── 공고문 참가자격 조항 (#65) ───────── */
+
+/** 새 줄로 볼 줄: ○ - ① ※ 1) 가. 같은 표시로 시작하거나, 표의 한 줄(" | ") */
+const LINE_START = /^\s*(?:[○●◦·\-※□■▪◎•▶►]|[①-⑳]|\(?\d{1,2}[).]|[가-하][.)]|\([가-하]\))/;
+
+/**
+ * 원문을 읽기 쉽게만 다듬는다. 글자는 바꾸지 않는다.
+ * - 표 표시([표], [표 끝])를 지우고 "○ | …"를 "○ …"로
+ * - 원문 파일(HWP)에서 문장 중간에 줄이 바뀐 곳은 앞 줄에 이어 붙인다 (예: "…마감\n일까지로 합니다")
+ */
+function tidyClause(text) {
+  const lines = String(text ?? "")
+    .split("\n")
+    .filter((line) => line.trim() && !/^\[표( 끝)?\]$/.test(line.trim()))
+    .map((line) => line.replace(/^(\s*[○●◦·\-※□■▪]+)\s*\|\s*/, "$1 "));
+  const out = [];
+  for (const line of lines) {
+    const prev = out[out.length - 1];
+    if (prev === undefined || LINE_START.test(line) || line.includes(" | ") || prev.includes(" | ")) {
+      out.push(line);
+      continue;
+    }
+    // 낱말 중간에서 끊긴 줄(한글끼리)은 붙이고, 그 밖에는 한 칸 띄워 잇는다
+    const glue = /[가-힣0-9]$/.test(prev) && /^[가-힣]/.test(line.trimStart()) ? "" : " ";
+    out[out.length - 1] = prev.replace(/\s+$/, "") + glue + line.trimStart();
+  }
+  return out;
+}
+
+/**
+ * 거의 모든 한전 공고에 똑같이 들어가는 법령상 일반 제한 조항.
+ * (진행 중 127건 기준: 조세포탈 115건, 입찰참가자격 제한 기간 108건)
+ * 화면에서는 접어 두고, 공고마다 다른 조건만 먼저 보여 준다.
+ */
+const COMMON_CLAUSES = [
+  [/제27조의5|조세포탈/, "조세포탈 유죄 판결자 참가 제한"],
+  [/입찰\s*참가\s*자격\s*제한\s*기간/, "입찰참가자격 제한 기간 중인 자 참가 제한"],
+  [/공공기관의\s*운영에\s*관한\s*법률\D{0,6}제39조|부정당업자/, "부정당업자 참가 제한"],
+];
+
+/** ①, ② 또는 1), 2) 로 시작하는 줄: "①, ② 중 1개 충족" 같은 선택 조건이라 접지 않는다 */
+const OPTION_LINE = /^\s*(?:[①-⑳]|\(?\d{1,2}\))/;
+
+/** 놓치면 안 되는 안내 (자동 부적격, 담당자 연락 등). 접지 않고 주의 표시로 보여 준다 */
+const MUST_READ = /부적격|연락\s*요망|요망|반드시/;
+
+function toParticipation(p) {
+  if (!p) return null;
+  return {
+    status: p.status, // 추출됨 · 조항 못 찾음 · 공고문 없음
+    heading: p.heading ?? null,
+    intro: p.intro ?? null,
+    items: (p.items ?? []).map((it, i) => {
+      const [head = "", ...rest] = tidyClause(it.text).map((l) => l.trim());
+      return {
+        key: `${i}-${it.label}`,
+        label: it.label,
+        head, // 첫 문장. 화면에 먼저 보이는 부분
+        options: rest.filter((l) => OPTION_LINE.test(l)), // ①·② 같은 고를 수 있는 조건. 항상 보인다
+        details: rest.filter((l) => !MUST_READ.test(l) && !OPTION_LINE.test(l)), // 세부 줄(○·-·표). '세부 내용 보기'로 펼친다
+        mustRead: rest.filter((l) => MUST_READ.test(l)), // 세부 줄 중 꼭 봐야 하는 줄. 항상 보인다
+        note: it.label === "※", // ※ 항목은 자격 조건이 아니라 참고 사항
+        important: MUST_READ.test(head),
+        common: COMMON_CLAUSES.find(([re]) => re.test(head))?.[1] ?? null,
+        source: it.source ?? null,
+      };
+    }),
+    attachmentId: p.attachment_id ?? null,
+    fileName: p.filename ?? null,
   };
 }
 

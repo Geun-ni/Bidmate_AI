@@ -40,6 +40,10 @@ class RequiredDocumentsTest(unittest.TestCase):
                          {"status": None, "analyzed_at": None, "items": []})
 
     def test_rule_only_saves_parser_items_without_llm(self):
+        # 수집 DB 복사본에 이미 LLM 결과가 있으면 규칙만 실행해도 지워지지 않으므로 먼저 비운다
+        self.db.execute("DELETE FROM required_document_item WHERE notice_no=?", (self.no,))
+        self.db.execute("DELETE FROM notice_analysis_cache WHERE notice_no=?", (self.no,))
+        self.db.commit()
         calls = []
 
         def spy(payload, key):
