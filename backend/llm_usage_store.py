@@ -5,7 +5,7 @@
 - 로그 다시 읽기: 서버 로그(journal)에 남은 이벤트를 넣는다 (예전 기록 채우기·빠진 기록 보충).
     journalctl -u bidmate-backend -u bidmate-daily --since "2026-12-01" -o cat | python -m backend.llm_usage_store
 
-조회: GET /api/llm-usage (JSON), GET /api/llm-usage/page (표 화면). 로그인 없이 누구나 (공고·질문 내용은 없음).
+조회: GET /api/llm-usage (JSON), GET /api/llm-usage/page (표 화면). 관리자만.
 
 실패 사례 (이슈 #63): llm_*_failed 이벤트는 llm_failure_case 에도 쌓는다 (응답 본문 raw_output 포함, 30일 보관).
     GET /api/admin/llm-failures (목록·유형별 건수), GET /api/admin/llm-failures/<id> (응답 본문) — 관리자만
@@ -151,6 +151,12 @@ def cost_usd(model, input_tokens, output_tokens):
     if price is None:
         return None
     return (input_tokens or 0) / 1e6 * price["input"] + (output_tokens or 0) / 1e6 * price["output"]
+
+
+def admin_summary(db, user, days=30):
+    """GET /api/llm-usage(/page) — 관리자만"""
+    _require_admin(user)
+    return summary(db, days)
 
 
 def summary(db, days=30):

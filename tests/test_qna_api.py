@@ -123,14 +123,20 @@ class QnaApiTest(unittest.TestCase):
             exc.close()
         self.assertEqual(code, 401)
 
-    def test_llm_usage_api_and_page_are_public(self):
+    def test_llm_usage_admin_only(self):
         base = self.url.replace("/qna", "/llm-usage")
-        with urllib.request.urlopen(base) as res:
-            data = json.loads(res.read())
-        self.assertTrue({"rows", "total", "model_prices_usd_per_1m"} <= data.keys())
-        with urllib.request.urlopen(base + "/page") as res:
-            self.assertIn("text/html", res.headers["Content-Type"])
-            self.assertIn("LLM 사용량", res.read().decode("utf-8"))
+        self.assertEqual(self.get_status("/api/llm-usage", login=False), 401)
+        self.assertEqual(self.get_status("/api/llm-usage/page", login=False), 401)
+        self.assertEqual(self.get_status("/api/llm-usage", login=True), 403)        # 관리자 아님
+        with mock.patch.dict(os.environ, {"ADMIN_EMAIL": "qna@bidmate.test"}):
+            req = urllib.request.Request(base, headers={"Cookie": self.cookie})
+            with urllib.request.urlopen(req) as res:
+                data = json.loads(res.read())
+            self.assertTrue({"rows", "total", "model_prices_usd_per_1m"} <= data.keys())
+            req = urllib.request.Request(base + "/page", headers={"Cookie": self.cookie})
+            with urllib.request.urlopen(req) as res:
+                self.assertIn("text/html", res.headers["Content-Type"])
+                self.assertIn("LLM 사용량", res.read().decode("utf-8"))
 
     def test_llm_failures_need_login(self):
         try:
@@ -172,3 +178,26 @@ class QnaApiTest(unittest.TestCase):
         body = json.dumps({"kind": "reaction", "target": "documents", "ref_id": 1, "value": "up"}).encode()
         self.assertEqual(self.post(body, url, login=False)[0], 401)
         self.assertEqual(self.post(body, url)[0], 200)
+
+    def test_remember_login(self):
+        """로그인 유지 체크: 7일 쿠키 / 안 하면 브라우저 닫으면 지워지는 쿠키 + 12시간 토큰"""
+        import time
+
+        def login_cookie(extra):
+            conn = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=10)
+            conn.request("POST", "/api/auth/login", json.dumps({"email": "qna@bidmate.test", "password": "password-1",
+                                                                **extra}), {"Content-Type": "application/json"})
+            res = conn.getresponse()
+            res.read()
+            conn.close()
+            cookie = res.getheader("Set-Cookie")
+            expires = int(cookie.split(";")[0].split("=", 1)[1].split(".")[1])
+            return cookie, expires - time.time()
+
+        kept, kept_left = login_cookie({"remember": True})
+        short, short_left = login_cookie({})
+        self.assertIn(f"Max-Age={auth.SESSION_SECONDS}", kept)
+        self.assertNotIn("Max-Age", short)
+        self.assertAlmostEqual(kept_left, auth.SESSION_SECONDS, delta=60)
+        self.assertAlmostEqual(short_left, auth.SHORT_SESSION_SECONDS, delta=60)
+        self.assertNotIn("Max-Age", login_cookie({"remember": "yes"})[0])        # true 일 때만 유지
