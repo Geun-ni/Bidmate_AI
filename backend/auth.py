@@ -25,7 +25,8 @@ from backend.db.init_db import DEFAULT_DB_PATH, ROOT
 
 ENV_PATH = ROOT / ".env"
 COOKIE = "bidmate_session"
-SESSION_SECONDS = 7 * 24 * 3600
+SESSION_SECONDS = 7 * 24 * 3600        # 로그인 유지(remember) 했을 때
+SHORT_SESSION_SECONDS = 12 * 3600      # 안 했을 때: 브라우저를 닫으면 풀리고(쿠키 Max-Age 없음), 켜 둬도 12시간까지
 SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1}
 
 
@@ -75,8 +76,8 @@ def _sign(user_id, expires, password_hash):
     return hmac.new(_secret(), f"{user_id}.{expires}.{password_hash}".encode(), hashlib.sha256).hexdigest()
 
 
-def make_token(user):
-    expires = int(time.time()) + SESSION_SECONDS
+def make_token(user, seconds=SESSION_SECONDS):
+    expires = int(time.time()) + seconds
     return f"{user['user_id']}.{expires}.{_sign(user['user_id'], expires, user['password_hash'])}"
 
 
@@ -127,16 +128,22 @@ def signup(db, body):
         if join:
             db.execute("INSERT INTO company_user (company_id, user_id, role, membership_status, created_at) "
                        "VALUES (?,?,'MEMBER','PENDING',?)", (join, user_id, now))
-    return login(db, {"email": email, "password": password})
+    return login(db, {"email": email, "password": password, "remember": remember(body)})
+
+
+def remember(body):
+    """로그인 유지 체크 (body.remember 가 true 일 때만)"""
+    return body.get("remember") is True
 
 
 def login(db, body):
-    """→ (사용자, 쿠키 값). 실패하면 AuthError (이메일·비밀번호 중 무엇이 틀렸는지 알려 주지 않는다)"""
+    """→ (사용자, 쿠키 값). 실패하면 AuthError (이메일·비밀번호 중 무엇이 틀렸는지 알려 주지 않는다).
+    remember=true 면 7일, 아니면 12시간짜리 쿠키 값"""
     email = (body.get("email") or "").strip().lower()
     row = db.execute("SELECT * FROM app_user WHERE email=?", (email,)).fetchone()
     if row is None or not verify_password(body.get("password") or "", row["password_hash"]):
         raise AuthError("이메일 또는 비밀번호가 맞지 않습니다.")
-    return public_user(row), make_token(row)
+    return public_user(row), make_token(row, SESSION_SECONDS if remember(body) else SHORT_SESSION_SECONDS)
 
 
 def can_access_company(db, user, company_id):

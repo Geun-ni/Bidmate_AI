@@ -51,13 +51,14 @@ class DemoHandler(SimpleHTTPRequestHandler):
         ".js": "text/javascript; charset=utf-8",
     }
 
-    def send_json(self, status, payload, cookie=None):
+    def send_json(self, status, payload, cookie=None, keep=True):
         response = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         if cookie is not None:  # 빈 문자열이면 쿠키 삭제 (로그아웃)
             secure = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""  # nginx 뒤 https 배포
-            self.send_header("Set-Cookie", f"{auth.COOKIE}={cookie}; Path=/; HttpOnly; SameSite=Lax; "
-                                           f"Max-Age={auth.SESSION_SECONDS if cookie else 0}{secure}")
+            # 로그인 유지(keep) 안 했으면 Max-Age 없음 → 브라우저를 닫으면 지워진다
+            age = f"; Max-Age={auth.SESSION_SECONDS}" if cookie and keep else "" if cookie else "; Max-Age=0"
+            self.send_header("Set-Cookie", f"{auth.COOKIE}={cookie}; Path=/; HttpOnly; SameSite=Lax{age}{secure}")
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(response)))
         self.send_header("Cache-Control", "no-store")
@@ -157,11 +158,11 @@ window.close();</script>""")
                     db, user, q("days") or 30, q("task") or None, q("limit") or 100)), True
             case ("GET", ["api", "admin", "llm-failures", fid]):      # 실패 1건 + 응답 본문 (관리자만)
                 return (lambda db, b: llm_usage_store.get_failure(db, user, fid)), True
-            case ("GET", ["api", "llm-usage"]):                       # LLM 호출·토큰·예상 비용 (누구나, ?days=30)
-                return (lambda db, b: llm_usage_store.summary(db, int(q("days") or 30))), False
+            case ("GET", ["api", "llm-usage"]):                       # LLM 호출·토큰·예상 비용 (관리자만, ?days=30)
+                return (lambda db, b: llm_usage_store.admin_summary(db, user, int(q("days") or 30))), True
             case ("GET", ["api", "llm-usage", "page"]):               # 위 내용을 표 화면으로
                 return (lambda db, b: llm_usage_store.render_html(
-                    llm_usage_store.summary(db, int(q("days") or 30)))), False
+                    llm_usage_store.admin_summary(db, user, int(q("days") or 30)))), True
             case ("GET", ["api", "auth", "me"]):                     # 로그인 안 했으면 {"user": null}
                 return (lambda db, b: {"user": user}), False
             case ("POST", ["api", "notices", no, "score"]):          # 예상 점수 계산 (저장 안 함)
@@ -216,7 +217,7 @@ window.close();</script>""")
         return None
 
     def handle_auth(self, action, db, body):
-        """POST /api/auth/signup · login · logout — 쿠키를 함께 보낸다"""
+        """POST /api/auth/signup · login · logout — 쿠키를 함께 보낸다. {"remember": true} 면 로그인 유지 7일"""
         if action == "logout":
             self.send_json(200, {"user": None}, cookie="")
             return
@@ -228,7 +229,7 @@ window.close();</script>""")
         except ValueError as exc:
             self.send_json(400, {"error": str(exc)})
             return
-        self.send_json(201 if action == "signup" else 200, {"user": user}, cookie=token)
+        self.send_json(201 if action == "signup" else 200, {"user": user}, cookie=token, keep=auth.remember(body))
 
     def handle_api(self, method, url):
         parts = [unquote(p) for p in url.path.strip("/").split("/")]
