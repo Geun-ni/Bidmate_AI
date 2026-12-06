@@ -12,10 +12,14 @@
 
 .price-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 16px; margin: 14px 0 10px; }
 .price-grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* 입찰가격·예정가격·A값 칸 줄 맞춤: 위쪽 기준으로 붙이고, 제목 줄 높이를 같게 (A값 제목의 배지 때문에 내려가지 않게) */
+.price-grid > .field { align-content: start; }
+.price-grid > .field > .field-label { height: 24px; display: flex; align-items: center; white-space: nowrap; }
+.price-grid .field-label .badge { line-height: 1.2; padding-block: 1px; margin-left: 6px; }
 .money-wrap { position: relative; }
 .money-wrap .input { padding-right: 32px; }
 .money-unit { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); color: var(--text-3); font-size: .88rem; }
-.auto-val { height: 40px; display: flex; align-items: center; padding: 0 12px; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px dashed var(--border-strong); font-weight: 700; }
+.auto-val { height: 44px; display: flex; align-items: center; padding: 0 12px; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px dashed var(--border-strong); font-weight: 700; }
 .auto-val.missing { color: var(--danger); background: var(--danger-soft); border-color: transparent; }
 
 .formula { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); font-size: .86rem; }
