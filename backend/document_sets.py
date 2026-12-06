@@ -1,7 +1,8 @@
 """공고 기본 제출서류 (공고 상세 응답 default_documents).
 
 공고마다 아래 셋 중 하나로 정한다.
-1. LIST: 공사 종류를 판정했고 그 종류의 목록(기획 검수 목록 4개)이 있으면 그 목록을 그대로 준다.
+1. LIST: 공사 종류를 판정했고 그 종류의 목록(기획 검수 목록)이 있으면 그 목록을 그대로 준다.
+   지중송전처럼 추정가격 구간마다 목록이 다르면 구간을 band 로 같이 준다.
 2. EVALUATION: 목록이 없으면 배점표(evaluation_rule) 심사항목 중, 그 공고 적격심사기준 원문에 증빙서류 문구가 실제로
    있는 것만 준다. 서류마다 원문 근거(공고번호·파일·줄·문장)를 붙인다.
 3. GUIDE: 둘 다 아니면 서류 없이 "적격심사기준 확인" 안내만 준다.
@@ -109,6 +110,38 @@ TYPE_NOTES = {
 # 송변전감리는 배전감리와 같은 목록에서 불법하도급 방지 협약서만 뺀다 (영래 확인 12-06)
 TYPE_LISTS["송변전감리"] = [i for i in TYPE_LISTS["배전감리"] if not i["name"].startswith("불법하도급")]
 TYPE_NOTES["송변전감리"] = TYPE_NOTES["배전감리"]
+
+# 추정가격(presumed_price, VAT 제외) 구간마다 목록이 다른 종류: [(구간 하한, 구간 이름, 목록)] 높은 구간부터.
+# 제한경쟁입찰자격으로 판정한 공고에만 쓴다 (영래 목록 기준, 12-06)
+UNDERGROUND_BASIC = [common(BASIC, k) for k in ("신청서", "사업자등록증", "등기부", "인감", "전기공사업면허")] + [
+    doc(BASIC, "지중송전 전문회사 등록 및 연장 관련 증빙서류")]
+UNDERGROUND_TAIL = [
+    common(QUALIFY, "전기기술자"),
+    doc(QUALIFY, "발주기관이 발급하는 준공실적 증명서 또는 기성실적증명서"),
+    doc(QUALIFY, "지중송전접속원 양성실적 서류", details=[
+        "교육기관에서 발급한 교육수료증(또는 교육확인서)",
+        "국민연금 가입자 가입증명"]),
+    common(QUALIFY, "경영상태"),
+    doc(QUALIFY, "부정당제재 사실여부 확인서(공고일로부터 최근 2년간)"),
+    doc(QUALIFY, "행정처분 사실 확인서(공고일로부터 최근 2년간)"),
+    doc(QUALIFY, "산재요양승인/반려여부 확인서 및 사업개시 사업장 현황(공고일로부터 최근 3년간)"),
+    doc(QUALIFY, "나라장터 G2B 신인도 조회 내역 캡쳐화면"),
+    common(QUALIFY, "신인도", "가점 필요시"),
+]
+BANDED_LISTS = {
+    "지중송전": [
+        (5_000_000_000, "추정가격 50억 이상", UNDERGROUND_BASIC + [
+            doc(QUALIFY, "실적 증명서(양식 1)"),
+            doc(QUALIFY, "산출내역서 집계표(양식 2)"),
+            doc(QUALIFY, "적격심사 요청 공문(양식 3)"),
+            doc(QUALIFY, "적격심사 종합득점 집계표(양식 4), 적격심사 제출 서류 목록표"),
+        ] + UNDERGROUND_TAIL),
+        (float("-inf"), "추정가격 50억 미만", UNDERGROUND_BASIC + [
+            doc(QUALIFY, "적격심사 요청 공문(서식 1)"),
+            doc(QUALIFY, "적격심사 종합득점 집계표(서식 2)"),
+        ] + UNDERGROUND_TAIL),
+    ],
+}
 
 # 감리업 용역 중 공고명으로 송변전감리를 가른다. '배전철탑'은 배전이다
 TRANSMISSION_TITLE = re.compile(r"책임|T\s*/\s*L|(?<!배전)철탑")
@@ -233,7 +266,12 @@ def for_notice(db, notice_no):
     """공고 상세 default_documents. mode: LIST / EVALUATION / GUIDE"""
     sources = criteria_sources(db, notice_no)
     notice_type = classify(db, notice_no, sources)
-    result = {"type": notice_type, "mode": "GUIDE", "items": [], "note": None, "guide": GUIDE}
+    result = {"type": notice_type, "mode": "GUIDE", "items": [], "note": None, "guide": GUIDE, "band": None}
+    if notice_type and notice_type["name"] in BANDED_LISTS and notice_type["basis"] == "제한경쟁입찰자격":
+        price = db.execute("SELECT presumed_price FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone()[0]
+        if price is not None:  # 추정가격이 없으면 구간을 추측하지 않는다
+            band, items = next((b, i) for floor, b, i in BANDED_LISTS[notice_type["name"]] if price >= floor)
+            return {**result, "mode": "LIST", "items": [dict(i) for i in items], "band": band}
     if notice_type and notice_type["name"] in TYPE_LISTS:
         return {**result, "mode": "LIST", "items": [dict(i) for i in TYPE_LISTS[notice_type["name"]]],
                 "note": TYPE_NOTES.get(notice_type["name"])}

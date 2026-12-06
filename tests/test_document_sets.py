@@ -14,9 +14,9 @@ class DocumentSetsTest(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.next_id = 1
 
-    def notice(self, no, item_type, licenses=(), qualified=(), criteria=None, items=(), title="공고"):
-        self.db.execute("INSERT INTO bid_notice (notice_no,title,api_raw,first_seen_at,updated_at,item_type) "
-                        "VALUES (?,?,'{}','now','now',?)", (no, title, item_type))
+    def notice(self, no, item_type, licenses=(), qualified=(), criteria=None, items=(), title="공고", price=None):
+        self.db.execute("INSERT INTO bid_notice (notice_no,title,api_raw,first_seen_at,updated_at,item_type,"
+                        "presumed_price) VALUES (?,?,'{}','now','now',?,?)", (no, title, item_type, price))
         for category, names in (("LICENSE", licenses), ("QUALIFIED", qualified)):
             for name in names:
                 self.db.execute("INSERT INTO bid_restriction_item (notice_no,category,name) VALUES (?,?,?)",
@@ -95,6 +95,32 @@ class DocumentSetsTest(unittest.TestCase):
                  {i["name"] for i in supervision["items"] if i.get("common")}
         self.assertEqual(shared, {"입찰참가신청서(공문)", "사업자등록증 사본", "법인등기부등본",
                                   "법인 인감증명서 및 사용인감계"})
+
+    def test_underground_list_by_price_band(self):
+        q = ["지중송전 협력회사"]
+        under = self.notice("N1", "Construction", ["전기공사업"], q, price=4_999_999_999)
+        edge = self.notice("N2", "Construction", ["전기공사업"], ["345kV 지중송전 시공 전문회사"], price=5_000_000_000)
+        self.assertEqual((under["mode"], under["type"]["name"], under["band"]), ("LIST", "지중송전", "추정가격 50억 미만"))
+        self.assertEqual((edge["mode"], edge["band"]), ("LIST", "추정가격 50억 이상"))   # 딱 50억은 이상
+        self.assertIn("적격심사 요청 공문(서식 1)", self.names(under))
+        self.assertNotIn("실적 증명서(양식 1)", self.names(under))
+        self.assertIn("실적 증명서(양식 1)", self.names(edge))
+        self.assertIn("적격심사 종합득점 집계표(양식 4), 적격심사 제출 서류 목록표", self.names(edge))
+        for r in (under, edge):
+            by_name = {i["name"]: i for i in r["items"]}
+            self.assertEqual(by_name["지중송전접속원 양성실적 서류"]["details"],
+                             ["교육기관에서 발급한 교육수료증(또는 교육확인서)", "국민연금 가입자 가입증명"])
+            self.assertIn("발주기관이 발급하는 준공실적 증명서 또는 기성실적증명서", by_name)   # A 또는 B 그대로
+            self.assertIn("부정당제재 사실여부 확인서(공고일로부터 최근 2년간)", by_name)       # 공통 문구와 달라 따로
+            self.assertEqual(by_name["가점 필요시 신인도 서류"]["condition"], "가점 필요시")
+
+    def test_underground_without_price_or_qualification(self):
+        r = self.notice("N1", "Construction", ["전기공사업"], ["지중송전 협력회사"])        # 추정가격 없음
+        self.assertNotEqual(r["mode"], "LIST")
+        r = self.notice("N2", "Construction", ["전기공사업"], criteria="HVDC 지중송전 위탁정비공사 적격심사기준",
+                        price=1_000_000_000)                                       # 자격 아닌 기준서 문구 판정
+        self.assertEqual(r["type"]["name"], "지중송전")
+        self.assertNotEqual(r["mode"], "LIST")
 
     def test_type_by_criteria_text(self):
         r = self.notice("N1", "Construction", ["전기공사업"], criteria="제1조 지중송전 공사 적격심사기준")
