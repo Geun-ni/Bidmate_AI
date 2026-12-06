@@ -172,3 +172,19 @@ CREATE TABLE IF NOT EXISTS admin_review (
     published_by  TEXT REFERENCES app_user(user_id) ON DELETE SET NULL,
     PRIMARY KEY (notice_no, kind)
 );
+
+-- 공고 상세 AI 브리핑 (backend/briefing.py, AI 함수 ai/notice_briefing.py). 공고마다 1줄.
+-- version = 근거·서류 검토 상태·모델·프롬프트 버전 해시 → 다르면 옛 요약은 안 보인다.
+-- status: READY(요약 있음) / EMPTY(요약할 근거 없음) / GENERATING(만드는 중, 2분 지나면 다시 만들 수 있음)
+CREATE TABLE IF NOT EXISTS notice_briefing (
+    notice_no   TEXT PRIMARY KEY REFERENCES bid_notice(notice_no) ON DELETE CASCADE,
+    version     TEXT NOT NULL,
+    status      TEXT NOT NULL CHECK (status IN ('READY', 'EMPTY', 'GENERATING')),
+    briefing    TEXT,                                -- JSON {checks, document_ids, sources}
+    updated_at  TEXT NOT NULL
+);
+-- 브리핑 LLM 하루 시도 횟수 (챗봇 qna_llm_daily 와 따로). 한도: .env BRIEFING_DAILY_LLM_LIMIT (기본 10)
+CREATE TABLE IF NOT EXISTS briefing_llm_daily (
+    day       TEXT PRIMARY KEY,                      -- 한국 날짜 YYYY-MM-DD
+    attempts  INTEGER NOT NULL
+);

@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from backend import auth, companies_api, email_code, favorites, nts, schedule
+from backend import auth, companies_api, email_code, favorites, schedule
 from backend.db.init_db import DEFAULT_DB_PATH, init_db
 
 VALID = {"company_name": "가상전기(주)", "business_registration_no": "123-45-67890",
@@ -31,9 +31,6 @@ class CompanyTest(unittest.TestCase):
                                    "license_registration_date": "2020-01-02"}]}
         self.user, _ = auth.signup(self.db, {"email": "owner@bidmate.test", "password": "password-1"})
         self.other, _ = auth.signup(self.db, {"email": "other@bidmate.test", "password": "password-2"})
-        patcher = mock.patch("backend.nts.verify", return_value=True)  # 국세청 호출 없이
-        self.verify = patcher.start()
-        self.addCleanup(patcher.stop)
 
     def tearDown(self):
         self.db.close()
@@ -116,20 +113,15 @@ class CompanyTest(unittest.TestCase):
             companies_api.update_company(self.db, other["company_id"], {"business_registration_no": "1234567890"},
                                          self.other)
 
-    def test_nts_check_on_identity(self):
-        c = companies_api.create_company(self.db, self.body, self.user)
-        self.assertIsNotNone(c["nts_verified_at"])
-        self.assertEqual(self.verify.call_args.args, ("1234567890", "홍길동", "2015-03-02", "가상전기(주)"))
-        with self.assertRaises(companies_api.InputError):  # 대표자명·개업일자 없음
-            companies_api.create_company(self.db, {**self.body, "business_registration_no": "1112233333",
-                                                   "representative_name": ""}, self.other)
-        self.verify.reset_mock()
-        companies_api.update_company(self.db, c["company_id"], {"licenses": []}, self.user)
-        self.verify.assert_not_called()  # 번호·업체명 그대로면 확인 안 함
-        self.verify.side_effect = nts.NtsError("국세청 사업자등록정보와 맞지 않습니다.")
-        with self.assertRaises(companies_api.InputError):  # 업체명 바꾸면 다시 확인 → 실패 시 저장 안 됨
-            companies_api.update_company(self.db, c["company_id"], {"company_name": "새이름"}, self.user)
-        self.assertEqual(companies_api.get_company(self.db, c["company_id"])["company_name"], "가상전기(주)")
+    def test_only_brn_required(self):
+        """대표자명·개업일자는 안 넣어도 되고, 업체명만 바꾸면 중복 확인도 안 함 (국세청 확인 없음)"""
+        c = companies_api.create_company(self.db, {**self.body, "representative_name": "", "opening_date": ""},
+                                         self.user)
+        self.assertIsNone(c["representative_name"])
+        with self.assertRaises(companies_api.InputError):  # 사업자번호는 필수
+            companies_api.create_company(self.db, {**self.body, "business_registration_no": ""}, self.other)
+        u = companies_api.update_company(self.db, c["company_id"], {"company_name": "새이름"}, self.user)
+        self.assertEqual(u["company_name"], "새이름")
 
     def test_only_owner_edits(self):
         c = companies_api.create_company(self.db, self.body, self.user)
@@ -286,26 +278,3 @@ class AuthTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-
-class NtsTest(unittest.TestCase):
-    """국세청 진위확인 응답 해석 (네트워크 호출 없이)"""
-
-    def call(self, data, key="key"):
-        resp = mock.MagicMock()
-        resp.__enter__.return_value = resp
-        resp.read.return_value = __import__("json").dumps({"data": [data]}).encode()
-        with mock.patch("backend.auth._env", return_value=key), \
-                mock.patch("urllib.request.urlopen", return_value=resp) as urlopen:
-            return nts.verify("1234567890", "홍길동", "2015-03-02", "가상전기(주)"), urlopen
-
-    def test_results(self):
-        ok, urlopen = self.call({"valid": "01", "status": {"b_stt_cd": "01", "b_stt": "계속사업자"}})
-        self.assertTrue(ok)
-        sent = __import__("json").loads(urlopen.call_args.args[0].data)["businesses"][0]
-        self.assertEqual((sent["start_dt"], sent["p_nm"]), ("20150302", "홍길동"))
-        with self.assertRaises(nts.NtsError):
-            self.call({"valid": "02", "valid_msg": "확인할 수 없습니다."})
-        with self.assertRaisesRegex(nts.NtsError, "폐업자"):
-            self.call({"valid": "01", "status": {"b_stt_cd": "03", "b_stt": "폐업자"}})
-        self.assertFalse(self.call({}, key=None)[0])  # 키 없으면 건너뜀

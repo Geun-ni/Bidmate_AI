@@ -77,8 +77,12 @@ class QnaApiTest(unittest.TestCase):
         status, body = self.post(json.dumps({**signup, "code": "000000" if code != "000000" else "111111"}).encode(),
                                  base + "signup", login=False)
         self.assertEqual(status, 400)                                   # 틀린 번호로는 가입 안 됨
-        status, body = self.post(json.dumps({**signup, "code": code}).encode(), base + "signup", login=False)
+        req = urllib.request.Request(base + "signup", data=json.dumps({**signup, "code": code}).encode(), method="POST",
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req) as res:
+            status, body, cookie = res.status, json.loads(res.read()), res.headers.get("Set-Cookie")
         self.assertEqual((status, body["user"]["email"]), (201, "new@bidmate.test"))
+        self.assertIsNone(cookie)                                       # 가입해도 로그인 안 됨 → 로그인 화면에서 로그인
         with mock.patch.object(email_code, "send_mail", mock.Mock(side_effect=OSError("down"))),                 mock.patch("sys.stderr"):
             status, body = self.post(json.dumps({"email": "qna@bidmate.test", "purpose": "reset"}).encode(),
                                      base + "email-code", login=False)
