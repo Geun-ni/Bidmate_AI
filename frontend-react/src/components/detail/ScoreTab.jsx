@@ -631,7 +631,7 @@ export default function ScoreTab({ notice }) {
           {evaluation.summary?.source === "업체 업로드" && " 우리 업체가 올린 기준서로 계산했습니다."}
         </p>
         <div className="span-all save-row">
-          {!uploadNeeded ? null : user && company ? (
+          {user && company ? (
             <>
               <button type="button" className="btn btn-sm btn-primary" onClick={doSave} disabled={save.state === "saving"}>
                 {save.state === "saving" ? "저장 중…" : "입력값 저장"}
