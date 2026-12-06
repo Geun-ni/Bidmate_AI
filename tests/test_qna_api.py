@@ -5,6 +5,7 @@
 import http.client
 import json
 import os
+import re
 import shutil
 import tempfile
 import threading
@@ -64,14 +65,14 @@ class QnaApiTest(unittest.TestCase):
     def test_email_code_routes_without_login(self):
         base = self.url.replace("/api/qna", "/api/auth/")
         sent = []
-        with mock.patch.object(email_code, "send_mail", lambda to, subject, text: sent.append(text)):
+        with mock.patch.object(email_code, "send_mail", lambda to, subject, text, html: sent.append(text)):
             status, body = self.post(json.dumps({"email": "nobody@bidmate.test", "purpose": "reset"}).encode(),
                                      base + "email-code", login=False)
             self.assertEqual((status, body["error"]), (404, email_code.NOT_REGISTERED))
             status, body = self.post(json.dumps({"email": "new@bidmate.test", "purpose": "signup"}).encode(),
                                      base + "email-code", login=False)
             self.assertEqual(status, 200)
-        code = sent[0].split("인증번호: ")[1][:6]
+        code = re.search(r"^    (\d{6})$", sent[0], re.M).group(1)
         signup = {"email": "new@bidmate.test", "password": "password-1"}
         status, body = self.post(json.dumps({**signup, "code": "000000" if code != "000000" else "111111"}).encode(),
                                  base + "signup", login=False)
