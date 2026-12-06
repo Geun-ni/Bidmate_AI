@@ -88,7 +88,7 @@ COLUMN_MIGRATIONS = [
     # 2026-12-06 제출서류 목록의 추정가격 구간·참고 문구 (backend/document_sets.py)
     ("notice_analysis_cache", "document_band", "TEXT"),
     ("notice_analysis_cache", "document_note", "TEXT"),
-    # 2026-12-06 국세청 사업자 진위확인 (backend/nts.py)
+    # 2026-12-06 대표자명·개업일자 (선택 입력). nts_verified_at 은 국세청 확인을 뺀 뒤로 안 씀
     ("company", "representative_name", "TEXT"),
     ("company", "opening_date", "TEXT"),
     ("company", "nts_verified_at", "TEXT"),
