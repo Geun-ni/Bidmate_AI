@@ -1,4 +1,5 @@
-"""공고 기본 제출서류 (공고 상세 응답 default_documents).
+"""공고 제출서류 규칙. backend/collector/analyze_documents.py 가 결과를 required_document_item 에 저장하고,
+공고 상세 응답 required_documents 로 나간다.
 
 공고마다 아래 셋 중 하나로 정한다.
 1. LIST: 공사 종류를 판정했고 그 종류의 목록(기획 검수 목록)이 있으면 그 목록을 그대로 준다.
@@ -11,6 +12,8 @@
 COMMON 한 곳에 두고 목록에서 가져다 쓴다. 공통 서류는 목록 안에서만 쓰고, 목록이 없는 공고(용역 등)에 따로 붙이지 않는다.
 """
 import re
+
+RULES_VERSION = "2026-12-06"  # 목록·판정 규칙을 바꾸면 올린다 → 저장된 공고를 다시 분석한다
 
 GUIDE = "그 밖에 필요한 서류는 공고의 적격심사기준과 입찰공고문을 직접 확인하세요."
 
@@ -368,7 +371,7 @@ def evaluation_documents(db, notice_no, sources):
 
 
 def for_notice(db, notice_no):
-    """공고 상세 default_documents. mode: LIST / EVALUATION / GUIDE"""
+    """공고 1건 제출서류 → {type, mode: LIST / EVALUATION / GUIDE, items, note, guide, band}"""
     sources = criteria_sources(db, notice_no)
     notice_type = classify(db, notice_no, sources)
     result = {"type": notice_type, "mode": "GUIDE", "items": [], "note": None, "guide": GUIDE, "band": None}

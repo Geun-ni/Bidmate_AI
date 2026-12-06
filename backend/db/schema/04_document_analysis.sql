@@ -11,7 +11,9 @@ CREATE TABLE IF NOT EXISTS notice_analysis_cache (
     document_version  TEXT,                             -- 분석에 쓴 첨부 및 전처리 본문 버전
     analysis_status   TEXT NOT NULL CHECK (analysis_status IN ('PENDING', 'DONE', 'FAILED', 'INVALIDATED')),
     analyzed_at       TEXT,
-    invalidated_at    TEXT
+    invalidated_at    TEXT,
+    document_band     TEXT,                             -- 제출서류 목록의 추정가격 구간 (예: 추정가격 50억 이상)
+    document_note     TEXT                              -- 제출서류 목록의 참고 문구
 );
 
 -- 문서 추출값 표(document_extraction)는 2026-11-21 뺐다. 결과를 담는 표(evaluation_rule, required_document_item)가
