@@ -88,6 +88,10 @@ COLUMN_MIGRATIONS = [
     # 2026-12-06 제출서류 목록의 추정가격 구간·참고 문구 (backend/document_sets.py)
     ("notice_analysis_cache", "document_band", "TEXT"),
     ("notice_analysis_cache", "document_note", "TEXT"),
+    # 2026-12-06 국세청 사업자 진위확인 (backend/nts.py)
+    ("company", "representative_name", "TEXT"),
+    ("company", "opening_date", "TEXT"),
+    ("company", "nts_verified_at", "TEXT"),
 ]
 
 # 시군구 이름을 시/군/구 칸으로 나눈다. region_name 은 'X시', 'X군', 'X구', 'X시 Y구' 네 꼴뿐 (253건 확인)

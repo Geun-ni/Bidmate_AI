@@ -6,11 +6,13 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from backend import auth, companies_api, favorites, schedule
-from backend.db.init_db import DEFAULT_DB_PATH
+from backend import auth, companies_api, favorites, nts, schedule
+from backend.db.init_db import DEFAULT_DB_PATH, init_db
 
 VALID = {"company_name": "가상전기(주)", "business_registration_no": "123-45-67890",
+         "representative_name": "홍길동", "opening_date": "2015-03-02",
          "head_office_address": "충청북도 충주시 가상로 1", "juso": {"siNm": "충청북도", "sggNm": "충주시"},
          "licenses": [], "qualifications": []}
 
@@ -21,6 +23,7 @@ class CompanyTest(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         path = Path(self.tmp) / "t.sqlite3"
         shutil.copy(DEFAULT_DB_PATH, path)
+        init_db(path).close()  # 사본에 최신 스키마 적용 (대표자명·개업일자 칸 등)
         self.db = companies_api.connect(path)
         lic = self.db.execute("SELECT license_code FROM license_master WHERE license_name='전기공사업'").fetchone()[0]
         self.body = {**VALID,
@@ -28,6 +31,9 @@ class CompanyTest(unittest.TestCase):
                                    "license_registration_date": "2020-01-02"}]}
         self.user, _ = auth.signup(self.db, {"email": "owner@bidmate.test", "password": "password-1"})
         self.other, _ = auth.signup(self.db, {"email": "other@bidmate.test", "password": "password-2"})
+        patcher = mock.patch("backend.nts.verify", return_value=True)  # 국세청 호출 없이
+        self.verify = patcher.start()
+        self.addCleanup(patcher.stop)
 
     def tearDown(self):
         self.db.close()
@@ -97,6 +103,73 @@ class CompanyTest(unittest.TestCase):
             companies_api.set_member_status(self.db, c["company_id"], self.user["user_id"], "REJECTED", self.user)
         with self.assertRaises(ValueError):  # 없는 업체로 합류 요청
             auth.signup(self.db, {"email": "x@bidmate.test", "password": "password-4", "join_company_id": "nope"})
+
+    def test_same_brn_is_one_company(self):
+        c = companies_api.create_company(self.db, self.body, self.user)
+        with self.assertRaises(companies_api.DuplicateCompany) as ctx:  # 409 → 합류 안내
+            companies_api.create_company(self.db, {**self.body, "company_name": "다른이름"}, self.other)
+        self.assertEqual((ctx.exception.company["company_id"], ctx.exception.company["business_registration_no"]),
+                         (c["company_id"], "1234567890"))
+        other = companies_api.create_company(self.db, {**self.body, "business_registration_no": "1112233333"},
+                                             self.other)
+        with self.assertRaises(companies_api.DuplicateCompany):  # 수정으로 남의 번호를 가져가도 같음
+            companies_api.update_company(self.db, other["company_id"], {"business_registration_no": "1234567890"},
+                                         self.other)
+
+    def test_nts_check_on_identity(self):
+        c = companies_api.create_company(self.db, self.body, self.user)
+        self.assertIsNotNone(c["nts_verified_at"])
+        self.assertEqual(self.verify.call_args.args, ("1234567890", "홍길동", "2015-03-02", "가상전기(주)"))
+        with self.assertRaises(companies_api.InputError):  # 대표자명·개업일자 없음
+            companies_api.create_company(self.db, {**self.body, "business_registration_no": "1112233333",
+                                                   "representative_name": ""}, self.other)
+        self.verify.reset_mock()
+        companies_api.update_company(self.db, c["company_id"], {"licenses": []}, self.user)
+        self.verify.assert_not_called()  # 번호·업체명 그대로면 확인 안 함
+        self.verify.side_effect = nts.NtsError("국세청 사업자등록정보와 맞지 않습니다.")
+        with self.assertRaises(companies_api.InputError):  # 업체명 바꾸면 다시 확인 → 실패 시 저장 안 됨
+            companies_api.update_company(self.db, c["company_id"], {"company_name": "새이름"}, self.user)
+        self.assertEqual(companies_api.get_company(self.db, c["company_id"])["company_name"], "가상전기(주)")
+
+    def test_only_owner_edits(self):
+        c = companies_api.create_company(self.db, self.body, self.user)
+        companies_api.request_join(self.db, c["company_id"], self.other)
+        companies_api.set_member_status(self.db, c["company_id"], self.other["user_id"], "ACTIVE", self.user)
+        self.assertIsNotNone(companies_api.get_company(self.db, c["company_id"], self.other))  # 구성원은 보기만
+        with self.assertRaises(PermissionError):
+            companies_api.update_company(self.db, c["company_id"], {"licenses": []}, self.other)
+
+    def test_join_after_signup(self):
+        c = companies_api.create_company(self.db, self.body, self.user)
+        self.assertIsNone(companies_api.request_join(self.db, "nope", self.other))
+        r = companies_api.request_join(self.db, c["company_id"], self.other)
+        self.assertEqual(r["join_requests"][0]["membership_status"], "PENDING")
+        with self.assertRaises(companies_api.InputError):  # 두 번 요청
+            companies_api.request_join(self.db, c["company_id"], self.other)
+        with self.assertRaises(companies_api.InputError):  # 소유자 본인
+            companies_api.request_join(self.db, c["company_id"], self.user)
+        companies_api.set_member_status(self.db, c["company_id"], self.other["user_id"], "REJECTED", self.user)
+        r = companies_api.request_join(self.db, c["company_id"], self.other)  # 거절 후 다시 요청
+        self.assertEqual(r["join_requests"][0]["membership_status"], "PENDING")
+
+    def test_transfer_owner(self):
+        c = companies_api.create_company(self.db, self.body, self.user)
+        cid, other_id = c["company_id"], self.other["user_id"]
+        self.assertIsNone(companies_api.transfer_owner(self.db, cid, other_id, self.other))  # 소유자 아님
+        with self.assertRaises(companies_api.InputError):  # 승인 안 된 사람에게는 못 넘김
+            companies_api.transfer_owner(self.db, cid, other_id, self.user)
+        companies_api.request_join(self.db, cid, self.other)
+        companies_api.set_member_status(self.db, cid, other_id, "ACTIVE", self.user)
+        self.assertEqual(companies_api.transfer_owner(self.db, cid, other_id, self.user)["owner_user_id"], other_id)
+        roles = dict(self.db.execute("SELECT user_id, role FROM company_user WHERE company_id=?", (cid,)).fetchall())
+        self.assertEqual((roles[other_id], roles[self.user["user_id"]]), ("OWNER", "MEMBER"))
+        with self.assertRaises(PermissionError):  # 넘긴 뒤 원래 소유자는 수정 불가
+            companies_api.update_company(self.db, cid, {"licenses": []}, self.user)
+        outsider, _ = auth.signup(self.db, {"email": "claim@bidmate.test", "password": "password-5"})
+        admin = {**self.user, "user_id": "admin", "is_admin": True}
+        companies_api.transfer_owner(self.db, cid, outsider["user_id"], admin)  # 관리자: 선점 신고 처리
+        self.assertEqual(self.db.execute("SELECT user_id FROM company_user WHERE company_id=? AND role='OWNER'",
+                                         (cid,)).fetchall()[0][0], outsider["user_id"])
 
     def test_region_match(self):
         name = lambda r: self.db.execute("SELECT region_name FROM srm_region_district_master WHERE area_limit=? "
@@ -175,3 +248,26 @@ class AuthTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NtsTest(unittest.TestCase):
+    """국세청 진위확인 응답 해석 (네트워크 호출 없이)"""
+
+    def call(self, data, key="key"):
+        resp = mock.MagicMock()
+        resp.__enter__.return_value = resp
+        resp.read.return_value = __import__("json").dumps({"data": [data]}).encode()
+        with mock.patch("backend.auth._env", return_value=key), \
+                mock.patch("urllib.request.urlopen", return_value=resp) as urlopen:
+            return nts.verify("1234567890", "홍길동", "2015-03-02", "가상전기(주)"), urlopen
+
+    def test_results(self):
+        ok, urlopen = self.call({"valid": "01", "status": {"b_stt_cd": "01", "b_stt": "계속사업자"}})
+        self.assertTrue(ok)
+        sent = __import__("json").loads(urlopen.call_args.args[0].data)["businesses"][0]
+        self.assertEqual((sent["start_dt"], sent["p_nm"]), ("20150302", "홍길동"))
+        with self.assertRaises(nts.NtsError):
+            self.call({"valid": "02", "valid_msg": "확인할 수 없습니다."})
+        with self.assertRaisesRegex(nts.NtsError, "폐업자"):
+            self.call({"valid": "01", "status": {"b_stt_cd": "03", "b_stt": "폐업자"}})
+        self.assertFalse(self.call({}, key=None)[0])  # 키 없으면 건너뜀

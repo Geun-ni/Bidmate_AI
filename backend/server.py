@@ -208,7 +208,11 @@ window.close();</script>""")
                 return (lambda db, b: companies_api.members(db, cid, user)), True
             case ("PUT", ["api", "companies", cid, "members", uid]):  # 합류 승인·거절 {"status": "ACTIVE"|"REJECTED"}
                 return (lambda db, b: companies_api.set_member_status(db, cid, uid, b.get("status"), user)), True
-            case ("POST", ["api", "companies"]):
+            case ("POST", ["api", "companies", cid, "join-requests"]):  # 가입 후 기존 업체 합류 요청
+                return (lambda db, b: companies_api.request_join(db, cid, user)), True
+            case ("PUT", ["api", "companies", cid, "owner"]):  # 소유자 넘기기 {"user_id"} (소유자·관리자)
+                return (lambda db, b: companies_api.transfer_owner(db, cid, b.get("user_id"), user)), True
+            case ("POST", ["api", "companies"]):  # 같은 사업자번호 업체가 있으면 409 + company
                 return (lambda db, b: companies_api.create_company(db, b, user)), True
             case ("GET", ["api", "companies", cid]):
                 return (lambda db, b: companies_api.get_company(db, cid, user)), True
@@ -304,8 +308,10 @@ window.close();</script>""")
                 self.send_json(201 if method == "POST" and parts[1] == "companies" else 200, result)
         except auth.AuthError as exc:  # 로그인 필요 (추출 결과·챗봇 반응)
             self.send_json(401, {"error": str(exc)})
-        except PermissionError as exc:  # 관리자 전용 (feedback 조회)
+        except PermissionError as exc:  # 관리자 전용 (feedback 조회), 업체정보 수정은 소유자만
             self.send_json(403, {"error": str(exc)})
+        except companies_api.DuplicateCompany as exc:  # 이미 등록된 사업자번호 → 그 업체로 합류 안내
+            self.send_json(409, {"error": str(exc), "company": exc.company})
         except (companies_api.InputError, uploaded_criteria.UploadError) as exc:
             self.send_json(400, {"error": str(exc)})
         except (TypeError, ValueError, IndexError, KeyError) as exc:  # 입력값 형식 오류
