@@ -1,7 +1,9 @@
 import json
+import sqlite3
 import unittest
 from unittest.mock import patch
 
+from ai import llm_documents, llm_evaluation
 from ai.notice_extraction import process_notice_extraction
 from ai.test_llm_evaluation import row
 from backend.db.init_db import init_db
@@ -211,3 +213,51 @@ class NoticeExtractionTest(unittest.TestCase):
                                            skip_evaluation=True)
         self.assertEqual(result["documents"]["status"], "failed")
         self.assertIn("size limit", result["documents"]["error"])
+
+    def test_admin_drafts_support_done_documents_and_unmarked_empty_evaluation(self):
+        self.db.execute("INSERT INTO notice_analysis_cache (notice_no, analysis_status) VALUES ('N1','DONE')")
+        self.db.execute("UPDATE bid_document_content SET rule_extracted=NULL WHERE attachment_id=1")
+        self.db.commit()
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA query_only=ON")
+        item = dict(stage="QUALIFICATION", submit_to="CONTRACT_DEPT", name="실적증명서",
+                    requirement_type="REQUIRED", alternative_group=None, validity_note=None,
+                    condition_note=None, source_attachment_id=1, source_location="제출서류",
+                    source_quote="1. 실적증명서 1부")
+        evaluation = {"rows": [row()], "issues": []}
+        evaluation_response = {"status": "completed", "output": [{"content": [
+            {"type": "output_text", "text": json.dumps(evaluation)},
+        ]}]}
+        with (patch.dict("os.environ", {"OPENAI_API_KEY": "mock-key", "OPENAI_MODEL": "mock-model"}),
+              patch.object(llm_documents, "_draft_attempts", set()),
+              patch.object(llm_documents, "call_openai",
+                           side_effect=[self.llm_response([item]), evaluation_response]) as caller):
+            self.assertEqual(llm_documents.draft_documents(self.db, "N1"), {"items": [item], "issues": []})
+            self.assertEqual(llm_evaluation.draft_evaluation(self.db, "N1"), evaluation)
+            self.assertIsNone(llm_documents.draft_documents(self.db, "N1"))
+            self.assertIsNone(llm_evaluation.draft_evaluation(self.db, "N1"))
+            self.assertEqual(caller.call_count, 2)
+            for call in caller.call_args_list:
+                self.assertEqual(call.args[0]["model"], "mock-model")
+                self.assertEqual(call.kwargs["attempts"], 1)
+        self.assertEqual(self.document_rows(), [])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM evaluation_rule").fetchone()[0], 0)
+
+    def test_admin_draft_failures_propagate_and_consume_only_their_task_limit(self):
+        self.db.execute("INSERT INTO notice_analysis_cache (notice_no, analysis_status) VALUES ('N1','DONE')")
+        self.db.commit()
+        self.db.row_factory = sqlite3.Row
+        invalid_documents = self.llm_response([])
+        invalid_documents["output"][0]["content"][0]["text"] = '{"covered_attachment_ids":[99],"issues":[],"items":[]}'
+        failure = RuntimeError("API unavailable")
+        with (patch.dict("os.environ", {"OPENAI_API_KEY": "mock-key"}),
+              patch.object(llm_documents, "_draft_attempts", set()),
+              patch.object(llm_documents, "call_openai", side_effect=[failure, invalid_documents]) as caller):
+            with self.assertRaises(RuntimeError) as raised:
+                llm_evaluation.draft_evaluation(self.db, "N1")
+            self.assertIs(raised.exception, failure)
+            self.assertIsNone(llm_evaluation.draft_evaluation(self.db, "N1"))
+            with self.assertRaisesRegex(ValueError, "Not all source documents were covered"):
+                llm_documents.draft_documents(self.db, "N1")
+            self.assertIsNone(llm_documents.draft_documents(self.db, "N1"))
+            self.assertEqual(caller.call_count, 2)

@@ -8,6 +8,7 @@ import sqlite3
 import time
 from collections import Counter
 from pathlib import Path
+from threading import Lock
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -17,6 +18,10 @@ from ai.rule_documents import extract_notice as extract_rule_candidates
 
 
 DEFAULT_MODEL = "gpt-6-luna"
+DRAFT_MAX_CHARS = 300000
+DRAFT_MAX_OUTPUT_TOKENS = 16000
+_draft_attempts = set()
+_draft_lock = Lock()
 PROMPT_PATH = Path(__file__).with_name("required_documents_prompt.txt")
 STAGES = ["BASIC", "ELIGIBILITY", "QUALIFICATION", "SUPERVISOR"]
 DEPARTMENTS = ["CONTRACT_DEPT", "SUPERVISOR_DEPT"]
@@ -63,6 +68,15 @@ def load_notice(connection, notice):
     if not {"NOTICE", "CRITERIA"}.issubset({s["doc_kind"] for s in sources}):
         raise ValueError(f"Both NOTICE and CRITERIA documents are needed: {notice}")
     return dict(cache), sources
+
+
+def load_sources(db, notice):
+    """Read attachments and extracted text from the collection database."""
+    return [dict(row) for row in db.execute("""
+        SELECT a.id AS attachment_id,a.filename,a.doc_kind,a.sha256,c.read_status,c.text AS content
+        FROM bid_attachment a LEFT JOIN bid_document_content c ON c.attachment_id=a.id
+        WHERE a.notice_no=? ORDER BY a.id
+    """, (notice,))]
 
 
 def request_payload(notice, sources, model, max_output_tokens, rule_candidates=None):
@@ -116,6 +130,24 @@ def call_openai(payload, api_key, attempts=3, timeout=180):
         except (ValueError, UnicodeError):
             event("llm_api_error", task, error_type="invalid_json", **meta)
             raise RuntimeError("OpenAI response was not valid JSON") from None
+
+
+def request_draft(payload):
+    """Allow one API attempt per extraction task in the one-shot collector process."""
+    task = payload["text"]["format"]["name"]
+    with _draft_lock:
+        if task in _draft_attempts:
+            return None
+        if len(json.dumps(payload, ensure_ascii=False)) > DRAFT_MAX_CHARS:
+            raise ValueError("LLM input exceeds the configured size limit")
+        key = os.environ.get("OPENAI_API_KEY", "").strip()
+        if not key:
+            raise ValueError("OPENAI_API_KEY is required for LLM drafts")
+        _draft_attempts.add(task)
+    result = parse_response(call_openai(payload, key, attempts=1))
+    if result is None:
+        raise ValueError("Invalid LLM draft result")
+    return result
 
 
 def parse_response(response):
@@ -283,6 +315,29 @@ def validate_output(result, sources):
     _, rejected, warnings = check_output(result, sources)
     if rejected or warnings:
         raise ValueError((rejected + warnings)[0])
+
+
+def draft_documents(db, notice_no):
+    """Return a validated administrator draft for a DONE notice with no saved items."""
+    eligible = db.execute("""
+        SELECT 1 FROM notice_analysis_cache c
+        WHERE c.notice_no=? AND c.analysis_status='DONE'
+          AND NOT EXISTS (SELECT 1 FROM required_document_item i WHERE i.notice_no=c.notice_no)
+    """, (notice_no,)).fetchone()
+    if eligible is None:
+        return None
+    sources = [s for s in load_sources(db, notice_no)
+               if s["read_status"] == "SUCCESS" and (s["content"] or "").strip()]
+    if not {"NOTICE", "CRITERIA"}.issubset({s["doc_kind"] for s in sources}):
+        raise ValueError("Readable notice and criteria are required for LLM drafts")
+
+    load_env()
+    model = os.environ.get("OPENAI_MODEL", DEFAULT_MODEL)
+    result = request_draft(request_payload(notice_no, sources, model, DRAFT_MAX_OUTPUT_TOKENS))
+    if result is None:
+        return None
+    validate_output(result, sources)
+    return {"items": result["items"], "issues": result["issues"]}
 
 
 def stage_output(connection, notice, version, sources, result, provenance):
