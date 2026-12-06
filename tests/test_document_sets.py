@@ -14,9 +14,9 @@ class DocumentSetsTest(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.next_id = 1
 
-    def notice(self, no, item_type, licenses=(), qualified=(), criteria=None, items=()):
+    def notice(self, no, item_type, licenses=(), qualified=(), criteria=None, items=(), title="공고"):
         self.db.execute("INSERT INTO bid_notice (notice_no,title,api_raw,first_seen_at,updated_at,item_type) "
-                        "VALUES (?,'공고','{}','now','now',?)", (no, item_type))
+                        "VALUES (?,?,'{}','now','now',?)", (no, title, item_type))
         for category, names in (("LICENSE", licenses), ("QUALIFIED", qualified)):
             for name in names:
                 self.db.execute("INSERT INTO bid_restriction_item (notice_no,category,name) VALUES (?,?,?)",
@@ -65,17 +65,28 @@ class DocumentSetsTest(unittest.TestCase):
         self.assertEqual((r["mode"], r["type"]["name"], r["type"]["basis"]), ("LIST", "정보통신", "공고면허제한"))
         self.assertIn("(가점평가필요시)일자리창출 우대가점 증빙서류", self.names(r))
         r = self.notice("N2", "Service", ["감리업(전력전문감리)"])
-        self.assertEqual(r["type"]["name"], "감리용역")
+        self.assertEqual(r["type"]["name"], "배전감리")
         item = next(i for i in r["items"] if i["name"] == "소기업·소상공인 확인서")
         self.assertEqual(item["condition"], "1억 이상일 시 소기업소상공인확인서 중소기업으로 변경")
 
-    def test_supervision_same_list_for_both_licenses(self):
-        expert = self.notice("N1", "Service", ["감리업(전력전문감리)"])
-        for no, licenses in (("N2", ["감리업(전력종합감리)"]), ("N3", ["감리업(전력종합감리)", "감리업(전력전문감리)"])):
-            r = self.notice(no, "Service", licenses)
-            self.assertEqual((r["mode"], r["type"]["name"]), ("LIST", "감리용역"))
-            self.assertEqual(r["items"], expert["items"])
-            self.assertIn("불법하도급 방지 협약서(입찰공고내 붙임파일 양식 참조)", self.names(r))  # 원문에 없어도 필수
+    def test_supervision_split_by_title(self):
+        illegal = "불법하도급 방지 협약서(입찰공고내 붙임파일 양식 참조)"
+        both = ["감리업(전력종합감리)", "감리업(전력전문감리)"]
+        cases = (("154kV 광석S/S 건설공사 변전 책임감리용역", ["감리업(전력종합감리)"], "송변전감리", "책임"),
+                 ("154kV 아산-예산T/L 용량증대 전선교체공사 감리용역(PQ)", ["감리업(전력종합감리)"], "송변전감리", "T/L"),
+                 ("고흥 다랑도 #1~#4호 해월철탑 보강공사 감리용역(PQ)", both, "송변전감리", "철탑"),
+                 ("신서산S/S 345kV #5Sh.R 불량교체공사 감리용역(PQ)", ["감리업(전력종합감리)"], "송변전감리", "345kV"),
+                 ("조도 군도, 손죽도 배전철탑 보수 및 항공등 설치공사 감리용역", both, "배전감리", None),
+                 ("문경S/S 모곡D/L 일반 1회선 신설공사 감리용역", ["감리업(전력종합감리)"], "배전감리", None),
+                 ("154kV 군산 배전 감리용역", ["감리업(전력전문감리)"], "배전감리", None))  # 154kV 는 기준 아님
+        for n, (title, licenses, kind, matched) in enumerate(cases):
+            r = self.notice(f"N{n}", "Service", licenses, title=title)
+            self.assertEqual((r["mode"], r["type"]["name"]), ("LIST", kind), title)
+            if kind == "송변전감리":
+                self.assertEqual((r["type"]["basis"], r["type"]["matched"]), ("공고명", matched))
+            self.assertEqual(illegal in self.names(r), kind == "배전감리", title)  # 송변전감리만 협약서 뺌
+        transmission, distribution = self.notice("T", "Service", both, title="책임감리"), self.notice("D", "Service", both)
+        self.assertEqual(len(distribution["items"]) - len(transmission["items"]), 1)
 
     def test_common_documents_shared_in_lists(self):
         overhead = self.notice("N1", "Construction", ["전기공사업"], ["복도체 가공송전선로 건설공사"])

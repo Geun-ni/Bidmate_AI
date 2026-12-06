@@ -80,7 +80,7 @@ TYPE_LISTS = {
         ("산재요양승인/반려여부확인서 및 사업개시사업장현황(근로복지공단 발행, 입찰공고일 기준 최근 2년간)", None),
         ("(가점평가필요시)일자리창출 우대가점 증빙서류", "가점평가필요시"),
         ("그외 적격심사기준에서 요구하는 서류", None))],
-    "감리용역": [
+    "배전감리": [
         common(BASIC, "신청서"),
         common(BASIC, "사업자등록증"),
         doc(BASIC, "감리업 등록 면허증 사본"),
@@ -102,9 +102,17 @@ TYPE_LISTS = {
 
 TYPE_NOTES = {
     "정보통신": "적격심사기준 숙지 후 공문제출",
-    "감리용역": "상기 서류 목록은 참고사항으로 실제 서류 준비 시 입찰자는 직접 적격심사기준, 입찰공고문 등 본 공고를 "
+    "배전감리": "상기 서류 목록은 참고사항으로 실제 서류 준비 시 입찰자는 직접 적격심사기준, 입찰공고문 등 본 공고를 "
                 "구성하는 서류를 반드시 숙지하신 후 준비하시기 바라며, 서류 누락의 책임은 입찰자에게 있음",
 }
+
+# 송변전감리는 배전감리와 같은 목록에서 불법하도급 방지 협약서만 뺀다 (영래 확인 12-06)
+TYPE_LISTS["송변전감리"] = [i for i in TYPE_LISTS["배전감리"] if not i["name"].startswith("불법하도급")]
+TYPE_NOTES["송변전감리"] = TYPE_NOTES["배전감리"]
+
+# 감리업 용역 중 공고명으로 송변전감리를 가른다. '배전철탑'은 배전이다
+TRANSMISSION_TITLE = re.compile(r"책임|T\s*/\s*L|(?<!배전)철탑")
+EHV_TITLE = re.compile(r"(?:345|765)\s*kV")
 
 
 # 심사항목 → 증빙서류. 공고의 배점표에 그 심사항목이 있고, 그 공고 적격심사기준 원문에 증빙서류 문구(phrase)가 있을 때만 쓴다.
@@ -159,9 +167,9 @@ def criteria_sources(db, notice_no):
 
 def classify(db, notice_no, sources=None):
     """공사 종류 판정 → {"name", "basis", "matched"} 또는 None.
-    basis: 제한경쟁입찰자격 / 공고면허제한 / 적격심사기준 문구. matched 는 판정에 쓴 실제 값."""
-    row = db.execute("SELECT item_type FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone()
-    item_type = row[0] if row else None
+    basis: 제한경쟁입찰자격 / 공고면허제한 / 공고명 / 적격심사기준 문구. matched 는 판정에 쓴 실제 값."""
+    row = db.execute("SELECT item_type, title FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone()
+    item_type, title = (row[0], row[1] or "") if row else (None, "")
     licenses = _restrictions(db, notice_no, "LICENSE")
     for name in _restrictions(db, notice_no, "QUALIFIED"):
         for kind, words in (("가공송전", ("가공송전선로",)), ("변전", ("변전전문", "변전소 건설공사")),
@@ -171,8 +179,10 @@ def classify(db, notice_no, sources=None):
     if item_type == "Construction" and licenses == ["정보통신공사업"]:
         return {"name": "정보통신", "basis": "공고면허제한", "matched": "정보통신공사업"}
     if item_type == "Service" and licenses and all(x.startswith("감리업(전력") for x in licenses):
-        # 전력전문감리 / 전력종합감리 / 둘 다 → 배전·송변전 구분 없이 같은 서류 (영래 확인 12-06)
-        return {"name": "감리용역", "basis": "공고면허제한", "matched": ", ".join(licenses)}
+        hit = TRANSMISSION_TITLE.search(title) or ("감리" in title and EHV_TITLE.search(title))
+        if hit:
+            return {"name": "송변전감리", "basis": "공고명", "matched": hit.group(0)}
+        return {"name": "배전감리", "basis": "공고면허제한", "matched": ", ".join(licenses)}
     if item_type == "Construction" and licenses == ["전기공사업"]:
         sources = criteria_sources(db, notice_no) if sources is None else sources
         for src in sources:
