@@ -1,0 +1,85 @@
+import { useEffect, useState } from "react";
+import { requestEmailCode } from "../api/client.js";
+
+const RESEND_SECONDS = 60; // 서버(email_code.RESEND_SECONDS)와 같게
+
+const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+
+/**
+ * 이메일 인증번호 받기 + 번호 입력칸 (회원가입·비밀번호 찾기).
+ * 이메일을 바꾸면 받은 번호는 무효로 보고 처음부터 다시 받게 한다.
+ */
+export default function EmailCode({ email, purpose, code, onCode }) {
+  const [sent, setSent] = useState(null); // { at, expiresAt } 보낸 시각 (ms)
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [now, setNow] = useState(Date.now());
+
+  useEffect(() => {
+    setSent(null);
+    setMessage("");
+    setError("");
+    onCode("");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [email]);
+
+  useEffect(() => {
+    if (!sent) return undefined;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [sent]);
+
+  const left = sent ? Math.max(0, Math.ceil((sent.expiresAt - now) / 1000)) : 0;
+  const waitResend = sent ? Math.max(0, RESEND_SECONDS - Math.floor((now - sent.at) / 1000)) : 0;
+
+  const send = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const r = await requestEmailCode(email.trim(), purpose);
+      const at = Date.now();
+      setSent({ at, expiresAt: at + (r.expires_in ?? 600) * 1000 });
+      setNow(at);
+      setMessage(r.message ?? "인증번호를 보냈습니다. 메일함을 확인하세요.");
+      onCode("");
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const validEmail = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim());
+
+  return (
+    <div className="field span-2">
+      <span className="field-label">인증번호<span className="req">*</span></span>
+      <div className="join-row">
+        <input
+          className="input num"
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          maxLength={6}
+          placeholder={sent ? "숫자 6자리" : "먼저 인증번호를 받아 주세요"}
+          disabled={!sent}
+          value={code}
+          onChange={(e) => onCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+          aria-label="인증번호"
+        />
+        <button type="button" className="btn" onClick={send} disabled={busy || !validEmail || waitResend > 0}>
+          {busy ? "보내는 중…" : !sent ? "인증번호 받기" : waitResend > 0 ? `다시 받기 (${waitResend}초)` : "다시 받기"}
+        </button>
+      </div>
+      {error ? (
+        <p className="field-error">{error}</p>
+      ) : sent ? (
+        <span className="field-hint">
+          {left > 0 ? <>{message} 남은 시간 <strong className="num">{mmss(left)}</strong></> : "인증번호 시간이 지났습니다. 다시 받아 주세요."}
+        </span>
+      ) : (
+        <span className="field-hint">{validEmail ? "이메일로 받은 6자리 번호를 입력합니다." : "이메일을 먼저 입력하세요."}</span>
+      )}
+    </div>
+  );
+}

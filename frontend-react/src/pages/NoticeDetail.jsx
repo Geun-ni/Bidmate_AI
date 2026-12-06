@@ -21,7 +21,7 @@ const TABS = [
 export default function NoticeDetail() {
   const { id } = useParams();
   const [params, setParams] = useSearchParams();
-  const { notices, loading, isFavorite, toggleFavorite, withJudgment } = useAppState();
+  const { user, requireLogin, notices, loading, isFavorite, toggleFavorite, withJudgment } = useAppState();
   const qna = useQna();
   const listed = notices.find((n) => n.id === id);
   // 진행 중 목록에 없는 공고(마감된 공고, 주소로 바로 들어온 공고)는 따로 받는다
@@ -64,6 +64,13 @@ export default function NoticeDetail() {
   const notice = listed ?? (single.id === id ? withJudgment(single.notice) : null);
   const pending = !notice && (loading || single.id !== id);
   if (pending) return <div className="card card-pad"><div className="skeleton" style={{ height: 160 }} /></div>;
+  if (!notice && single.error?.status === 401 && !user) {
+    return (
+      <div className="card">
+        <EmptyState title="로그인하면 공고를 볼 수 있습니다" action={<Link to="/login" state={{ from: location.pathname }} className="btn btn-primary">로그인 / 회원가입</Link>} />
+      </div>
+    );
+  }
   if (!notice) {
     return (
       <div className="card">
@@ -163,7 +170,7 @@ export default function NoticeDetail() {
         <div className="dh-actions no-print">
           <DocStatus documents={notice.documents} />
           <span className="spacer" />
-          <button type="button" className="btn btn-sm btn-primary" onClick={() => qna.openQna(notice.id)}>💬 이 공고에 대해 묻기</button>
+          <button type="button" className="btn btn-sm btn-primary" onClick={() => (user ? qna.openQna(notice.id) : requireLogin())} title={user ? undefined : "AI 질문은 로그인 후 쓸 수 있습니다"}>💬 이 공고에 대해 묻기</button>
           {!inactive && (
             <button type="button" className="btn btn-sm" onClick={() => downloadIcs(notice)}>📅 내 캘린더에 추가 (.ics)</button>
           )}

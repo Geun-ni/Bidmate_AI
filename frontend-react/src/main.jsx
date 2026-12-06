@@ -7,10 +7,10 @@ import Dashboard from "./pages/Dashboard.jsx";
 import CompanyForm from "./pages/CompanyForm.jsx";
 import NoticeDetail from "./pages/NoticeDetail.jsx";
 import Login from "./pages/Login.jsx";
+import PasswordReset from "./pages/PasswordReset.jsx";
 import Survey from "./pages/Survey.jsx";
 import AdminFeedback from "./pages/AdminFeedback.jsx";
 import NotFound from "./pages/NotFound.jsx";
-import RequireLogin from "./components/RequireLogin.jsx";
 import "./styles/global.css";
 
 createRoot(document.getElementById("root")).render(
@@ -22,9 +22,10 @@ createRoot(document.getElementById("root")).render(
             <Route index element={<Dashboard />} />
             <Route path="company" element={<CompanyForm />} />
             <Route path="login" element={<Login />} />
+            <Route path="password-reset" element={<PasswordReset />} />
             <Route path="feedback" element={<Survey />} />
             <Route path="admin/feedback" element={<AdminFeedback />} />
-            <Route path="notices/:id" element={<RequireLogin><NoticeDetail /></RequireLogin>} />
+            <Route path="notices/:id" element={<NoticeDetail />} />
             <Route path="*" element={<NotFound />} />
           </Route>
         </Routes>

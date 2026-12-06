@@ -9,12 +9,24 @@ import { useAppState } from "../state/AppState.jsx";
 import TestLoginButton from "../components/TestLoginButton.jsx";
 import "./CompanyForm.css";
 
-const EMPTY = { name: "", bizNo: "", address: "", addressDetail: "", juso: null, licenses: [], qualifications: [] };
+const EMPTY = { name: "", bizNo: "", representative: "", openingDate: "", address: "", addressDetail: "", juso: null, licenses: [], qualifications: [] };
 
-function validate(form, { isNew }) {
+const digits = (v) => (v ?? "").replace(/\D/g, "");
+
+/** 사업자번호·업체명·대표자명·개업일자 중 하나라도 처음 정하거나 바꾸는지 (서버가 넷 다 받아 국세청 확인) */
+function identityChanged(form, company) {
+  if (!company) return true;
+  return digits(form.bizNo) !== digits(company.bizNo) || form.name.trim() !== company.name || form.representative.trim() !== (company.representative ?? "") || form.openingDate !== (company.openingDate ?? "");
+}
+
+function validate(form, { isNew, company }) {
   const errors = {};
   if (!form.name.trim()) errors.name = "업체명을 입력하세요.";
-  if (form.bizNo && !/^\d{10}$/.test(form.bizNo.replace(/-/g, ""))) errors.bizNo = "숫자 10자리로 입력하세요. (하이픈은 자동으로 제거됩니다)";
+  if (isNew || identityChanged(form, company)) {
+    if (!/^\d{10}$/.test(digits(form.bizNo))) errors.bizNo = "사업자등록번호 숫자 10자리를 입력하세요. (하이픈은 자동으로 제거됩니다)";
+    if (!form.representative.trim()) errors.representative = "대표자명을 입력하세요.";
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(form.openingDate)) errors.openingDate = "개업일자를 입력하세요.";
+  }
   if (isNew && !form.juso) errors.address = "주소 검색으로 본점 소재지를 선택하세요.";
   form.licenses.forEach((l) => {
     if (!l.regNo.trim()) errors[`lic-${l.code}-regNo`] = "면허(등록)번호를 입력하세요.";
@@ -35,6 +47,8 @@ export default function CompanyForm() {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState([]);
   const [qualOptions, setQualOptions] = useState([]);
+  const [start, setStart] = useState(null); // 업체가 없을 때: "create" 새 업체 등록 | "join" 내 업체에 합류
+  const [dup, setDup] = useState(null); // 이미 등록된 사업자번호의 업체 (서버 409)
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
 
   // 저장된 업체를 칸에 채운다 (업체를 바꾸면 다시)
@@ -43,6 +57,7 @@ export default function CompanyForm() {
     setRegion(null);
     setErrors({});
     setServerError("");
+    setDup(null);
   }, [company]);
 
   useEffect(() => preloadPostcode(), []); // 주소 검색 스크립트 미리 불러오기
@@ -115,7 +130,8 @@ export default function CompanyForm() {
   const submit = async (e) => {
     e.preventDefault();
     setServerError("");
-    const found = validate(form, { isNew });
+    setDup(null);
+    const found = validate(form, { isNew, company });
     setErrors(found);
     if (Object.keys(found).length) {
       requestAnimationFrame(() => document.querySelector('[aria-invalid="true"]')?.focus());
@@ -157,7 +173,8 @@ export default function CompanyForm() {
       await refreshCompany(saved.company_id);
       navigate("/", { state: { saved: true } });
     } catch (err) {
-      setServerError(err.message);
+      if (err.status === 409 && err.data?.company) setDup(err.data.company);
+      else setServerError(err.message);
     } finally {
       setSaving(false);
     }
@@ -166,6 +183,40 @@ export default function CompanyForm() {
   const err = (key) => (errors[key] ? <p className="field-error" id={`${key}-err`}>{errors[key]}</p> : null);
   const inv = (key) => ({ "aria-invalid": Boolean(errors[key]), "aria-describedby": errors[key] ? `${key}-err` : undefined });
   const myRole = companies.find((c) => c.company_id === company?.id)?.role;
+  // 업체정보 수정은 소유자·관리자만 (구성원은 보기만)
+  const canEdit = isNew || testMode || myRole === "OWNER" || user.is_admin;
+  const pending = joinRequests.filter((r) => r.membership_status === "PENDING");
+
+  // 업체가 없으면 먼저 새로 등록할지, 동료가 등록한 업체에 합류할지 고른다
+  if (isNew && !testMode && start !== "create") {
+    return (
+      <div className="company-form">
+        <div>
+          <h1 className="page-title">업체정보</h1>
+          <p className="page-sub">업체를 등록하거나 합류하면, 업체의 면허·자격·지역으로 참가할 수 있는 공고를 골라 드립니다.</p>
+        </div>
+        {pending.map((r) => (
+          <NoticeBox key={r.company_id} tone="warn" icon="!">
+            <strong>{r.company_name}</strong> 합류 요청이 승인 대기 중입니다. 업체 소유자가 승인하면 업체정보를 함께 쓸 수 있습니다.
+          </NoticeBox>
+        ))}
+        {start === "join" ? (
+          <JoinCompany onBack={() => setStart(null)} onRequested={() => refreshCompany()} />
+        ) : (
+          <div className="start-grid">
+            <button type="button" className="card card-pad start-card" onClick={() => setStart("create")}>
+              <strong>새 업체 등록</strong>
+              <span className="small muted">우리 업체가 아직 등록되지 않았다면 직접 등록합니다. 등록한 사람이 업체 소유자가 됩니다.</span>
+            </button>
+            <button type="button" className="card card-pad start-card" onClick={() => setStart("join")}>
+              <strong>내 업체에 합류</strong>
+              <span className="small muted">동료가 이미 등록했다면 사업자등록번호로 찾아 합류를 요청합니다. 소유자가 승인하면 함께 씁니다.</span>
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <form className="company-form" onSubmit={submit} noValidate>
@@ -186,14 +237,17 @@ export default function CompanyForm() {
         </div>
       )}
 
-      {joinRequests.filter((r) => r.membership_status === "PENDING").map((r) => (
+      {pending.map((r) => (
         <NoticeBox key={r.company_id} tone="warn" icon="!">
           <strong>{r.company_name}</strong> 합류 요청이 승인 대기 중입니다. 업체 소유자가 승인하면 업체정보를 함께 쓸 수 있습니다.
         </NoticeBox>
       ))}
 
+      {!canEdit && (
+        <NoticeBox tone="info">업체정보는 <strong>업체 소유자</strong>만 수정할 수 있습니다. 바꿀 내용이 있으면 소유자에게 요청하세요.</NoticeBox>
+      )}
       <NoticeBox tone="info">
-        입력한 정보는 <strong>업체가 직접 제공한 정보</strong>로, 입찰메이트가 진위를 검증하지 않습니다.
+        사업자등록번호·업체명·대표자명·개업일자는 국세청 등록 정보와 맞는지 확인합니다. 면허·자격은 <strong>업체가 직접 입력한 정보</strong>로, 입찰메이트가 검증하지 않습니다.
       </NoticeBox>
       {testMode && (
         <NoticeBox tone="warn" icon="🧪">
@@ -201,6 +255,7 @@ export default function CompanyForm() {
         </NoticeBox>
       )}
 
+      <fieldset className="form-fieldset" disabled={!canEdit}>
       <section className="card card-pad form-section" aria-labelledby="sec-basic" data-reveal>
         <h2 id="sec-basic" className="card-title">기본 정보</h2>
         <div className="form-grid">
@@ -210,11 +265,25 @@ export default function CompanyForm() {
             {err("name")}
           </label>
           <label className="field">
-            <span className="field-label">사업자등록번호</span>
-            <input className="input num" inputMode="numeric" placeholder="숫자 10자리 (선택)" value={form.bizNo} onChange={(e) => set({ bizNo: e.target.value })} {...inv("bizNo")} />
-            <span className="field-hint">동료가 가입할 때 이 번호로 업체를 찾아 합류를 요청합니다.</span>
+            <span className="field-label">사업자등록번호<span className="req">*</span></span>
+            <input className="input num" inputMode="numeric" placeholder="숫자 10자리" value={form.bizNo} onChange={(e) => set({ bizNo: e.target.value })} {...inv("bizNo")} />
+            <span className="field-hint">동료가 이 번호로 업체를 찾아 합류를 요청합니다.</span>
             {err("bizNo")}
           </label>
+          <label className="field">
+            <span className="field-label">대표자명<span className="req">*</span></span>
+            <input className="input" value={form.representative} onChange={(e) => set({ representative: e.target.value })} {...inv("representative")} />
+            {err("representative")}
+          </label>
+          <label className="field">
+            <span className="field-label">개업일자<span className="req">*</span></span>
+            <input className="input" type="date" value={form.openingDate} onChange={(e) => set({ openingDate: e.target.value })} {...inv("openingDate")} />
+            <span className="field-hint">사업자등록증의 개업연월일</span>
+            {err("openingDate")}
+          </label>
+          {company?.ntsVerified && !identityChanged(form, company) && (
+            <p className="field span-2 small"><span className="badge badge-ok">국세청 확인됨</span></p>
+          )}
         </div>
       </section>
 
@@ -320,22 +389,25 @@ export default function CompanyForm() {
         </div>
         <p className="xsmall muted">주력분야는 입력받지 않습니다. 주력분야 제한이 있는 공고는 &lsquo;확인 필요&rsquo;로 표시됩니다.</p>
       </section>
+      </fieldset>
 
-      {company && (myRole === "OWNER" || user.is_admin) && <Members companyId={company.id} />}
+      {company && (myRole === "OWNER" || user.is_admin) && <Members companyId={company.id} onOwnerChanged={() => refreshCompany(company.id)} />}
 
+      {dup && <DuplicateNotice company={dup} onRequested={() => refreshCompany()} />}
       {serverError && <NoticeBox tone="danger" icon="!">{serverError}</NoticeBox>}
 
       <div className="form-actions">
+        {isNew && !testMode && <button type="button" className="btn btn-ghost" onClick={() => setStart(null)}>← 처음으로</button>}
         <span className="spacer" />
-        <Link to="/" className="btn">취소</Link>
-        <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? "저장 중…" : "저장하고 추천 공고 보기"}</button>
+        <Link to="/" className="btn">{canEdit ? "취소" : "추천 공고로"}</Link>
+        {canEdit && <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? "저장 중…" : "저장하고 추천 공고 보기"}</button>}
       </div>
     </form>
   );
 }
 
-/** 업체 소유자·관리자: 합류 요청 승인·거절 */
-function Members({ companyId }) {
+/** 업체 소유자·관리자: 합류 요청 승인·거절, 소유자 넘기기 */
+function Members({ companyId, onOwnerChanged }) {
   const [members, setMembers] = useState(null);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -346,6 +418,16 @@ function Members({ companyId }) {
     try {
       const r = await api.setMemberStatus(companyId, userId, status);
       setMembers(r.members);
+    } catch (e) {
+      setError(e.message);
+    }
+  };
+  const handOver = async (m) => {
+    if (!window.confirm(`${m.email} 님에게 소유자를 넘길까요? 넘기면 나는 구성원이 되어 업체정보를 수정할 수 없습니다.`)) return;
+    setError("");
+    try {
+      await api.transferOwner(companyId, m.user_id);
+      onOwnerChanged();
     } catch (e) {
       setError(e.message);
     }
@@ -366,10 +448,95 @@ function Members({ companyId }) {
                 <button type="button" className="btn btn-sm" onClick={() => decide(m.user_id, "REJECTED")}>거절</button>
               </span>
             )}
+            {m.role !== "OWNER" && m.membership_status === "ACTIVE" && (
+              <span className="member-actions">
+                <button type="button" className="btn btn-sm" onClick={() => handOver(m)}>소유자 넘기기</button>
+              </span>
+            )}
           </li>
         ))}
       </ul>
       {error && <NoticeBox tone="danger" icon="!">{error}</NoticeBox>}
     </section>
+  );
+}
+
+/** 합류 요청 버튼 (요청하면 소유자 승인 전까지 대기) */
+function JoinButton({ company, onRequested }) {
+  const [state, setState] = useState({ busy: false, error: "", done: false });
+  const join = async () => {
+    setState({ busy: true, error: "", done: false });
+    try {
+      await api.requestJoin(company.company_id);
+      setState({ busy: false, error: "", done: true });
+      onRequested();
+    } catch (e) {
+      setState({ busy: false, error: e.message, done: false });
+    }
+  };
+  if (state.done) return <span className="small">합류 요청을 보냈습니다. 소유자가 승인하면 함께 쓸 수 있습니다.</span>;
+  return (
+    <>
+      <button type="button" className="btn btn-sm btn-primary" onClick={join} disabled={state.busy}>{state.busy ? "요청 중…" : "이 업체에 합류 요청"}</button>
+      {state.error && <p className="field-error">{state.error}</p>}
+    </>
+  );
+}
+
+/** 사업자등록번호로 기존 업체 찾아 합류 요청 */
+function JoinCompany({ onBack, onRequested }) {
+  const [brn, setBrn] = useState("");
+  const [found, setFound] = useState(null);
+  const [error, setError] = useState("");
+  const find = async (e) => {
+    e.preventDefault();
+    setError("");
+    setFound(null);
+    try {
+      setFound((await api.lookupCompany(brn)).companies);
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+  return (
+    <section className="card card-pad form-section" aria-labelledby="join-title">
+      <h2 id="join-title" className="card-title">내 업체에 합류</h2>
+      <p className="small muted">동료가 등록한 업체의 사업자등록번호를 입력하세요. 업체 소유자가 승인하면 업체정보를 함께 씁니다.</p>
+      <form className="join-row" onSubmit={find}>
+        <input className="input num" inputMode="numeric" placeholder="사업자등록번호 10자리" value={brn} onChange={(e) => setBrn(e.target.value)} aria-label="사업자등록번호" />
+        <button type="submit" className="btn" disabled={!brn.trim()}>찾기</button>
+      </form>
+      {error && <p className="field-error">{error}</p>}
+      {found && found.length === 0 && (
+        <p className="small">이 번호로 등록된 업체가 없습니다. 번호를 확인하거나, 우리 업체를 새로 등록하세요.</p>
+      )}
+      {found?.map((c) => (
+        <div key={c.company_id} className="join-found">
+          <p>
+            <strong>{c.company_name}</strong> <span className="muted small">({c.area_limit_name} · {c.region_name})</span>
+            <br />
+            <span className="small">이 업체가 맞나요?</span>
+          </p>
+          <JoinButton company={c} onRequested={onRequested} />
+        </div>
+      ))}
+      <div className="form-actions">
+        <button type="button" className="btn btn-ghost" onClick={onBack}>← 처음으로</button>
+      </div>
+    </section>
+  );
+}
+
+/** 저장하려던 사업자등록번호가 이미 등록된 경우 (서버 409) */
+function DuplicateNotice({ company, onRequested }) {
+  return (
+    <NoticeBox tone="warn" icon="!">
+      <p>
+        이미 등록된 업체입니다: <strong>{company.company_name}</strong>
+        {company.area_limit_name && <span className="muted"> ({company.area_limit_name} · {company.region_name})</span>}.
+        같은 회사라면 새로 등록하지 말고 합류를 요청하세요.
+      </p>
+      <div style={{ marginTop: 8 }}><JoinButton company={company} onRequested={onRequested} /></div>
+    </NoticeBox>
   );
 }

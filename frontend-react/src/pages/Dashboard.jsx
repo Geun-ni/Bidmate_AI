@@ -87,11 +87,21 @@ export default function Dashboard() {
   // 업체 기준 판정 전에는 목록을 보여 주지 않는다 (판정 없는 목록이 추천처럼 보이지 않게)
   const loading = noticesLoading || user === undefined || companyLoading;
   const notices = allNotices;
-  const [filters, setFilters] = useState(() => {
+  // 업체가 있어야 맞춤 추천(판정·우리 조건 필터). 로그인 전이나 업체가 없으면 전체 공고 목록만
+  const personal = Boolean(company);
+  const [saved, setFilters] = useState(() => {
     const saved = { ...DEFAULT_FILTERS, ...load("filters", {}) };
     delete saved.areas; // 예전 형식(여러 개 고르기) 정리
     return { ...saved, area: AREA_LABEL[saved.area] ? saved.area : "" };
   });
+  // 저장된 필터 중 업체·로그인이 있어야 의미 있는 것은 지금 상태에 맞게 끈다 (저장값은 그대로 둔다)
+  const filters = useMemo(
+    () =>
+      personal
+        ? saved
+        : { ...saved, judgment: "ALL", showMismatch: false, myLicense: false, region: saved.region === "MINE" ? "ALL" : saved.region, favoritesOnly: user ? saved.favoritesOnly : false },
+    [saved, personal, user],
+  );
   const sentinelRef = useRef(null);
   const sideRef = useRef(null);
   const stickyRef = useRef(null);
@@ -314,9 +324,9 @@ export default function Dashboard() {
         <div ref={stickyRef} className={`dash-sticky${stuck ? " is-stuck" : ""}`}>
         <div className="dash-head" data-reveal>
           <div>
-            <h1 id="list-title" className="page-title">맞춤 입찰 공고</h1>
+            <h1 id="list-title" className="page-title">{personal ? "맞춤 입찰 공고" : "한전 SRM 입찰 공고"}</h1>
             <p className="page-sub">
-              우리 업체의 면허·자격·지역과 한전 SRM 공고 조건을 비교한 결과입니다.
+              {personal ? "우리 업체의 면허·자격·지역과 한전 SRM 공고 조건을 비교한 결과입니다." : "진행 중인 한전 SRM 공고 전체입니다."}
               {lastRun?.finished_at && <span className="muted"> 마지막 수집 {fullDateTime(lastRun.finished_at)}</span>}
             </p>
           </div>
@@ -331,10 +341,10 @@ export default function Dashboard() {
           </ul>
         )}
 
-        {company && !error && (
+        {!error && (
           <div className="filter-box" data-reveal style={{ "--i": 2 }}>
             <div className="toolbar card" role="group" aria-label="필터와 정렬">
-              <div className="seg-light" role="group" aria-label="판정 상태">
+              {personal && <div className="seg-light" role="group" aria-label="판정 상태">
                 {[
                   ["ALL", "전체"],
                   ["MATCH", "참가 가능"],
@@ -344,7 +354,7 @@ export default function Dashboard() {
                     {label}
                   </button>
                 ))}
-              </div>
+              </div>}
               <div className="seg-light" role="group" aria-label="공사·용역">
                 {[
                   ["ALL", "공사+용역"],
@@ -381,7 +391,7 @@ export default function Dashboard() {
               </div>
             </div>
 
-            {panelOpen && <FilterPanel filters={filters} update={update} onClose={() => setPanelOpen(false)} />}
+            {panelOpen && <FilterPanel filters={filters} update={update} onClose={() => setPanelOpen(false)} personal={personal} signedIn={Boolean(user)} />}
 
             {!panelOpen && chips.length > 0 && (
               <div className="filter-chips" aria-label="적용된 상세 필터">
@@ -396,7 +406,7 @@ export default function Dashboard() {
           </div>
         )}
 
-        {company && !error && (
+        {!error && (
           <div className="dash-search" role="search" data-reveal>
             <svg className="dash-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
               <circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" />
@@ -422,25 +432,13 @@ export default function Dashboard() {
         )}
         </div>
 
-        {error ? (
+        {error?.status === 401 && !user ? (
+          // 서버가 로그인 전 공고 조회를 막고 있을 때
+          <PersonalHint signedIn={false} blocked />
+        ) : error ? (
           <div className="card">
             <EmptyState title="공고를 불러오지 못했습니다" action={<button type="button" className="btn btn-primary" onClick={reload}>다시 시도</button>}>
               {error.message} 잠시 후 다시 시도해 주세요. 문제가 계속되면 관리자에게 알려 주세요.
-            </EmptyState>
-          </div>
-        ) : !loading && !user ? (
-          <div className="card">
-            <EmptyState title="로그인하고 업체정보를 등록해 주세요" action={<><Link to="/login" className="btn btn-primary">로그인 / 회원가입</Link><TestLoginButton /></>}>
-              보유 면허·제한경쟁입찰자격·본점 소재지를 등록하면 진행 중인 한전 SRM 공고 중 참가할 수 있는 공고를 추천해 드립니다.
-            </EmptyState>
-          </div>
-        ) : !loading && !company ? (
-          <div className="card">
-            <EmptyState
-              title="업체정보를 먼저 등록해 주세요"
-              action={<Link to="/company" className="btn btn-primary">업체정보 등록하기</Link>}
-            >
-              보유 면허·제한경쟁입찰자격·본점 소재지를 등록하면 참가할 수 있는 한전 SRM 공고를 추천해 드립니다.
             </EmptyState>
           </div>
         ) : loading ? (
@@ -475,16 +473,15 @@ export default function Dashboard() {
                 공고명이나 공고번호의 일부로 다시 검색해 보세요.
               </EmptyState>
             ) : notices.length === 0 ? (
-              <EmptyState title="지금은 조건에 맞는 공고가 없습니다" action={<Link to="/company" className="btn">업체정보 확인하기</Link>}>
-                새 공고가 올라오면 이곳에 표시됩니다. 등록한 면허와 지역이 맞는지 확인해 보세요.
-              </EmptyState>
+              <EmptyState title="지금은 진행 중인 공고가 없습니다">새 공고가 올라오면 이곳에 표시됩니다.</EmptyState>
             ) : (
               <EmptyState title="필터 조건에 맞는 공고가 없습니다" action={<button type="button" className="btn" onClick={() => update(DEFAULT_FILTERS)}>필터 초기화</button>} />
             )}
           </div>
         ) : (
           <>
-            {visible.length > 0 && <div data-reveal><Disclaimer /></div>}
+            {!personal && <PersonalHint signedIn={Boolean(user)} />}
+            {personal && visible.length > 0 && <div data-reveal><Disclaimer /></div>}
             <ul className="notice-list">
               {visible.map((n, i) => (
                 <li key={n.id} data-reveal style={{ "--i": Math.min(i, 4) }}>
@@ -526,8 +523,33 @@ export default function Dashboard() {
   );
 }
 
-/** 상세 필터 패널: 보기 범위 · 지역 · 면허·제한 조건 · 금액 */
-function FilterPanel({ filters, update, onClose }) {
+/** 맞춤 추천을 쓰지 않는 상태(로그인 전, 업체 없음)에서 목록 위에 두는 안내 */
+function PersonalHint({ signedIn, blocked = false }) {
+  return (
+    <div className="card card-pad personal-hint" data-reveal>
+      <p className="small">
+        {blocked
+          ? "로그인하면 공고 목록을 볼 수 있습니다. 업체를 등록하면 참가할 수 있는 공고를 골라 드립니다."
+          : signedIn
+          ? "업체를 등록하거나 동료의 업체에 합류하면, 보유 면허·자격·본점 소재지로 참가할 수 있는 공고를 골라 드립니다."
+          : "로그인하고 업체를 등록하면, 보유 면허·자격·본점 소재지로 참가할 수 있는 공고를 골라 드립니다."}
+      </p>
+      <div className="personal-hint-actions">
+        {signedIn ? (
+          <Link to="/company" className="btn btn-primary btn-sm">업체정보 등록·합류</Link>
+        ) : (
+          <>
+            <Link to="/login" className="btn btn-primary btn-sm">로그인 / 회원가입</Link>
+            <TestLoginButton />
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** 상세 필터 패널: 보기 범위 · 지역 · 면허·제한 조건 · 금액. personal(업체 있음)이 아니면 우리 업체 기준 항목은 뺀다 */
+function FilterPanel({ filters, update, onClose, personal, signedIn }) {
   const [min, setMin] = useState(filters.priceMin != null ? String(filters.priceMin / EOK) : "");
   const [max, setMax] = useState(filters.priceMax != null ? String(filters.priceMax / EOK) : "");
   useEffect(() => {
@@ -554,10 +576,10 @@ function FilterPanel({ filters, update, onClose }) {
       <div className="fp-row">
         <span className="fp-label">보기 범위</span>
         <div className="fp-items">
-          {check("favoritesOnly", "★ 관심공고만", "별표한 공고는 마감·조건불일치여도 모두 보이고, 투찰·개찰까지 다음 일정이 가까운 순으로 정렬합니다")}
+          {signedIn && check("favoritesOnly", "★ 관심공고만", "별표한 공고는 마감·조건불일치여도 모두 보이고, 투찰·개찰까지 다음 일정이 가까운 순으로 정렬합니다")}
           {/* 관심공고만을 켜면 마감·조건불일치 공고도 이미 다 보여서 두 칸은 쓰지 않는다 */}
           {check("showInactive", "마감건 포함", filters.favoritesOnly ? "관심공고만 보기에서는 마감 공고도 늘 함께 보입니다" : "투찰이 끝난 공고도 함께", filters.favoritesOnly)}
-          {check("showMismatch", "조건불일치 포함", filters.favoritesOnly ? "관심공고만 보기에서는 조건불일치 공고도 늘 함께 보입니다" : "우리 업체 조건과 맞지 않아 기본으로 숨긴 공고도 함께", filters.favoritesOnly)}
+          {personal && check("showMismatch", "조건불일치 포함", filters.favoritesOnly ? "관심공고만 보기에서는 조건불일치 공고도 늘 함께 보입니다" : "우리 업체 조건과 맞지 않아 기본으로 숨긴 공고도 함께", filters.favoritesOnly)}
         </div>
       </div>
       <div className="fp-row">
@@ -566,7 +588,7 @@ function FilterPanel({ filters, update, onClose }) {
           <div className="seg-light" role="group" aria-label="지역 제한">
             {[
               ["ALL", "전체"],
-              ["MINE", "우리 지역 한정"],
+              ...(personal ? [["MINE", "우리 지역 한정"]] : []),
               ["NATIONWIDE", "지역 제한 없음(전국)"],
             ].map(([value, label]) => (
               <button key={value} type="button" aria-pressed={filters.region === value} onClick={() => update({ region: value })}>{label}</button>
@@ -587,7 +609,7 @@ function FilterPanel({ filters, update, onClose }) {
       <div className="fp-row">
         <span className="fp-label">조건</span>
         <div className="fp-items">
-          {check("myLicense", "우리 면허가 요구되는 공고만", "면허 제한에 우리 업체 보유 면허가 들어간 공고")}
+          {personal && check("myLicense", "우리 면허가 요구되는 공고만", "면허 제한에 우리 업체 보유 면허가 들어간 공고")}
           {check("noRestriction", "제한 조건이 하나도 없는 공고만", "면허·자격·지역·주력분야 제한이 모두 없는 공고")}
         </div>
       </div>

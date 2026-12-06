@@ -6,9 +6,11 @@ import { toNotice } from "../lib/adapt.js";
  * 로그인은 백엔드가 주는 HttpOnly 세션 쿠키라서 화면에서는 따로 저장하지 않는다.
  */
 export class ApiError extends Error {
-  constructor(status, message) {
+  /** data: 서버가 보낸 본문 (예: 409 이미 등록된 업체 → data.company) */
+  constructor(status, message, data = null) {
     super(message);
     this.status = status;
+    this.data = data;
   }
 }
 
@@ -41,7 +43,7 @@ async function request(method, path, body, { raw = false } = {}) {
   }
   if (!res.ok) {
     notifyUnauthorized(res.status, path);
-    throw new ApiError(res.status, data?.error ?? `서버 오류 (HTTP ${res.status})`);
+    throw new ApiError(res.status, data?.error ?? `서버 오류 (HTTP ${res.status})`, data);
   }
   return data;
 }
@@ -113,8 +115,12 @@ export const calculateScore = (no, inputs, companyId) =>
 
 /* ───────── 로그인 ───────── */
 export const fetchMe = () => get("/api/auth/me");
-export const login = (email, password) => request("POST", "/api/auth/login", { email, password });
+/** remember: 로그인 유지 (true면 7일, 아니면 브라우저를 닫거나 12시간 지나면 로그아웃) */
+export const login = (email, password, remember) => request("POST", "/api/auth/login", { email, password, remember });
 export const signup = (body) => request("POST", "/api/auth/signup", body);
+/** 인증번호 메일 (purpose: signup | reset) → { message, expires_in } */
+export const requestEmailCode = (email, purpose) => request("POST", "/api/auth/email-code", { email, purpose });
+export const resetPassword = (email, code, password) => request("POST", "/api/auth/password/reset", { email, code, password });
 export const logout = () => request("POST", "/api/auth/logout");
 
 /* ───────── 관심공고 ───────── */
@@ -128,6 +134,10 @@ export const fetchCompany = (id) => get(`/api/companies/${enc(id)}`);
 export const createCompany = (body) => request("POST", "/api/companies", body);
 export const updateCompany = (id, body) => request("PUT", `/api/companies/${enc(id)}`, body);
 export const lookupCompany = (brn) => get(`/api/companies/lookup?brn=${enc(brn)}`);
+/** 가입 후 기존 업체 합류 요청 (소유자 승인 전까지 대기) */
+export const requestJoin = (id) => request("POST", `/api/companies/${enc(id)}/join-requests`);
+/** 소유자 넘기기 (승인된 구성원에게). 넘긴 사람은 구성원으로 남는다 */
+export const transferOwner = (id, userId) => request("PUT", `/api/companies/${enc(id)}/owner`, { user_id: userId });
 export const fetchMembers = (id) => get(`/api/companies/${enc(id)}/members`);
 export const setMemberStatus = (id, userId, status) =>
   request("PUT", `/api/companies/${enc(id)}/members/${enc(userId)}`, { status });
