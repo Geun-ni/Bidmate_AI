@@ -58,11 +58,11 @@ python -m backend.collector.collect --limit 5         # ④ 공고 수집
 | `bid_attachment` | `collect.py` ✅ (`save_attachment`) | Open API `filenlink` / SRM 첨부 | 예정: AI 문서 분석, 공고 상세 API |
 | **`bid_document_content`** | `collect.py` ✅ (`save_content`), `reparse_documents.py` — 전처리한 본문(표 행·수식·그림 표시, `doc_reader.py` 설명) | 다운로드한 HWP/HWPX/PDF | 예정: AI 파트 (LLM 입력) |
 | `collect_run` | `collect.py` ✅ | 수집 실행 결과 | 운영 확인용 |
-| `notice_analysis_cache` | **팀 결정 필요** (AI 파트 직접 vs 백엔드 API) | AI 분석 상태 | 예정: 수집기·AI 파트 재분석 판단 |
+| `notice_analysis_cache` | `analyze_documents.py` ✅ (제출서류 규칙 추출 상태) | 제출서류 분석 상태 | 예정: 수집기·AI 파트 재분석 판단 |
 | `company_bid_eligibility` | 예정: 룰 엔진 (업체 매칭은 현재 범위 밖) | `bid_restriction_*` + 업체 정보 | 07 뷰 |
 | `evaluation_rule` | `extract_evaluation_rules.py` (1단계: 배점표·입찰가격 산식·통과점수). 그림 산식은 `formula_source='IMAGE'`로 남기고 LLM이 읽어 고침(`updated_by='LLM'`) | 적격심사기준 본문·수식·그림 | 예정: 점수 계산 탭 API |
 | `company_evaluation_draft` | 예정: 점수 계산 API ← 프론트 점수 계산 탭(UI-04). 업체·공고당 직전 1건 | 사용자 입력(입찰가격·예정가격 등) + 계산 결과 | 예정: 점수 계산 탭 API, Q&A 봇(내 업체 것만) |
-| **`required_document_item`** | LLM 추출 저장 (칸 형식은 AI 파트와 확정) | AI 추출 (공고문·적격심사기준) | 예정: 필요서류 탭 API, 자동 심사 |
+| **`required_document_item`** | `analyze_documents.py` ✅ 규칙 추출 저장 (`document_rules.py`) | 적격심사기준 원문 | 예정: 필요서류 탭 API, 자동 심사 |
 | **`company_document_check`** | 예정: 서류 체크 API ← 프론트 필요서류 탭(UI-05) | 사용자 체크 + 발급일(선택) | 예정: 필요서류 탭 API, 자동 심사 |
 | `favorite_notice` | 예정: 관심공고 API ← 프론트 별표 토글(UI-01·06), 사용자 개인별 | 사용자 클릭 | 예정: 달력(내 관심공고만) |
 | `notice_schedule_event` | **팀 결정 필요** (수집기가 API·SRM 일정 저장 + 문서 추출 제출기한은 누가?) | Open API·SRM 일정, 적격심사기준 제8조 ② | 예정: 달력 API |

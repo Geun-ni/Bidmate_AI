@@ -23,7 +23,7 @@ python -m ai.document_staging ingest 실제데이터/bidmate_csv_20261121
 ## API 없이 명시적 적격심사서류 후보 추출
 
 ```powershell
-python -m ai.rule_documents --split development --output .local/rule-documents-development.jsonl
+python -m backend.document_rules --split development --output .local/rule-documents-development.jsonl
 ```
 
 `--split`은 `development`, `validation`, `test` 중 하나다. 공고문·적격심사기준
