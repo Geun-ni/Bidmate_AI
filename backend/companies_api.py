@@ -5,7 +5,7 @@
 - 로그인 필요. 관리자는 모든 업체, 일반 사용자는 company_user ACTIVE 소속 업체만 (backend/auth.py).
   권한 없는 업체는 있는지 여부도 알리지 않게 '없음'(404)과 같게 처리한다.
 - 업체정보 수정은 소유자·관리자만 (구성원은 보기만).
-- 사업자등록번호 1개 = 업체 1개. 이미 등록된 번호면 409 (합류 안내).
+- 사업자등록번호 1개 = 업체 1개. 이미 등록된 번호면 409 (합류 안내). 새 번호는 국세청 상태조회로 계속사업자인지 확인 (backend/nts.py).
 """
 import json
 import re
@@ -14,7 +14,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from backend import auth, notices_api, scoring
+from backend import auth, notices_api, nts, scoring
 from backend.db.init_db import DEFAULT_DB_PATH
 
 
@@ -335,8 +335,8 @@ def _replace_children(db, company_id, licenses_in, quals, now):
 
 
 def _verify_identity(db, values, current=None):
-    """사업자등록번호를 정하거나 바꿀 때: 같은 번호 업체가 이미 있으면 DuplicateCompany (409 → 합류 안내).
-    번호가 그대로면 아무것도 안 한다"""
+    """사업자등록번호를 정하거나 바꿀 때: 같은 번호 업체가 이미 있으면 DuplicateCompany (409 → 합류 안내),
+    없으면 국세청 상태조회로 실제 계속사업자 번호인지 확인 (번호만 보냄). 번호가 그대로면 아무것도 안 한다"""
     current = current or {}
     brn = values.get("business_registration_no", current.get("business_registration_no"))
     if current and brn == current.get("business_registration_no"):
@@ -347,6 +347,10 @@ def _verify_identity(db, values, current=None):
                      (brn, current.get("company_id"))).fetchone()
     if dup:
         raise DuplicateCompany(lookup_by_brn(db, brn)["companies"][0])
+    try:
+        nts.check(brn)
+    except nts.NtsError as exc:
+        raise InputError(str(exc)) from exc
 
 
 def create_company(db, body, user):

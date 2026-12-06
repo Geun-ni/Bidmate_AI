@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from backend import auth, companies_api, email_code, favorites, schedule
+from backend import auth, companies_api, email_code, favorites, nts, schedule
 from backend.db.init_db import DEFAULT_DB_PATH, init_db
 
 VALID = {"company_name": "가상전기(주)", "business_registration_no": "123-45-67890",
@@ -31,6 +31,9 @@ class CompanyTest(unittest.TestCase):
                                    "license_registration_date": "2020-01-02"}]}
         self.user, _ = auth.signup(self.db, {"email": "owner@bidmate.test", "password": "password-1"})
         self.other, _ = auth.signup(self.db, {"email": "other@bidmate.test", "password": "password-2"})
+        patcher = mock.patch("backend.nts.check", return_value=True)  # 국세청 호출 없이
+        self.check = patcher.start()
+        self.addCleanup(patcher.stop)
 
     def tearDown(self):
         self.db.close()
@@ -114,7 +117,7 @@ class CompanyTest(unittest.TestCase):
                                          self.other)
 
     def test_only_brn_required(self):
-        """대표자명·개업일자는 안 넣어도 되고, 업체명만 바꾸면 중복 확인도 안 함 (국세청 확인 없음)"""
+        """대표자명·개업일자는 안 넣어도 되고, 업체명만 바꾸면 중복·국세청 확인도 안 함"""
         c = companies_api.create_company(self.db, {**self.body, "representative_name": "", "opening_date": ""},
                                          self.user)
         self.assertIsNone(c["representative_name"])
@@ -122,6 +125,20 @@ class CompanyTest(unittest.TestCase):
             companies_api.create_company(self.db, {**self.body, "business_registration_no": ""}, self.other)
         u = companies_api.update_company(self.db, c["company_id"], {"company_name": "새이름"}, self.user)
         self.assertEqual(u["company_name"], "새이름")
+
+    def test_nts_status_on_new_number(self):
+        c = companies_api.create_company(self.db, self.body, self.user)
+        self.assertEqual(self.check.call_args.args, ("1234567890",))  # 번호만 보냄
+        self.check.reset_mock()
+        companies_api.update_company(self.db, c["company_id"], {"company_name": "새이름"}, self.user)
+        self.check.assert_not_called()                                   # 번호 그대로면 확인 안 함
+        self.check.side_effect = nts.NtsError("국세청에 등록되지 않은 사업자등록번호입니다. 번호를 확인하세요.")
+        with self.assertRaisesRegex(companies_api.InputError, "등록되지 않은"):
+            companies_api.update_company(self.db, c["company_id"], {"business_registration_no": "1112233333"},
+                                         self.user)
+        self.assertEqual(companies_api.get_company(self.db, c["company_id"])["business_registration_no"], "1234567890")
+        with self.assertRaises(companies_api.DuplicateCompany):         # 중복이면 국세청보다 먼저 합류 안내
+            companies_api.create_company(self.db, self.body, self.other)
 
     def test_only_owner_edits(self):
         c = companies_api.create_company(self.db, self.body, self.user)
@@ -206,6 +223,30 @@ class CompanyTest(unittest.TestCase):
         self.assertEqual((u["area_limit"], u["region"]["region_name"]), ("L", "세종시"))
         self.assertEqual(companies_api.update_company(self.db, c["company_id"], {"company_name": "새이름"},
                                                       self.user)["area_limit"], "L")  # 이름만 바꾸면 주소 그대로
+
+
+class NtsTest(unittest.TestCase):
+    """국세청 상태조회 응답 해석 (네트워크 호출 없이)"""
+
+    def call(self, data, key="key"):
+        resp = mock.MagicMock()
+        resp.__enter__.return_value = resp
+        resp.read.return_value = __import__("json").dumps({"data": [data]}).encode()
+        with mock.patch("backend.auth._env", return_value=key), \
+                mock.patch("urllib.request.urlopen", return_value=resp) as urlopen:
+            return nts.check("1234567890"), urlopen
+
+    def test_results(self):
+        ok, urlopen = self.call({"b_no": "1234567890", "b_stt": "계속사업자", "b_stt_cd": "01"})
+        self.assertTrue(ok)
+        self.assertEqual(__import__("json").loads(urlopen.call_args.args[0].data), {"b_no": ["1234567890"]})
+        with self.assertRaisesRegex(nts.NtsError, "등록되지 않은"):
+            self.call({"b_no": "1234567890", "b_stt": "", "b_stt_cd": "",
+                       "tax_type": "국세청에 등록되지 않은 사업자등록번호입니다."})
+        with self.assertRaisesRegex(nts.NtsError, "폐업자"):
+            self.call({"b_no": "1234567890", "b_stt": "폐업자", "b_stt_cd": "03"})
+        self.assertFalse(self.call({}, key=None)[0])                     # 키 없으면 건너뜀
+
 
 @unittest.skipUnless(DEFAULT_DB_PATH.exists(), "수집 DB 없음")
 class AuthTest(unittest.TestCase):
