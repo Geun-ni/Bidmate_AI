@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { downloadAttachment, fetchAdminReview, fetchAdminReviews, publishAdminReview, saveAdminReview } from "../api/client.js";
 import { EmptyState, NoticeBox } from "../components/ui.jsx";
@@ -226,7 +226,7 @@ function ReviewDetail({ kind, no, onBack }) {
         </aside>
 
         <section className="card card-pad arv-editor" aria-label="편집">
-          {kind === "documents" ? <DocEditor items={items} onChange={edit} /> : <RuleEditor items={items} onChange={edit} />}
+          {kind === "documents" ? <DocEditor items={items} onChange={edit} noticeNo={rv.notice_no} title={rv.title} /> : <RuleEditor items={items} onChange={edit} />}
         </section>
       </div>
 
@@ -252,47 +252,226 @@ function ReviewDetail({ kind, no, onBack }) {
   );
 }
 
-/** 제출서류 편집: 단계·이름·필수 여부·제출처·조건·유효기간·택1 묶음. 원문 근거 칸은 그대로 보낸다 */
-function DocEditor({ items, onChange }) {
+/** 화면용 서류(notice.requiredDocs) → 관리자 검토 저장 형식 */
+const toDraftDoc = (d) => ({
+  stage: d.stage,
+  submit_to: d.submitTo ?? "CONTRACT_DEPT",
+  name: d.name,
+  requirement_type: d.requirement ?? "REQUIRED",
+  alternative_group: d.altGroup ?? null,
+  condition_note: d.condition ?? null,
+  validity_note: d.validity ?? null,
+});
+
+/** 제목에서 낱말 (비슷한 공고 찾기용) */
+const words = (t) => new Set((t ?? "").split(/[\s()[\]·,/-]+/).filter((w) => w.length >= 2));
+
+/**
+ * 이미 받아 둔 공고들의 서류로 만든 사전.
+ * names: 서류 이름 → 가장 많이 쓰인 단계·필수 여부·제출처 (이름을 고르면 자동으로 채운다)
+ * sources: 서류 목록이 있는 공고 (비슷한 공고에서 불러오기)
+ */
+function useDocDictionary(currentNo) {
+  const { notices } = useAppState();
+  return useMemo(() => {
+    const tally = new Map();
+    const sources = [];
+    for (const n of notices) {
+      if (!n.requiredDocs?.length || n.id === currentNo) continue;
+      sources.push(n);
+      for (const d of n.requiredDocs) {
+        const t = tally.get(d.name) ?? { count: 0, votes: {} };
+        t.count++;
+        const key = `${d.stage}|${d.requirement}|${d.submitTo ?? "CONTRACT_DEPT"}`;
+        t.votes[key] = (t.votes[key] ?? 0) + 1;
+        tally.set(d.name, t);
+      }
+    }
+    const names = new Map(
+      [...tally].sort((a, b) => b[1].count - a[1].count).map(([name, t]) => {
+        const [stage, requirement, submitTo] = Object.entries(t.votes).sort((a, b) => b[1] - a[1])[0][0].split("|");
+        return [name, { stage, requirement_type: requirement, submit_to: submitTo, count: t.count }];
+      }),
+    );
+    return { names, sources };
+  }, [notices, currentNo]);
+}
+
+/** 제출서류 편집: 단계별 칸, 서류 이름 골라 넣기(자동 채움), 비슷한 공고에서 불러오기. 원문 근거 칸은 그대로 보낸다 */
+function DocEditor({ items, onChange, noticeNo, title }) {
+  const { names, sources } = useDocDictionary(noticeNo);
+  const [importOpen, setImportOpen] = useState(false);
   const set = (i, patch) => onChange(items.map((it, j) => (j === i ? { ...it, ...patch } : it)));
+  // 같은 단계 안에서 위·아래 서류와 자리를 바꾼다
   const move = (i, d) => {
+    const same = items.map((it, j) => [j, it]).filter(([, it]) => it.stage === items[i].stage).map(([j]) => j);
+    const k = same[same.indexOf(i) + d];
+    if (k === undefined) return;
     const next = [...items];
-    [next[i], next[i + d]] = [next[i + d], next[i]];
+    [next[i], next[k]] = [next[k], next[i]];
     onChange(next);
   };
-  const add = () => onChange([...items, { stage: "QUALIFICATION", submit_to: "CONTRACT_DEPT", name: "", requirement_type: "REQUIRED" }]);
+  const add = (stage, name) => {
+    const known = names.get(name.trim());
+    onChange([...items, { stage, submit_to: known?.submit_to ?? "CONTRACT_DEPT", name: name.trim(), requirement_type: known?.requirement_type ?? "REQUIRED" }]);
+  };
+  const load = (n) => {
+    const docs = n.requiredDocs.map(toDraftDoc);
+    if (items.length && !window.confirm(`지금 목록(${items.length}개)을 '${n.title}'의 서류 ${docs.length}개로 바꿀까요?`)) return;
+    onChange(docs);
+    setImportOpen(false);
+  };
+  const stageIds = Object.keys(STAGES);
   return (
     <>
       <div className="arv-editor-head">
         <h3 className="card-title">제출서류 <span className="muted small num">{items.length}개</span></h3>
-        <button type="button" className="btn btn-sm" onClick={add}>+ 서류 추가</button>
+        <button type="button" className={`btn btn-sm${importOpen ? " btn-primary" : ""}`} onClick={() => setImportOpen((o) => !o)}>비슷한 공고에서 불러오기</button>
       </div>
-      {!items.length && <p className="small muted">서류가 없습니다. 원본 파일을 보고 추가하세요.</p>}
-      <ol className="arv-items">
-        {items.map((it, i) => (
-          <li key={i} className="arv-item">
-            <div className="arv-item-main">
-              <span className="num xsmall muted arv-no">{i + 1}</span>
-              <input className="input input-sm arv-name" value={it.name ?? ""} placeholder="서류 이름" aria-label={`${i + 1}번 서류 이름`} onChange={(e) => set(i, { name: e.target.value })} />
-              <Choice label="단계" value={it.stage} options={STAGES} onChange={(v) => set(i, { stage: v })} />
-              <Choice label="필수 여부" value={it.requirement_type} options={REQUIREMENTS} onChange={(v) => set(i, { requirement_type: v })} />
-              <Choice label="제출처" value={it.submit_to ?? "CONTRACT_DEPT"} options={SUBMIT_TO} onChange={(v) => set(i, { submit_to: v })} />
-              <span className="arv-tools">
-                <button type="button" className="btn btn-ghost btn-sm" disabled={i === 0} onClick={() => move(i, -1)} aria-label="위로">↑</button>
-                <button type="button" className="btn btn-ghost btn-sm" disabled={i === items.length - 1} onClick={() => move(i, 1)} aria-label="아래로">↓</button>
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => onChange(items.filter((_, j) => j !== i))} aria-label={`${i + 1}번 서류 삭제`}>삭제</button>
-              </span>
-            </div>
-            <div className="arv-item-sub">
-              <input className="input input-sm" value={it.condition_note ?? ""} placeholder="조건 (해당 시 서류)" onChange={(e) => set(i, { condition_note: e.target.value })} aria-label="조건" />
-              <input className="input input-sm" value={it.validity_note ?? ""} placeholder="유효기간" onChange={(e) => set(i, { validity_note: e.target.value })} aria-label="유효기간" />
-              <input className="input input-sm" value={it.alternative_group ?? ""} placeholder="택1 묶음 이름" onChange={(e) => set(i, { alternative_group: e.target.value })} aria-label="택1 묶음" />
-            </div>
-            {it.source_quote && <p className="xsmall muted arv-quote">원문: {it.source_quote}</p>}
-          </li>
-        ))}
-      </ol>
+      {importOpen && <ImportPanel sources={sources} title={title} onPick={load} onClose={() => setImportOpen(false)} />}
+      <datalist id="arv-doc-names">
+        {[...names.keys()].map((n) => <option key={n} value={n} />)}
+      </datalist>
+      {stageIds.map((stage) => {
+        const rows = items.map((it, i) => [i, it]).filter(([, it]) => it.stage === stage);
+        return (
+          <section key={stage} className="arv-stage" aria-label={STAGES[stage]}>
+            <h4 className="arv-stage-title">{STAGES[stage]} <span className="muted xsmall num">{rows.length}개</span></h4>
+            <ol className="arv-items">
+              {rows.map(([i, it], k) => (
+                <DocRow
+                  key={i}
+                  it={it}
+                  first={k === 0}
+                  last={k === rows.length - 1}
+                  onSet={(patch) => set(i, patch)}
+                  onPick={(name) => {
+                    const known = names.get(name);
+                    set(i, known ? { name, requirement_type: known.requirement_type, submit_to: known.submit_to } : { name });
+                  }}
+                  onMove={(d) => move(i, d)}
+                  onRemove={() => onChange(items.filter((_, j) => j !== i))}
+                />
+              ))}
+            </ol>
+            <AddDoc stage={stage} names={names} onAdd={(name) => add(stage, name)} />
+          </section>
+        );
+      })}
     </>
+  );
+}
+
+/** 서류 한 줄: 이름(사전에서 고르면 필수 여부·제출처 자동), 필수 여부, 제출처, 단계 옮기기, 조건·유효기간·택1(필요할 때만 펼침) */
+function DocRow({ it, first, last, onSet, onPick, onMove, onRemove }) {
+  const hasMore = Boolean(it.condition_note || it.validity_note || it.alternative_group);
+  const [more, setMore] = useState(hasMore);
+  // 이름 칸에 들어갈 때의 이름. 나올 때 이름이 실제로 바뀐 경우에만 필수 여부·제출처를 자동으로 채운다
+  // (이름은 그대로인데 칸만 눌렀다 나오면, 직접 고친 드롭다운 값을 덮어쓰지 않게)
+  const nameAtFocus = useRef(it.name ?? "");
+  return (
+    <li className="arv-item">
+      <div className="arv-item-main">
+        <input
+          className="input input-sm arv-name"
+          list="arv-doc-names"
+          value={it.name ?? ""}
+          placeholder="서류 이름"
+          aria-label="서류 이름"
+          onFocus={(e) => { nameAtFocus.current = e.target.value.trim(); }}
+          onChange={(e) => onSet({ name: e.target.value })}
+          onBlur={(e) => {
+            const name = e.target.value.trim();
+            if (name !== nameAtFocus.current) onPick(name);
+          }}
+        />
+        <Choice label="필수 여부" value={it.requirement_type} options={REQUIREMENTS} onChange={(v) => onSet({ requirement_type: v })} />
+        <Choice label="제출처" value={it.submit_to ?? "CONTRACT_DEPT"} options={SUBMIT_TO} onChange={(v) => onSet({ submit_to: v })} />
+        <Choice label="단계 옮기기" value={it.stage} options={STAGES} onChange={(v) => onSet({ stage: v })} />
+        <span className="arv-tools">
+          <button type="button" className={`btn btn-ghost btn-sm${more ? " on" : ""}`} onClick={() => setMore((m) => !m)} aria-expanded={more}>조건</button>
+          <button type="button" className="btn btn-ghost btn-sm" disabled={first} onClick={() => onMove(-1)} aria-label="위로">↑</button>
+          <button type="button" className="btn btn-ghost btn-sm" disabled={last} onClick={() => onMove(1)} aria-label="아래로">↓</button>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onRemove} aria-label={`${it.name || "서류"} 삭제`}>삭제</button>
+        </span>
+      </div>
+      {more && (
+        <div className="arv-item-sub">
+          <input className="input input-sm" value={it.condition_note ?? ""} placeholder="조건 (해당 시 서류)" onChange={(e) => onSet({ condition_note: e.target.value })} aria-label="조건" />
+          <input className="input input-sm" value={it.validity_note ?? ""} placeholder="유효기간" onChange={(e) => onSet({ validity_note: e.target.value })} aria-label="유효기간" />
+          <input className="input input-sm" value={it.alternative_group ?? ""} placeholder="택1 묶음 이름 (같은 이름끼리 하나만 내면 됨)" onChange={(e) => onSet({ alternative_group: e.target.value })} aria-label="택1 묶음" />
+        </div>
+      )}
+      {it.source_quote && <p className="xsmall muted arv-quote">원문: {it.source_quote}</p>}
+    </li>
+  );
+}
+
+/** 단계 칸 맨 아래 추가 줄: 이름을 입력하거나 목록에서 고르고 Enter */
+function AddDoc({ stage, names, onAdd }) {
+  const [name, setName] = useState("");
+  const known = names.get(name.trim());
+  const submit = () => {
+    if (!name.trim()) return;
+    onAdd(name);
+    setName("");
+  };
+  return (
+    <div className="arv-add">
+      <input
+        className="input input-sm arv-name"
+        list="arv-doc-names"
+        value={name}
+        placeholder="+ 서류 이름 입력 또는 목록에서 고르기"
+        aria-label={`${STAGES[stage]}에 서류 추가`}
+        onChange={(e) => setName(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            submit();
+          }
+        }}
+      />
+      <button type="button" className="btn btn-sm" onClick={submit} disabled={!name.trim()}>추가</button>
+      {known && <span className="xsmall muted">다른 공고 {known.count}곳에서 {REQUIREMENTS[known.requirement_type]}</span>}
+    </div>
+  );
+}
+
+/** 비슷한 공고 고르기: 공고명 낱말이 많이 겹치는 순. 검색어로 좁힐 수 있다 */
+function ImportPanel({ sources, title, onPick, onClose }) {
+  const [q, setQ] = useState("");
+  const mine = words(title);
+  const list = useMemo(() => {
+    const key = q.trim();
+    return sources
+      .filter((n) => !key || n.title.includes(key) || n.id.includes(key))
+      .map((n) => ({ n, score: [...words(n.title)].filter((w) => mine.has(w)).length }))
+      .sort((a, b) => b.score - a.score || b.n.requiredDocs.length - a.n.requiredDocs.length)
+      .slice(0, 8);
+  }, [sources, q, title]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <div className="arv-import">
+      <div className="arv-import-head">
+        <input className="input input-sm" value={q} onChange={(e) => setQ(e.target.value)} placeholder="공고명·공고번호로 찾기 (비우면 비슷한 공고 순)" aria-label="불러올 공고 찾기" />
+        <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>닫기</button>
+      </div>
+      {list.length ? (
+        <ul>
+          {list.map(({ n }) => (
+            <li key={n.id}>
+              <span className="arv-import-title">
+                <strong>{n.title}</strong>
+                <span className="xsmall muted num">{n.id} · {n.type === "SERVICE" ? "용역" : "공사"} · 서류 {n.requiredDocs.length}개{n.requiredDocsBand ? ` · ${n.requiredDocsBand}` : ""}</span>
+              </span>
+              <button type="button" className="btn btn-sm" onClick={() => onPick(n)}>불러오기</button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="small muted">서류 목록이 있는 공고가 없습니다.</p>
+      )}
+    </div>
   );
 }
 
