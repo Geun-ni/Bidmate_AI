@@ -146,6 +146,9 @@ export function toNotice(row, detail, now = new Date()) {
     // 제출서류 추출 결과 (#61). status: null(분석 전) · PENDING · DONE · FAILED
     requiredDocs: (d.required_documents?.items ?? []).map(toRequiredDoc),
     requiredDocsStatus: d.required_documents?.status ?? null,
+    requiredDocsBand: d.required_documents?.band ?? null, // 추정가격 구간마다 목록이 다를 때 구간 이름
+    requiredDocsNote: d.required_documents?.note ?? null, // 목록 참고 문구
+    requiredDocsUnderReview: Boolean(d.required_documents?.under_review), // 규칙으로 못 만들어 관리자가 검토 중
   };
 }
 
@@ -165,6 +168,8 @@ function toRequiredDoc(i) {
     validity: i.validity_note ?? null,
     source: quote ? (i.source_location ? `${quote}\n(${i.source_location})` : quote) : null,
     sourceAttachmentId: i.source_attachment_id ?? null,
+    // VERIFIED: 공종별 기준 목록에서 나온 서류(원문 문장 없음), 그 밖(REVIEW): 원문에서 찾은 서류라 원문과 같이 확인
+    fromList: i.verification_status === "VERIFIED",
     needsCheck: i.verification_status !== "VERIFIED",
     by: i.updated_by ?? null,
   };

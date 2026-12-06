@@ -303,9 +303,11 @@ export function AppStateProvider({ children }) {
     setUser(r.user);
     return r.user;
   }, []);
+  /** 회원가입: 계정만 만들고 로그인 상태로 두지 않는다 (가입한 이메일로 다시 로그인, #89).
+   *  서버는 가입하면서 로그인 쿠키를 주므로 바로 로그아웃해 쿠키를 지운다 */
   const signUp = useCallback(async (body) => {
     const r = await api.signup(body);
-    setUser(r.user);
+    await api.logout().catch(() => {});
     return r.user;
   }, []);
   /** 자동 로그인 (테스트 모드 시작) */

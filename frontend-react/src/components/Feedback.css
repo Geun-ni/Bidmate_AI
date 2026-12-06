@@ -37,6 +37,10 @@
 .fb-thumb.on { border-color: var(--ink); background: var(--surface-2); }
 .fb-why { display: flex; gap: 6px; flex: 1 1 260px; }
 .fb-why .input { height: 32px; font-size: .84rem; }
+.fb-why:has(.fb-reasons) { flex-wrap: wrap; flex-basis: 100%; }
+.fb-reasons { display: flex; flex-wrap: wrap; gap: 4px; flex-basis: 100%; }
+.fb-reason { height: 28px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: var(--pill); background: var(--surface); color: var(--text-2); font: inherit; font-size: .78rem; cursor: pointer; }
+.fb-reason.on { border-color: var(--ink); background: var(--ink); color: var(--ink-text); }
 .fb-err { color: var(--danger, #c33); flex-basis: 100%; }
 
 /* C. 설문 */

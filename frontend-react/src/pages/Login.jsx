@@ -17,6 +17,7 @@ export default function Login() {
   const from = location.state?.from ?? "/";
   const expired = location.state?.expired === true; // 로그인이 풀려서 온 경우 (AppState.sessionLost)
   const resetDone = location.state?.reset === true; // 비밀번호를 바꾸고 온 경우 (PasswordReset)
+  const [signedUp, setSignedUp] = useState(false); // 방금 가입을 마친 경우 → 로그인 탭으로
   const [mode, setMode] = useState("login"); // login | signup
   // 아이디 저장: 이메일만 이 브라우저에 둔다 (비밀번호는 저장하지 않음)
   const [savedEmail] = useState(() => storage.load(SAVED_EMAIL, ""));
@@ -49,10 +50,15 @@ export default function Login() {
         if (saveId) storage.save(SAVED_EMAIL, form.email.trim());
         else storage.remove(SAVED_EMAIL);
       } else {
-        await signUp({ email: form.email, password: form.password, display_name: form.displayName || undefined, remember, code: form.code });
+        await signUp({ email: form.email, password: form.password, display_name: form.displayName || undefined, code: form.code });
+        // 가입 완료 → 로그인 탭에서 가입한 이메일로 로그인 (로그인 후 업체정보 화면으로)
+        submitted.current = false;
+        setSignedUp(true);
+        setMode("login");
+        setForm((f) => ({ ...f, password: "", password2: "", code: "" }));
+        return;
       }
-      // 새로 가입하면 업체정보 화면으로 (업체 등록 또는 합류)
-      navigate(mode === "signup" ? "/company" : from, { replace: true });
+      navigate(signedUp ? "/company" : from, { replace: true });
     } catch (err) {
       submitted.current = false;
       setError(err.message);
@@ -64,6 +70,7 @@ export default function Login() {
   const switchMode = (next) => {
     setMode(next);
     setError("");
+    setSignedUp(false);
   };
 
   return (
@@ -73,6 +80,9 @@ export default function Login() {
         <p className="page-sub">로그인하면 업체정보·관심공고·점수 계산 결과를 저장할 수 있습니다.</p>
       </div>
 
+      {signedUp && (
+        <NoticeBox tone="info">가입이 완료되었습니다. 가입한 이메일과 비밀번호로 로그인하세요.</NoticeBox>
+      )}
       {resetDone && (
         <NoticeBox tone="info">비밀번호를 바꿨습니다. 새 비밀번호로 로그인하세요.</NoticeBox>
       )}
@@ -119,12 +129,14 @@ export default function Login() {
               <input type="checkbox" checked={saveId} onChange={(e) => setSaveId(e.target.checked)} /> 아이디 저장
             </label>
           )}
-          <label className="auth-check">
-            <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} /> 로그인 유지
-          </label>
+          {mode === "login" && (
+            <label className="auth-check">
+              <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} /> 로그인 유지
+            </label>
+          )}
           {mode === "login" && <Link to="/password-reset" state={{ email: form.email }} className="auth-find small">비밀번호 찾기</Link>}
         </div>
-        {remember && (
+        {mode === "login" && remember && (
           <p className="auth-remember-note small">
             개인정보 보호를 위해 본인 소유의 기기에서만 이용해 주세요. PC방, 도서관 등 여러 사람이 함께 사용하는 공용 기기에서 이 기능을 사용하면 타인에게 계정이 노출될 위험이 있습니다.
           </p>

@@ -669,6 +669,7 @@ export default function ScoreTab({ notice }) {
           </div>
           {results.get(node.key)?.note && <p className="xsmall rule-note">{results.get(node.key).note}</p>}
           <RuleBody node={node} get={get} set={set} results={results} />
+          <RuleReaction node={node} notice={notice} />
         </section>
       ))}
 
@@ -681,6 +682,25 @@ export default function ScoreTab({ notice }) {
         />
       </section>
     </div>
+  );
+}
+
+/** 평가 항목 👎 사유 (#67) */
+const RULE_REASONS = ["배점 틀림", "산식 틀림", "반올림 틀림", "항목 누락"];
+
+/** 배점 항목마다 👍👎 (로그인한 사용자만 보임). ref_id 는 배점 행 id */
+function RuleReaction({ node, notice }) {
+  return (
+    <FeedbackReaction
+      compact
+      target="rules"
+      refId={node.id ?? `${notice.id}:${node.key}`}
+      noticeId={notice.id}
+      question={`${node.name} 배점·산식이 기준서와 맞나요?`}
+      reasons={RULE_REASONS}
+      label="이 배점이 맞나요?"
+      extra={{ name: node.name, key: node.key, max_score: node.max_score ?? null }}
+    />
   );
 }
 
@@ -724,6 +744,7 @@ function PriceSection({ node, notice, get, set, item }) {
           출처: {node.source_file}
         </p>
       </details>
+      <RuleReaction node={node} notice={notice} />
     </section>
   );
 }
@@ -735,7 +756,7 @@ function NoRules({ notice, ev, user, company, testMode }) {
   const [error, setError] = useState("");
   const up = ev.uploaded;
   // 수집한 기준서가 있는데 배점표 모양 때문에 못 읽은 경우, 같은 파일을 또 올려도 같은 이유로 못 읽는다.
-  // 이때는 올리기 칸을 숨기고 AI 분석을 기다린다. (이미 올린 파일이 있으면 지울 수 있게 칸을 둔다)
+  // 이때는 올리기 칸을 숨기고 관리자 검토(배점 등록)를 기다린다. (이미 올린 파일이 있으면 지울 수 있게 칸을 둔다)
   const hasCollected = notice.attachments.some((f) => f.ok && f.kind === "적격심사기준");
   const uploadNeeded = !(hasCollected && /AI 분석 대기/.test(ev.evaluation.reason ?? "")) || Boolean(up);
 

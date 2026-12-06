@@ -195,11 +195,7 @@ export default function CompanyForm() {
           <h1 className="page-title">업체정보</h1>
           <p className="page-sub">업체를 등록하거나 합류하면, 업체의 면허·자격·지역으로 참가할 수 있는 공고를 골라 드립니다.</p>
         </div>
-        {pending.map((r) => (
-          <NoticeBox key={r.company_id} tone="warn" icon="!">
-            <strong>{r.company_name}</strong> 합류 요청이 승인 대기 중입니다. 업체 소유자가 승인하면 업체정보를 함께 쓸 수 있습니다.
-          </NoticeBox>
-        ))}
+        <PendingRequests requests={pending} onChanged={() => refreshCompany()} />
         {start === "join" ? (
           <JoinCompany onBack={() => setStart(null)} onRequested={() => refreshCompany()} />
         ) : (
@@ -237,11 +233,7 @@ export default function CompanyForm() {
         </div>
       )}
 
-      {pending.map((r) => (
-        <NoticeBox key={r.company_id} tone="warn" icon="!">
-          <strong>{r.company_name}</strong> 합류 요청이 승인 대기 중입니다. 업체 소유자가 승인하면 업체정보를 함께 쓸 수 있습니다.
-        </NoticeBox>
-      ))}
+      <PendingRequests requests={pending} onChanged={() => refreshCompany()} />
 
       {!canEdit && (
         <NoticeBox tone="info">업체정보는 <strong>업체 소유자</strong>만 수정할 수 있습니다. 바꿀 내용이 있으면 소유자에게 요청하세요.</NoticeBox>
@@ -402,6 +394,10 @@ export default function CompanyForm() {
         <Link to="/" className="btn">{canEdit ? "취소" : "추천 공고로"}</Link>
         {canEdit && <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? "저장 중…" : "저장하고 추천 공고 보기"}</button>}
       </div>
+
+      {company && !testMode && (myRole === "OWNER" || myRole === "MEMBER") && (
+        <CompanyExit company={company} owner={myRole === "OWNER"} onDone={() => { setStart(null); refreshCompany(null); }} />
+      )}
     </form>
   );
 }
@@ -538,5 +534,75 @@ function DuplicateNotice({ company, onRequested }) {
       </p>
       <div style={{ marginTop: 8 }}><JoinButton company={company} onRequested={onRequested} /></div>
     </NoticeBox>
+  );
+}
+
+/** 합류 요청 승인 대기 안내 + 요청 취소 */
+function PendingRequests({ requests, onChanged }) {
+  const [error, setError] = useState("");
+  const cancel = async (r) => {
+    if (!window.confirm(`${r.company_name} 합류 요청을 취소할까요?`)) return;
+    setError("");
+    try {
+      await api.leaveCompany(r.company_id);
+      onChanged();
+    } catch (e) {
+      setError(e.message);
+    }
+  };
+  return (
+    <>
+      {requests.map((r) => (
+        <NoticeBox key={r.company_id} tone="warn" icon="!">
+          <div className="pending-row">
+            <span><strong>{r.company_name}</strong> 합류 요청이 승인 대기 중입니다. 업체 소유자가 승인하면 업체정보를 함께 쓸 수 있습니다.</span>
+            <button type="button" className="btn btn-sm" onClick={() => cancel(r)}>요청 취소</button>
+          </div>
+        </NoticeBox>
+      ))}
+      {error && <NoticeBox tone="danger" icon="!">{error}</NoticeBox>}
+    </>
+  );
+}
+
+/** 소유자: 업체 삭제 (되돌릴 수 없음) · 구성원: 업체 나가기 */
+function CompanyExit({ company, owner, onDone }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const run = async () => {
+    const ok = owner
+      ? window.confirm(`'${company.name}' 업체를 삭제할까요?
+
+업체정보, 면허·자격, 저장한 점수 계산 입력값이 모두 지워지고 되돌릴 수 없습니다.`)
+      : window.confirm(`'${company.name}' 업체에서 나갈까요?
+
+나가면 이 업체 정보로 공고 추천을 받을 수 없습니다. 다시 쓰려면 합류를 요청해 소유자 승인을 받아야 합니다.`);
+    if (!ok) return;
+    setBusy(true);
+    setError("");
+    try {
+      await (owner ? api.deleteCompany(company.id) : api.leaveCompany(company.id));
+      onDone();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="card card-pad form-section company-exit" aria-labelledby="sec-exit">
+      <h2 id="sec-exit" className="card-title">{owner ? "업체 삭제" : "업체 나가기"}</h2>
+      <p className="small muted">
+        {owner
+          ? "업체와 업체 데이터(면허·자격·점수 계산 입력값)가 모두 지워지고 되돌릴 수 없습니다. 승인된 다른 구성원이 있으면 삭제할 수 없으니, 먼저 소유자를 넘기거나 구성원이 나가야 합니다."
+          : "이 업체에서 나갑니다. 소유자는 나갈 수 없으니 소유자라면 먼저 소유자를 넘기세요."}
+      </p>
+      {error && <NoticeBox tone="danger" icon="!">{error}</NoticeBox>}
+      <div>
+        <button type="button" className="btn btn-sm btn-danger" onClick={run} disabled={busy}>
+          {busy ? "처리 중…" : owner ? "업체 삭제" : "업체 나가기"}
+        </button>
+      </div>
+    </section>
   );
 }

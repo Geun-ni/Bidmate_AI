@@ -58,3 +58,12 @@
 @media (max-width: 680px) { .start-grid { grid-template-columns: 1fr; } }
 .join-found { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 12px 14px; margin-top: 12px; border: 1px solid var(--border); border-radius: 10px; }
 .join-found p { margin: 0; line-height: 1.6; }
+
+/* 합류 요청 대기 + 요청 취소 */
+.pending-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.pending-row > span { flex: 1 1 260px; }
+
+/* 업체 삭제·나가기 (되돌릴 수 없는 동작) */
+.company-exit { border-color: color-mix(in srgb, var(--danger) 35%, var(--border)); }
+.btn-danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); }
+.btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 10%, transparent); }
