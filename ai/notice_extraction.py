@@ -12,6 +12,7 @@ from ai import llm_documents, llm_evaluation
 from backend import document_rules as rule_documents
 from ai.document_staging import ITEM_FIELDS, digest
 from ai.env import load_env
+from ai.llm_documents import load_sources
 from ai.llm_usage import event
 from backend.db.init_db import DEFAULT_DB_PATH, init_db
 
@@ -20,14 +21,6 @@ MULTIPLE = re.compile(r"또는|및|[;,·]|등(?:\s|$)")  # the name lists more t
 CONDITION = re.compile(r"제외|생략|면제|갈음|경우|해당|필요\s*시|예시|별도")
 SINGLE_DOC = re.compile(r"자기평가\s*및\s*심사표")  # "및" inside one document's name
 DOC_FIELDS = (*ITEM_FIELDS, "source_quote", "source_sha256", "updated_by")
-
-
-def load_sources(db, notice):
-    return [dict(row) for row in db.execute("""
-        SELECT a.id AS attachment_id,a.filename,a.doc_kind,a.sha256,c.read_status,c.text AS content
-        FROM bid_attachment a LEFT JOIN bid_document_content c ON c.attachment_id=a.id
-        WHERE a.notice_no=? ORDER BY a.id
-    """, (notice,))]
 
 
 def document_version(sources):
