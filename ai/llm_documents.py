@@ -13,7 +13,7 @@ from urllib.request import Request, urlopen
 
 from ai.document_staging import digest, insert_item, open_database
 from ai.env import load_env
-from ai.rule_documents import extract_notice as extract_rule_candidates
+from backend.document_rules import extract_notice as extract_rule_candidates
 
 
 DEFAULT_MODEL = "gpt-6-luna"

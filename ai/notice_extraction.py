@@ -8,7 +8,8 @@ import sqlite3
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 
-from ai import llm_documents, llm_evaluation, rule_documents
+from ai import llm_documents, llm_evaluation
+from backend import document_rules as rule_documents
 from ai.document_staging import ITEM_FIELDS, digest
 from ai.env import load_env
 from ai.llm_usage import event
