@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { lookupCompany } from "../api/client.js";
 import { NoticeBox } from "../components/ui.jsx";
 import { useAppState } from "../state/AppState.jsx";
 import * as storage from "../lib/storage.js";
@@ -10,7 +9,7 @@ import "./CompanyForm.css";
 
 const SAVED_EMAIL = "savedEmail";
 
-/** 로그인·회원가입 (이메일·비밀번호, 세션 쿠키). 가입할 때 사업자번호로 기존 업체 합류를 요청할 수 있다. */
+/** 로그인·회원가입 (이메일·비밀번호, 세션 쿠키). 가입은 계정만 만들고, 업체 등록·합류는 업체정보 화면에서 한다. */
 export default function Login() {
   const { user, signIn, signUp } = useAppState();
   const navigate = useNavigate();
@@ -21,11 +20,9 @@ export default function Login() {
   const [mode, setMode] = useState("login"); // login | signup
   // 아이디 저장: 이메일만 이 브라우저에 둔다 (비밀번호는 저장하지 않음)
   const [savedEmail] = useState(() => storage.load(SAVED_EMAIL, ""));
-  const [form, setForm] = useState({ email: location.state?.email ?? savedEmail, password: "", password2: "", displayName: "", brn: "", code: "" });
+  const [form, setForm] = useState({ email: location.state?.email ?? savedEmail, password: "", password2: "", displayName: "", code: "" });
   const [saveId, setSaveId] = useState(Boolean(savedEmail));
   const [remember, setRemember] = useState(false); // 로그인 유지
-  const [found, setFound] = useState(null); // 사업자번호로 찾은 업체 목록
-  const [joinId, setJoinId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
@@ -35,18 +32,6 @@ export default function Login() {
   useEffect(() => {
     if (user && !submitted.current) navigate(from, { replace: true });
   }, [user, from, navigate]);
-
-  const find = async () => {
-    setError("");
-    setJoinId("");
-    try {
-      const r = await lookupCompany(form.brn);
-      setFound(r.companies);
-    } catch (e) {
-      setFound(null);
-      setError(e.message);
-    }
-  };
 
   const submit = async (e) => {
     e.preventDefault();
@@ -64,10 +49,10 @@ export default function Login() {
         if (saveId) storage.save(SAVED_EMAIL, form.email.trim());
         else storage.remove(SAVED_EMAIL);
       } else {
-        await signUp({ email: form.email, password: form.password, display_name: form.displayName || undefined, join_company_id: joinId || undefined, remember, code: form.code });
+        await signUp({ email: form.email, password: form.password, display_name: form.displayName || undefined, remember, code: form.code });
       }
-      // 업체가 없는 새 사용자는 업체정보 등록으로 보낸다
-      navigate(mode === "signup" && !joinId ? "/company" : from, { replace: true });
+      // 새로 가입하면 업체정보 화면으로 (업체 등록 또는 합류)
+      navigate(mode === "signup" ? "/company" : from, { replace: true });
     } catch (err) {
       submitted.current = false;
       setError(err.message);
@@ -146,36 +131,13 @@ export default function Login() {
         )}
       </section>
 
-      {mode === "signup" && (
-        <section className="card card-pad form-section" aria-labelledby="join-title">
-          <h2 id="join-title" className="card-title">기존 업체에 합류 (선택)</h2>
-          <p className="small muted">동료가 이미 등록한 업체가 있으면 사업자등록번호로 찾아 합류를 요청하세요. 업체 소유자가 승인하면 업체정보를 함께 씁니다. 새 업체를 등록할 거라면 비워 두세요.</p>
-          <div className="join-row">
-            <input className="input num" inputMode="numeric" placeholder="사업자등록번호 10자리" value={form.brn} onChange={(e) => set({ brn: e.target.value })} />
-            <button type="button" className="btn" onClick={find} disabled={!form.brn.trim()}>찾기</button>
-          </div>
-          {found && found.length === 0 && <p className="small muted">이 번호로 등록된 업체가 없습니다.</p>}
-          {found && found.length > 0 && (
-            <div className="option-list">
-              {found.map((c) => (
-                <label key={c.company_id} className={`option${joinId === c.company_id ? " on" : ""}`}>
-                  <input type="radio" name="join" checked={joinId === c.company_id} onChange={() => setJoinId(c.company_id)} onClick={() => joinId === c.company_id && setJoinId("")} />
-                  <span>{c.company_name}</span>
-                  <span className="muted small">{c.area_limit_name} · {c.region_name}</span>
-                </label>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
-
       {error && <NoticeBox tone="danger" icon="!">{error}</NoticeBox>}
 
       <div className="form-actions">
         <Link to="/" className="btn">취소</Link>
         <span className="spacer" />
         <button type="submit" className="btn btn-primary" disabled={busy || !form.email || !form.password}>
-          {busy ? "처리 중…" : mode === "login" ? "로그인" : joinId ? "가입하고 합류 요청" : "가입하기"}
+          {busy ? "처리 중…" : mode === "login" ? "로그인" : "가입하기"}
         </button>
       </div>
       <TestLoginButton to={from} />

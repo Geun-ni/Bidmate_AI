@@ -166,8 +166,7 @@ export function AppStateProvider({ children }) {
     };
   }, [testMode, sessionLost]);
 
-  /* 공고 목록: 로그인한 사용자만 받는다. 로그인하지 않으면 공고 데이터를 부르지 않는다 */
-  const signedIn = Boolean(user);
+  /* 공고 목록: SRM 공개 정보라 로그인하지 않아도 받는다 (판정·맞춤 필터는 업체가 있을 때만) */
   const reload = useCallback(() => {
     let alive = true;
     setLoading(true);
@@ -185,17 +184,12 @@ export function AppStateProvider({ children }) {
       alive = false;
     };
   }, []);
+  // 로그인 상태가 정해지거나 바뀌면 다시 받는다 (서버가 로그인 전 요청을 막으면 로그인 뒤에 받아야 하므로)
+  const signedIn = user === undefined ? undefined : Boolean(user);
   useEffect(() => {
-    if (user === undefined) return undefined; // 로그인 확인 중
-    if (signedIn) return reload();
-    // 로그아웃: 받아 둔 공고를 비운다
-    setBaseNotices([]);
-    setClosedNotices(null);
-    closedRequested.current = false;
-    setLastRun(null);
-    setLoading(false);
-    return undefined;
-  }, [signedIn, user === undefined, reload]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (signedIn === undefined) return undefined; // 로그인 확인 중
+    return reload();
+  }, [signedIn, reload]);
 
   /* 업체 */
   // 고른 업체 ID는 ref로도 들고 있어, 바꿔도 refreshCompany가 새로 만들어지지 않게 한다
@@ -340,14 +334,16 @@ export function AppStateProvider({ children }) {
   /** 서류 상태 (FUNC-025): ready 준비 / todo 미준비 / na 해당 없음 / check 확인 필요. */
   const docStatuses = useCallback((noticeId) => checklists[noticeId] ?? {}, [checklists]);
   const setDocStatus = useCallback(
-    (noticeId, docName, status) =>
-      setChecklists((all) => {
+    (noticeId, docName, status) => {
+      if (!user) return requireLogin(); // 서류 준비 상태는 계정별로 저장한다
+      return setChecklists((all) => {
         const current = { ...(all[noticeId] ?? {}) };
         if (status === "todo") delete current[docName];
         else current[docName] = status;
         return { ...all, [noticeId]: current };
-      }),
-    [setChecklists],
+      });
+    },
+    [setChecklists, user, requireLogin],
   );
 
   /* 업체 기준 판정을 붙인 공고 */
