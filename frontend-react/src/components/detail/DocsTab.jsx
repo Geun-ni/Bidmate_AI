@@ -99,7 +99,6 @@ export default function DocsTab({ notice }) {
   const readyCount = required.filter((u) => u.some((d) => statusOf(d) === "ready")).length;
   const checkCount = docs.filter((d) => statusOf(d) === "check").length;
   const pct = required.length ? Math.round((readyCount / required.length) * 100) : 0;
-  const unverified = docs.filter((d) => d.needsCheck).length;
   // 제출처는 서류마다 다를 때만 보여 준다 (모두 계약부서면 줄마다 같은 말이 반복된다)
   const showSubmitTo = new Set(docs.map((d) => d.submitTo)).size > 1;
 
@@ -122,7 +121,11 @@ export default function DocsTab({ notice }) {
           <div className="doc-title">
             <span className="doc-name">{d.name}</span>
             <span className={`badge ${req.cls}`}>{req.label}</span>
-            {d.fromList && <span className="doc-from" title="한전 공종별 기준 제출서류 목록에서 가져온 서류입니다">기준 목록</span>}
+            {d.fromList ? (
+              <span className="doc-from" title="한전 공종별 기준 제출서류 목록에서 가져온 서류입니다">기준 목록</span>
+            ) : (
+              <span className="doc-from doc-from-raw" title="공고 원문에서 자동으로 찾은 서류라 빠지거나 잘못 잡혔을 수 있습니다. 원문 근거를 같이 확인하세요.">원문에서 찾음</span>
+            )}
           </div>
           <StatusPicker name={d.name} value={st} onChange={(v) => setDocStatus(notice.id, d.name, v)} />
         </div>
@@ -173,11 +176,8 @@ export default function DocsTab({ notice }) {
         </p>
       </section>
 
-      {(notice.requiredDocsStatus === "PENDING" || unverified > 0) && (
-        <NoticeBox tone="warn" icon="!">
-          {notice.requiredDocsStatus === "PENDING" && "분석이 끝나지 않아 목록이 더 채워질 수 있습니다. "}
-          {unverified > 0 && <>공고 원문에서 찾은 서류 {unverified}개는 <strong>빠지거나 잘못 잡혔을 수 있습니다.</strong> 각 서류의 &lsquo;원문 근거&rsquo;를 눌러 같이 확인하세요.</>}
-        </NoticeBox>
+      {notice.requiredDocsStatus === "PENDING" && (
+        <NoticeBox tone="warn" icon="!">분석이 끝나지 않아 목록이 더 채워질 수 있습니다.</NoticeBox>
       )}
 
       {criteriaMissing && (

@@ -39,6 +39,25 @@
 select.input-sm { padding-right: 4px; }
 .arv-actions { position: sticky; bottom: 0; padding: 10px 150px 10px 0; background: var(--bg); } /* 오른쪽 아래 AI 질문 버튼에 가리지 않게 */
 
+/* 제출서류: 단계별 칸, 추가 줄, 비슷한 공고 불러오기 */
+.arv-stage { padding: 12px 0 14px; border-top: 1px solid var(--border); }
+.arv-stage:first-of-type { border-top: 0; }
+.arv-stage-title { font-size: .9rem; font-weight: 750; }
+.arv-stage .arv-items { margin-top: 4px; }
+.arv-stage .arv-item { padding-left: 0; }
+.arv-add { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.arv-add > .input { width: auto; }
+.arv-add > .arv-name { flex: 1 1 260px; }
+.arv-tools .btn.on { background: var(--surface-2); }
+.arv-import { margin: 4px 0 12px; padding: 12px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface-2); }
+.arv-import-head { display: flex; gap: 6px; }
+.arv-import-head .input { flex: 1; }
+.arv-import ul { display: grid; gap: 2px; margin-top: 8px; }
+.arv-import li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 6px; border-bottom: 1px solid var(--border); }
+.arv-import li:last-child { border-bottom: 0; }
+.arv-import-title { display: grid; gap: 2px; min-width: 0; }
+.arv-import-title strong { font-size: .86rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 @media (max-width: 860px) {
   .arv-actions { padding-right: 0; padding-bottom: 76px; }
   .arv-cols { grid-template-columns: 1fr; }

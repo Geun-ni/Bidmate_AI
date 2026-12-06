@@ -109,6 +109,10 @@ export const searchNotices = (q, includeClosed = false) =>
   get(`/api/notices?q=${enc(q)}${includeClosed ? "&include_closed=1" : ""}`);
 
 export const fetchEvaluation = (no) => get(`/api/notices/${enc(no)}/evaluation`);
+/** AI 브리핑: 저장된 요약만 (LLM 안 부름) → {status: ready|missing|generating|unavailable, briefing} */
+export const fetchBriefing = (no) => get(`/api/notices/${enc(no)}/briefing`);
+/** AI 브리핑 만들기 (로그인 필요). 만드는 중이면 202 generating, 하루 한도 429 */
+export const createBriefing = (no) => request("POST", `/api/notices/${enc(no)}/briefing`);
 export const fetchNoticeSchedule = (no) => get(`/api/notices/${enc(no)}/schedule`);
 export const calculateScore = (no, inputs, companyId) =>
   request("POST", `/api/notices/${enc(no)}/score`, { inputs, company_id: companyId || undefined });

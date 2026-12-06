@@ -7,6 +7,7 @@ import { useAppState } from "../../state/AppState.jsx";
 import { Disclaimer, EmptyState, JudgmentBadge, NoticeBox, Source, Term } from "../ui.jsx";
 import Attachments, { CriteriaFiles, criteriaHint } from "./Attachments.jsx";
 import { FeedbackReaction } from "../Feedback.jsx";
+import Briefing from "./Briefing.jsx";
 
 export default function SummaryTab({ notice }) {
   const { company, testMode } = useAppState();
@@ -15,14 +16,13 @@ export default function SummaryTab({ notice }) {
 
   return (
     <>
+      <Briefing notice={notice} />
+
       <section className="card card-pad" aria-labelledby="sum-judge" data-reveal>
         <h2 id="sum-judge" className="section-title">
           SRM 투찰제한 <Term>1차 판정</Term>
           {judgment.overall && <JudgmentBadge status={judgment.overall} />}
         </h2>
-        <p className="section-desc">
-          {company ? "SRM에 등록된 조건과 우리 업체 정보를 코드로 비교했습니다." : "SRM에 등록된 조건입니다. 업체정보를 등록하면 우리 업체와 비교해 판정합니다."}
-        </p>
         {!company && (
           <p className="small" style={{ marginBottom: 10 }}>
             <Link to="/company" className="btn btn-sm btn-primary">업체정보 등록하고 비교하기</Link>
@@ -62,6 +62,7 @@ export default function SummaryTab({ notice }) {
             </tbody>
           </table>
         </div>
+        {!company && <p className="xsmall muted sum-foot">SRM에 등록된 조건입니다. 업체정보를 등록하면 우리 업체와 비교해 판정합니다.</p>}
         <div style={{ marginTop: 12 }}>
           <Disclaimer>SRM 자동심사를 충족해도 최종 참가 자격을 보장하지 않습니다. 공고문의 추가 조건(실적·대기업 제한·공동수급 등)과 담당자 확인이 우선합니다.</Disclaimer>
         </div>
@@ -72,8 +73,8 @@ export default function SummaryTab({ notice }) {
 
       <section className="card card-pad" aria-labelledby="sum-extra" data-reveal>
         <h2 id="sum-extra" className="section-title">공고문 추가 참가 조건</h2>
-        <p className="section-desc">SRM 코드로 확인할 수 없는 실적·대기업 제한·공동수급 같은 조건입니다.</p>
         <Participation notice={notice} />
+        <p className="xsmall muted sum-foot">SRM 코드로 확인할 수 없는 실적·대기업 제한·공동수급 같은 조건입니다.</p>
       </section>
 
       <section className="card card-pad" aria-labelledby="sum-criteria" data-reveal>

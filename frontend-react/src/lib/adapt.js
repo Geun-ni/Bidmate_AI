@@ -170,7 +170,6 @@ function toRequiredDoc(i) {
     sourceAttachmentId: i.source_attachment_id ?? null,
     // VERIFIED: 공종별 기준 목록에서 나온 서류(원문 문장 없음), 그 밖(REVIEW): 원문에서 찾은 서류라 원문과 같이 확인
     fromList: i.verification_status === "VERIFIED",
-    needsCheck: i.verification_status !== "VERIFIED",
     by: i.updated_by ?? null,
   };
 }
@@ -258,7 +257,6 @@ export function toCompany(c) {
     bizNo: c.business_registration_no ?? "",
     representative: c.representative_name ?? "",
     openingDate: c.opening_date ?? "",
-    ntsVerified: Boolean(c.nts_verified_at),
     address: c.head_office_address ?? "",
     areaLimit: c.area_limit,
     areaName: c.region?.area_limit_name ?? c.area_limit,

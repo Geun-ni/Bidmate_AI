@@ -1,6 +1,8 @@
 .company-form { display: grid; gap: 16px; max-width: 860px; margin-inline: auto; }
 .form-section { display: grid; gap: 14px; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 16px; }
+/* 옆 칸에 안내 문구가 있어 높이가 달라도 입력칸 줄을 맞춘다 (늘어난 높이가 제목과 입력칸 사이로 들어가지 않게) */
+.form-grid > .field { align-content: start; }
 .span-2 { grid-column: 1 / -1; }
 
 .license-search { position: relative; }

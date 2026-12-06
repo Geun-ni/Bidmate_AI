@@ -9,7 +9,7 @@
 .dh-top { display: flex; justify-content: space-between; gap: 8px; }
 .nc-badges { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .dh-title { font-size: clamp(1.5rem, 3.4vw, 2.1rem); letter-spacing: -.04em; line-height: 1.25; font-weight: 800; }
-.dh-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px 16px; padding: 12px 0; border-block: 1px solid var(--border); }
+.dh-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 32px; padding: 14px 0; border-block: 1px solid var(--border); } /* 추정가격·기초금액·A값을 3칸에 고르게 */
 .dh-facts dt { font-size: .76rem; color: var(--text-3); }
 .dh-facts dd { font-size: .9rem; font-weight: 650; }
 .dh-facts dd .muted { display: block; font-weight: 500; }
