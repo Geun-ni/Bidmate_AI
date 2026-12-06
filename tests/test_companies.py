@@ -179,11 +179,14 @@ class CompanyTest(unittest.TestCase):
         self.assertEqual(companies_api.leave_company(self.db, cid, self.other)["join_requests"], [])  # 요청 취소
         companies_api.request_join(self.db, cid, self.other)
         companies_api.set_member_status(self.db, cid, other_id, "ACTIVE", self.user)
-        with self.assertRaises(companies_api.InputError):  # 구성원이 있으면 소유자는 넘긴 뒤에
+        with self.assertRaises(companies_api.InputError):  # 소유자는 나가기 불가
             companies_api.leave_company(self.db, cid, self.user)
+        self.assertIsNone(companies_api.delete_company(self.db, cid, self.other))  # 구성원은 삭제 불가
+        with self.assertRaises(companies_api.InputError):  # 구성원이 있으면 삭제 불가
+            companies_api.delete_company(self.db, cid, self.user)
         self.assertEqual(companies_api.leave_company(self.db, cid, self.other)["companies"], [])  # 구성원 나가기
         companies_api.save_evaluation(self.db, cid, "E012608220", {"bid_price": 1}, self.user)
-        self.assertEqual(companies_api.leave_company(self.db, cid, self.user)["companies"], [])  # 혼자 남은 소유자
+        self.assertEqual(companies_api.delete_company(self.db, cid, self.user)["companies"], [])  # 혼자면 삭제
         for table in ("company", "company_user", "company_license", "company_evaluation_draft"):
             self.assertEqual(self.db.execute(f"SELECT count(*) FROM {table} WHERE company_id=?", (cid,)).fetchone()[0],
                              0, table)

@@ -190,21 +190,30 @@ def request_join(db, company_id, user):
 
 
 def leave_company(db, company_id, user):
-    """업체 나가기 (합류 요청 취소 포함). 소유자는 다른 승인된 구성원이 있으면 먼저 넘겨야 하고,
-    혼자 남은 소유자가 나가면 업체와 업체 데이터(면허·점수 초안 등)가 모두 지워진다"""
+    """구성원 나가기 (합류 요청 취소 포함). 소유자는 못 나간다 → 소유자를 넘기거나 업체 삭제"""
     row = db.execute("SELECT role FROM company_user WHERE company_id=? AND user_id=?",
                      (company_id, user["user_id"])).fetchone()
     if row is None:
         return None
+    if row["role"] == "OWNER":
+        raise InputError("소유자는 나갈 수 없습니다. 소유자를 넘기거나 업체를 삭제하세요.")
     with db:
-        if row["role"] == "OWNER":
-            others = db.execute("""SELECT count(*) FROM company_user WHERE company_id=? AND user_id<>?
-                                   AND membership_status='ACTIVE'""", (company_id, user["user_id"])).fetchone()[0]
-            if others:
-                raise InputError("다른 구성원에게 소유자를 넘긴 뒤 나갈 수 있습니다.")
-            db.execute("DELETE FROM company WHERE company_id=?", (company_id,))
-        else:
-            db.execute("DELETE FROM company_user WHERE company_id=? AND user_id=?", (company_id, user["user_id"]))
+        db.execute("DELETE FROM company_user WHERE company_id=? AND user_id=?", (company_id, user["user_id"]))
+    return list_companies(db, user)
+
+
+def delete_company(db, company_id, user):
+    """업체 삭제 (소유자·관리자). 다른 승인된 구성원이 있으면 못 지운다.
+    업체와 업체 데이터(면허·점수 초안 등)가 모두 지워진다"""
+    if not _is_owner(db, user, company_id) or \
+            not db.execute("SELECT 1 FROM company WHERE company_id=?", (company_id,)).fetchone():
+        return None
+    others = db.execute("""SELECT count(*) FROM company_user WHERE company_id=? AND role<>'OWNER'
+                           AND membership_status='ACTIVE'""", (company_id,)).fetchone()[0]
+    if others:
+        raise InputError("다른 구성원이 있어 삭제할 수 없습니다. 구성원이 모두 나간 뒤 삭제하세요.")
+    with db:
+        db.execute("DELETE FROM company WHERE company_id=?", (company_id,))
     return list_companies(db, user)
 
 

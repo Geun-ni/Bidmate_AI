@@ -218,8 +218,10 @@ window.close();</script>""")
                 return (lambda db, b: companies_api.set_member_status(db, cid, uid, b.get("status"), user)), True
             case ("POST", ["api", "companies", cid, "join-requests"]):  # 가입 후 기존 업체 합류 요청
                 return (lambda db, b: companies_api.request_join(db, cid, user)), True
-            case ("DELETE", ["api", "companies", cid, "members", "me"]):  # 업체 나가기·합류 요청 취소
+            case ("DELETE", ["api", "companies", cid, "members", "me"]):  # 구성원 나가기·합류 요청 취소
                 return (lambda db, b: companies_api.leave_company(db, cid, user)), True
+            case ("DELETE", ["api", "companies", cid]):  # 업체 삭제 (소유자 혼자일 때만)
+                return (lambda db, b: companies_api.delete_company(db, cid, user)), True
             case ("PUT", ["api", "companies", cid, "owner"]):  # 소유자 넘기기 {"user_id"} (소유자·관리자)
                 return (lambda db, b: companies_api.transfer_owner(db, cid, b.get("user_id"), user)), True
             case ("POST", ["api", "companies"]):  # 같은 사업자번호 업체가 있으면 409 + company
