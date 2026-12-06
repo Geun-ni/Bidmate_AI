@@ -113,8 +113,12 @@ export const calculateScore = (no, inputs, companyId) =>
 
 /* ───────── 로그인 ───────── */
 export const fetchMe = () => get("/api/auth/me");
-export const login = (email, password) => request("POST", "/api/auth/login", { email, password });
+/** remember: 로그인 유지 (true면 7일, 아니면 브라우저를 닫거나 12시간 지나면 로그아웃) */
+export const login = (email, password, remember) => request("POST", "/api/auth/login", { email, password, remember });
 export const signup = (body) => request("POST", "/api/auth/signup", body);
+/** 인증번호 메일 (purpose: signup | reset) → { message, expires_in } */
+export const requestEmailCode = (email, purpose) => request("POST", "/api/auth/email-code", { email, purpose });
+export const resetPassword = (email, code, password) => request("POST", "/api/auth/password/reset", { email, code, password });
 export const logout = () => request("POST", "/api/auth/logout");
 
 /* ───────── 관심공고 ───────── */

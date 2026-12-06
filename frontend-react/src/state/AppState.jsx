@@ -304,8 +304,8 @@ export function AppStateProvider({ children }) {
   );
 
   /* 로그인·로그아웃 */
-  const signIn = useCallback(async (email, password) => {
-    const r = await api.login(email, password);
+  const signIn = useCallback(async (email, password, remember = false) => {
+    const r = await api.login(email, password, remember);
     setUser(r.user);
     return r.user;
   }, []);

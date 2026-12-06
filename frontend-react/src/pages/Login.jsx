@@ -3,8 +3,12 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { lookupCompany } from "../api/client.js";
 import { NoticeBox } from "../components/ui.jsx";
 import { useAppState } from "../state/AppState.jsx";
+import * as storage from "../lib/storage.js";
 import TestLoginButton from "../components/TestLoginButton.jsx";
+import EmailCode from "../components/EmailCode.jsx";
 import "./CompanyForm.css";
+
+const SAVED_EMAIL = "savedEmail";
 
 /** 로그인·회원가입 (이메일·비밀번호, 세션 쿠키). 가입할 때 사업자번호로 기존 업체 합류를 요청할 수 있다. */
 export default function Login() {
@@ -13,8 +17,13 @@ export default function Login() {
   const location = useLocation();
   const from = location.state?.from ?? "/";
   const expired = location.state?.expired === true; // 로그인이 풀려서 온 경우 (AppState.sessionLost)
+  const resetDone = location.state?.reset === true; // 비밀번호를 바꾸고 온 경우 (PasswordReset)
   const [mode, setMode] = useState("login"); // login | signup
-  const [form, setForm] = useState({ email: "", password: "", password2: "", displayName: "", brn: "" });
+  // 아이디 저장: 이메일만 이 브라우저에 둔다 (비밀번호는 저장하지 않음)
+  const [savedEmail] = useState(() => storage.load(SAVED_EMAIL, ""));
+  const [form, setForm] = useState({ email: location.state?.email ?? savedEmail, password: "", password2: "", displayName: "", brn: "", code: "" });
+  const [saveId, setSaveId] = useState(Boolean(savedEmail));
+  const [remember, setRemember] = useState(false); // 로그인 유지
   const [found, setFound] = useState(null); // 사업자번호로 찾은 업체 목록
   const [joinId, setJoinId] = useState("");
   const [busy, setBusy] = useState(false);
@@ -45,12 +54,18 @@ export default function Login() {
     if (mode === "signup") {
       if (form.password.length < 8) return setError("비밀번호는 8자 이상입니다.");
       if (form.password !== form.password2) return setError("비밀번호 확인이 일치하지 않습니다.");
+      if (form.code.length !== 6) return setError("이메일로 받은 인증번호 6자리를 입력하세요.");
     }
     setBusy(true);
     submitted.current = true;
     try {
-      if (mode === "login") await signIn(form.email, form.password);
-      else await signUp({ email: form.email, password: form.password, display_name: form.displayName || undefined, join_company_id: joinId || undefined });
+      if (mode === "login") {
+        await signIn(form.email, form.password, remember);
+        if (saveId) storage.save(SAVED_EMAIL, form.email.trim());
+        else storage.remove(SAVED_EMAIL);
+      } else {
+        await signUp({ email: form.email, password: form.password, display_name: form.displayName || undefined, join_company_id: joinId || undefined, remember, code: form.code });
+      }
       // 업체가 없는 새 사용자는 업체정보 등록으로 보낸다
       navigate(mode === "signup" && !joinId ? "/company" : from, { replace: true });
     } catch (err) {
@@ -73,6 +88,9 @@ export default function Login() {
         <p className="page-sub">로그인하면 업체정보·관심공고·점수 계산 결과를 저장할 수 있습니다.</p>
       </div>
 
+      {resetDone && (
+        <NoticeBox tone="info">비밀번호를 바꿨습니다. 새 비밀번호로 로그인하세요.</NoticeBox>
+      )}
       {expired && (
         <NoticeBox tone="warn" icon="!">
           로그인이 만료되었거나 다른 창에서 로그아웃되었습니다. 다시 로그인하면 보던 화면으로 돌아갑니다.
@@ -89,7 +107,9 @@ export default function Login() {
           <label className="field span-2">
             <span className="field-label">이메일<span className="req">*</span></span>
             <input className="input" type="email" autoComplete="email" required value={form.email} onChange={(e) => set({ email: e.target.value })} />
+            {mode === "login" && <span className="field-hint">아이디는 가입한 이메일입니다.</span>}
           </label>
+          {mode === "signup" && <EmailCode email={form.email} purpose="signup" code={form.code} onCode={(code) => set({ code })} />}
           <label className="field span-2">
             <span className="field-label">비밀번호<span className="req">*</span></span>
             <input className="input" type="password" autoComplete={mode === "login" ? "current-password" : "new-password"} required value={form.password} onChange={(e) => set({ password: e.target.value })} />
@@ -108,6 +128,22 @@ export default function Login() {
             </>
           )}
         </div>
+        <div className="auth-checks">
+          {mode === "login" && (
+            <label className="auth-check">
+              <input type="checkbox" checked={saveId} onChange={(e) => setSaveId(e.target.checked)} /> 아이디 저장
+            </label>
+          )}
+          <label className="auth-check">
+            <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} /> 로그인 유지
+          </label>
+          {mode === "login" && <Link to="/password-reset" state={{ email: form.email }} className="auth-find small">비밀번호 찾기</Link>}
+        </div>
+        {remember && (
+          <p className="auth-remember-note small">
+            개인정보 보호를 위해 본인 소유의 기기에서만 이용해 주세요. PC방, 도서관 등 여러 사람이 함께 사용하는 공용 기기에서 이 기능을 사용하면 타인에게 계정이 노출될 위험이 있습니다.
+          </p>
+        )}
       </section>
 
       {mode === "signup" && (

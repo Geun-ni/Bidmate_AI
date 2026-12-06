@@ -152,6 +152,16 @@ export default function CompanyForm() {
       return;
     }
     try {
+      // 같은 사업자등록번호로 이미 등록된 다른 업체가 있으면 막는다 (번호를 새로 넣거나 바꿀 때만)
+      const bizNo = form.bizNo.replace(/\D/g, "");
+      if (bizNo && bizNo !== (company?.bizNo ?? "")) {
+        const others = (await api.lookupCompany(bizNo)).companies.filter((c) => c.company_id !== company?.id);
+        if (others.length) {
+          setErrors({ bizNo: `이미 등록된 사업자등록번호입니다 (${others.map((c) => c.company_name).join(", ")}). 같은 회사라면 새로 등록하지 말고 그 업체 소유자에게 합류 승인을 받으세요.` });
+          requestAnimationFrame(() => document.querySelector('[aria-invalid="true"]')?.focus());
+          return;
+        }
+      }
       const body = toCompanyPayload(form, { includeAddress: Boolean(form.juso) });
       const saved = isNew ? await api.createCompany(body) : await api.updateCompany(company.id, body);
       await refreshCompany(saved.company_id);

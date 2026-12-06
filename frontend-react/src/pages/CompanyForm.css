@@ -26,6 +26,11 @@
 
 /* 로그인·가입 */
 .auth-form { max-width: 520px; }
+.auth-checks { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 14px; }
+.auth-check { display: inline-flex; gap: 8px; align-items: center; font-size: .9rem; font-weight: 600; cursor: pointer; }
+.auth-check input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.auth-find { margin-left: auto; color: var(--text-2); text-decoration: underline; text-underline-offset: 3px; }
+.auth-remember-note { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--warn-soft); line-height: 1.6; word-break: keep-all; }
 .join-row { display: flex; gap: 8px; align-items: center; }
 .join-row .input { flex: 1; min-width: 0; }
 .join-row .input[readonly] { cursor: pointer; }
