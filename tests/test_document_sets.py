@@ -93,8 +93,61 @@ class DocumentSetsTest(unittest.TestCase):
         supervision = self.notice("N2", "Service", ["감리업(전력전문감리)"])
         shared = {i["name"] for i in overhead["items"] if i.get("common")} & \
                  {i["name"] for i in supervision["items"] if i.get("common")}
-        self.assertEqual(shared, {"입찰참가신청서(공문)", "사업자등록증 사본", "법인등기부등본",
-                                  "법인 인감증명서 및 사용인감계"})
+        self.assertEqual(shared, {"사업자등록증 사본", "법인등기부등본", "법인 인감증명서 및 사용인감계"})
+
+    def test_application_letter_removed_everywhere(self):  # 입찰참가신청서(공문)은 필수 아님 (영래 12-06)
+        lists = list(document_sets.TYPE_LISTS.values()) + [
+            i for bands in document_sets.BANDED_LISTS.values() for _f, _b, i in bands if i is not None]
+        self.assertFalse([d for items in lists for d in items if "입찰참가신청서" in d["name"]])
+
+    def test_telecom_supervision_by_license_and_band(self):
+        licenses = ["기술사사무소(정보통신)", "엔지니어링사업(정보통신)"]
+        over = self.notice("N1", "Service", licenses, price=100_000_000)
+        under = self.notice("N2", "Service", licenses[:1], price=99_999_999)
+        self.assertEqual((over["mode"], over["type"]["name"], over["band"]), ("LIST", "통신공사감리", "추정가격 1억 이상"))
+        self.assertEqual((under["mode"], under["band"]), ("LIST", "추정가격 1억 미만"))
+        self.assertIn("참여감리원 경력확인서", self.names(over))
+        self.assertNotIn("참여감리원 경력확인서", self.names(under))
+        self.assertIn("소기업·소상공인 확인서", self.names(under))
+        mixed = self.notice("N3", "Service", licenses + ["감리업(전력전문감리)"], price=300_000_000)
+        self.assertIsNone(mixed["type"])                              # 다른 면허가 섞이면 아님
+
+    def test_waste_by_title(self):
+        r = self.notice("N1", "Service", ["폐기물종합처분업"], title="154kV 이원-도계 T/L 건설 폐기물처리 용역")
+        self.assertEqual((r["mode"], r["type"]["name"], r["type"]["basis"]), ("LIST", "폐기물", "공고명"))
+        by_name = {i["name"]: i for i in r["items"]}
+        self.assertEqual(by_name["그 외 가점 필요시 적격심사기준에서 요구하는 서류"]["condition"], "가점 필요시")
+
+    def test_design_service_needs_design_licenses_only(self):
+        design = ["설계업(종합설계)", "설계업(전문설계1종)"]
+        r = self.notice("N1", "Service", design, title="남양주 왕숙1지구 배전간선 설치공사 실시설계용역", price=64_916_101)
+        self.assertEqual((r["mode"], r["type"]["name"], r["band"]), ("LIST", "실시설계용역", None))  # 금액 구간 없음
+        self.assertIn("참여기술인 업무중첩도 확인서(전기기술인협회 발행)", self.names(r))
+        self.assertEqual(self.notice("N2", "Service", design, title="변전 실시설계", price=5)["type"], None)  # 용역 없음
+        for n, licenses in enumerate((["엔지니어링사업(전기설비)"], ["전문소방시설설계업"],
+                                      design + ["측량업(측지측량업)"])):        # 설계업만 있는 게 아니면 아님
+            r = self.notice(f"X{n}", "Service", licenses, title="154kV 금산-무주T/L 종단설계 기술검토 용역", price=240_896_538)
+            self.assertIsNone(r["type"], licenses)
+
+    def test_design_survey_under_100m_only(self):
+        licenses = ["설계업(종합설계)", "측량업(측지측량업)"]
+        title = "154kV 금남분기T/L 건설사업 경과지 설계 측량 용역"
+        under = self.notice("N1", "Service", licenses, title=title, price=30_200_000)
+        self.assertEqual((under["mode"], under["type"]["name"], under["band"]), ("LIST", "설계측량", "추정가격 1억 미만"))
+        self.assertIn("면허 등록증", self.names(under))
+        for no, price in (("N2", 100_000_000), ("N3", None)):     # 1억 이상·추정가격 없음은 목록 없음
+            r = self.notice(no, "Service", licenses, title=title, price=price)
+            self.assertEqual((r["type"]["name"], r["mode"]), ("설계측량", "GUIDE"))
+
+    def test_power_tunnel_needs_both_licenses(self):
+        title = "무안지역 전기공급시설 전력구공사(운남#2-신장성 해저터널 수직구#1)"
+        r = self.notice("N1", "Construction", ["토목공사업", "전기공사업"], title=title)
+        self.assertEqual((r["mode"], r["type"]["name"]), ("LIST", "전력구공사"))
+        by_name = {i["name"]: i for i in r["items"]}
+        self.assertEqual(by_name["(필요 시)신인도 서류"]["condition"], "필요 시")
+        self.assertIn("토목공사업 면허 및 등록수첩 사본", by_name)
+        r = self.notice("N2", "Service", ["건설엔지니어링업(종합)"], title="전력구공사 감독권한대행 등 건설사업관리용역")
+        self.assertIsNone(r["type"])
 
     def test_underground_list_by_price_band(self):
         q = ["지중송전 협력회사"]

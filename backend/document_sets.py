@@ -2,7 +2,7 @@
 
 공고마다 아래 셋 중 하나로 정한다.
 1. LIST: 공사 종류를 판정했고 그 종류의 목록(기획 검수 목록)이 있으면 그 목록을 그대로 준다.
-   지중송전처럼 추정가격 구간마다 목록이 다르면 구간을 band 로 같이 준다.
+   지중송전·통신공사감리처럼 추정가격 구간마다 목록이 다르면 구간을 band 로 같이 준다.
 2. EVALUATION: 목록이 없으면 배점표(evaluation_rule) 심사항목 중, 그 공고 적격심사기준 원문에 증빙서류 문구가 실제로
    있는 것만 준다. 서류마다 원문 근거(공고번호·파일·줄·문장)를 붙인다.
 3. GUIDE: 둘 다 아니면 서류 없이 "적격심사기준 확인" 안내만 준다.
@@ -26,7 +26,6 @@ def doc(group, name, condition=None, details=None):
 
 # 여러 목록이 같은 문장으로 쓰는 서류
 COMMON = {
-    "신청서": "입찰참가신청서(공문)",
     "사업자등록증": "사업자등록증 사본",
     "등기부": "법인등기부등본",
     "인감": "법인 인감증명서 및 사용인감계",
@@ -38,6 +37,8 @@ COMMON = {
     "부정당": "부정당제재 사실여부 확인서(입찰공고일 기준 최근 2년간)",
     "산재": "산재요양승인/반려여부 확인서 및 사업개시 사업장 현황",
     "신인도": "가점 필요시 신인도 서류",
+    "중소기업": "중·소기업 확인서(필요시)",
+    "그외": "그 외 적격심사기준에서 요구하는 서류",
 }
 
 
@@ -46,7 +47,7 @@ def common(group, key, condition=None):
 
 
 # 전기공사업 송변전 공사 두 목록이 같이 쓰는 앞·뒤 부분
-ELECTRIC_BASIC = [common(BASIC, k) for k in ("신청서", "사업자등록증", "등기부", "인감", "전기공사업면허", "변전전문수첩")]
+ELECTRIC_BASIC = [common(BASIC, k) for k in ("사업자등록증", "등기부", "인감", "전기공사업면허", "변전전문수첩")]
 ELECTRIC_TAIL = [common(QUALIFY, "경영상태"), common(QUALIFY, "부정당"), common(QUALIFY, "산재"),
                  common(QUALIFY, "신인도", "가점 필요시")]
 
@@ -82,7 +83,6 @@ TYPE_LISTS = {
         ("(가점평가필요시)일자리창출 우대가점 증빙서류", "가점평가필요시"),
         ("그외 적격심사기준에서 요구하는 서류", None))],
     "배전감리": [
-        common(BASIC, "신청서"),
         common(BASIC, "사업자등록증"),
         doc(BASIC, "감리업 등록 면허증 사본"),
         common(BASIC, "인감"),
@@ -99,6 +99,58 @@ TYPE_LISTS = {
         doc(QUALIFY, "가점 필요시 기술지정증서, 특허증, 실용신안증 및 등록원부 등", "가점 필요시"),
         doc(QUALIFY, "그외 적격심사기준에서 요구하는 서류"),
     ],
+    "폐기물": [common(BASIC, k) for k in ("사업자등록증", "등기부", "인감")] + [
+        doc(BASIC, "폐기물처분업 등록증 사본"),
+        doc(QUALIFY, "적격업체평가신청서(적격심사기준 양식)"),
+        doc(QUALIFY, "각서(적격심사기준 양식)"),
+        doc(QUALIFY, "적격업체 자기평가 및 종합평가표(적격심사기준 양식)"),
+        doc(QUALIFY, "용역이행 실적증명서(적격심사기준 양식)"),
+        doc(QUALIFY, "신용평가등급확인서"),
+        doc(QUALIFY, "환경(또는 건설) 신기술.특허 개발(협약) 현황(적격심사기준 양식)"),
+        doc(QUALIFY, "신기술.특허 관련 증서 사본 및 시설처리공정도(신기술 적용공정 표시)"),
+        doc(QUALIFY, "시설보유 및 적용기술 현황(적격심사기준 양식) 및 증빙서 사본"),
+        doc(QUALIFY, "장비보유현황(적격심사기준 양식) 및 등록원부 등 증빙서 사본"),
+        doc(QUALIFY, "용역이행능력 평가등급 증명서(적격심사기준 양식)"),
+        doc(QUALIFY, "신인도확인서(한국건설자원협회 발행)"),
+        doc(QUALIFY, "그 외 가점 필요시 적격심사기준에서 요구하는 서류", "가점 필요시"),
+    ],
+    "실시설계용역": [common(BASIC, k) for k in ("사업자등록증", "등기부", "인감")] + [
+        doc(BASIC, "설계업 등록증"),
+        common(BASIC, "중소기업", "필요시"),
+        doc(QUALIFY, "적격심사 신청 공문"),
+        doc(QUALIFY, "설계용역 사업수행능력 평가서(적격심사기준 내 양식)"),
+        doc(QUALIFY, "용역참여신청서(적격심사기준 내 양식)"),
+        doc(QUALIFY, "적격심사 자기평가 및 심사표(적격심사기준 내 양식)"),
+        doc(QUALIFY, "설계용역 수행능력 자기평가표(적격심사기준 내 양식)"),
+        doc(QUALIFY, "참여 전력기술인 자격 사항(적격심사기준 내 양식)"),
+        doc(QUALIFY, "참여 전력기술인의 경력 실적 사항(적격심사기준 내 양식)"),
+        doc(QUALIFY, "참여기술인 자격증 사본 및 경력확인서"),
+        doc(QUALIFY, "국민연금 사업장가입자 가입증명서"),
+        doc(QUALIFY, "전력기술인 보유 확인서(전기기술인협회 발행)"),
+        doc(QUALIFY, "참여기술인 업무중첩도 확인서(전기기술인협회 발행)"),
+        doc(QUALIFY, "용역수행실적(적격심사기준 내 양식)"),
+        doc(QUALIFY, "설계용역 수행현황 확인서(전기기술인협회 발행)"),
+        common(QUALIFY, "경영상태"),
+        doc(QUALIFY, "기술개발 실적 관련 서류"),
+        common(QUALIFY, "그외"),
+    ],
+    "전력구공사": [common(BASIC, k) for k in ("사업자등록증", "등기부", "인감", "전기공사업면허")] + [
+        doc(BASIC, "토목공사업 면허 및 등록수첩 사본"),
+        doc(QUALIFY, "시공경험분야 득점 집계표(적격심사기준 양식 1)"),
+        doc(QUALIFY, "동일종류 공사실적 집계표(적격심사기준 양식 2)"),
+        doc(QUALIFY, "토목공사 연도별 실적 집계표(적격심사기준 양식 3)"),
+        doc(QUALIFY, "발주기관에서 발급하는 준공실적 증명서(10년)"),
+        doc(QUALIFY, "대한건설협회(또는 대한전문건설협회) 토목공사 실적 확인서(5년)"),
+        doc(QUALIFY, "발주기관 토목공사 준공실적 증명서(5년)"),
+        doc(QUALIFY, "경영상태 득점 집계표(적격심사기준 양식 4)"),
+        doc(QUALIFY, "경영상태 확인서"),
+        doc(QUALIFY, "하도급 관리 계획서(적격심사기준 양식 6)"),
+        doc(QUALIFY, "산출내역서 집계표(적격심사기준 양식 7)"),
+        doc(QUALIFY, "(필요 시)신인도 집계표(양식 5)", "필요 시"),
+        doc(QUALIFY, "(필요 시)신인도 서류", "필요 시"),
+        doc(QUALIFY, "행정처분 사실 확인서(입찰공고일 기준 최근 1년간)"),
+        common(QUALIFY, "그외"),
+    ],
 }
 
 TYPE_NOTES = {
@@ -112,8 +164,8 @@ TYPE_LISTS["송변전감리"] = [i for i in TYPE_LISTS["배전감리"] if not i[
 TYPE_NOTES["송변전감리"] = TYPE_NOTES["배전감리"]
 
 # 추정가격(presumed_price, VAT 제외) 구간마다 목록이 다른 종류: [(구간 하한, 구간 이름, 목록)] 높은 구간부터.
-# 제한경쟁입찰자격으로 판정한 공고에만 쓴다 (영래 목록 기준, 12-06)
-UNDERGROUND_BASIC = [common(BASIC, k) for k in ("신청서", "사업자등록증", "등기부", "인감", "전기공사업면허")] + [
+# 목록이 None 인 구간은 목록을 주지 않는다. 적격심사기준 문구로만 판정한 공고에는 쓰지 않는다 (영래 목록 기준, 12-06)
+UNDERGROUND_BASIC = [common(BASIC, k) for k in ("사업자등록증", "등기부", "인감", "전기공사업면허")] + [
     doc(BASIC, "지중송전 전문회사 등록 및 연장 관련 증빙서류")]
 UNDERGROUND_TAIL = [
     common(QUALIFY, "전기기술자"),
@@ -128,7 +180,48 @@ UNDERGROUND_TAIL = [
     doc(QUALIFY, "나라장터 G2B 신인도 조회 내역 캡쳐화면"),
     common(QUALIFY, "신인도", "가점 필요시"),
 ]
+TELECOM_SUPERVISION_BASIC = [
+    common(BASIC, "사업자등록증"),
+    doc(BASIC, "기술사사무소(정보통신) 또는 엔지니어링사업자(정보통신) 등록증 사본"),
+    common(BASIC, "인감"),
+    common(BASIC, "등기부"),
+]
 BANDED_LISTS = {
+    "통신공사감리": [
+        (100_000_000, "추정가격 1억 이상", TELECOM_SUPERVISION_BASIC + [
+            common(BASIC, "중소기업", "필요시"),
+            doc(QUALIFY, "적격심사신청서(적격심사기준 서식)"),
+            doc(QUALIFY, "적격심사 자기평가 및 심사표(적격심사기준 서식)"),
+            doc(QUALIFY, "발주처 발행 실적증명서 또는 협회 실적증명서"),
+            doc(QUALIFY, "용역수행현황확인서"),
+            doc(QUALIFY, "기술용역이행 실적증명서(필요시, 적격심사기준 서식)", "필요시"),
+            doc(QUALIFY, "경영상태평가 증빙서류(필요시)", "필요시"),
+            doc(QUALIFY, "기술자(감리원) 보유증명서"),
+            doc(QUALIFY, "참여감리원 경력확인서"),
+            doc(QUALIFY, "참여감리원 국민연금 가입자 가입증명"),
+            doc(QUALIFY, "그외 적격심사기준에서 요구하는 서류"),
+        ]),
+        (float("-inf"), "추정가격 1억 미만", TELECOM_SUPERVISION_BASIC + [
+            doc(BASIC, "소기업·소상공인 확인서"),
+            doc(QUALIFY, "적격심사신청서(적격심사기준 서식)"),
+            doc(QUALIFY, "적격심사 자기평가 및 심사표(적격심사기준 서식)"),
+            doc(QUALIFY, "용역수행현황확인서"),
+            doc(QUALIFY, "경영상태평가 증빙서류(필요시)", "필요시"),
+            doc(QUALIFY, "그외 적격심사기준에서 요구하는 서류"),
+        ]),
+    ],
+    # 1억 이상은 사업수행능력 평가기준 파일까지 봐야 해서 목록 없음 (영래 12-06)
+    "설계측량": [
+        (100_000_000, "추정가격 1억 이상", None),
+        (float("-inf"), "추정가격 1억 미만", [common(BASIC, k) for k in ("사업자등록증", "등기부", "인감")] + [
+            doc(BASIC, "면허 등록증"),
+            common(BASIC, "중소기업", "필요시"),
+            doc(QUALIFY, "적격심사 신청서(적격심사기준 내 양식)"),
+            doc(QUALIFY, "적격심사 자기평가 및 심사표(적격심사기준 내 양식)"),
+            common(QUALIFY, "경영상태"),
+            common(QUALIFY, "그외"),
+        ]),
+    ],
     "지중송전": [
         (5_000_000_000, "추정가격 50억 이상", UNDERGROUND_BASIC + [
             doc(QUALIFY, "실적 증명서(양식 1)"),
@@ -146,6 +239,7 @@ BANDED_LISTS = {
 # 감리업 용역 중 공고명으로 송변전감리를 가른다. '배전철탑'은 배전이다
 TRANSMISSION_TITLE = re.compile(r"책임|T\s*/\s*L|(?<!배전)철탑")
 EHV_TITLE = re.compile(r"(?:345|765)\s*kV")
+TELECOM_SUPERVISION_LICENSES = {"기술사사무소(정보통신)", "엔지니어링사업(정보통신)"}
 
 
 # 심사항목 → 증빙서류. 공고의 배점표에 그 심사항목이 있고, 그 공고 적격심사기준 원문에 증빙서류 문구(phrase)가 있을 때만 쓴다.
@@ -200,7 +294,8 @@ def criteria_sources(db, notice_no):
 
 def classify(db, notice_no, sources=None):
     """공사 종류 판정 → {"name", "basis", "matched"} 또는 None.
-    basis: 제한경쟁입찰자격 / 공고면허제한 / 공고명 / 적격심사기준 문구. matched 는 판정에 쓴 실제 값."""
+    basis: 제한경쟁입찰자격 / 공고면허제한 / 공고명 / 적격심사기준 문구. matched 는 판정에 쓴 실제 값.
+    공고명 판정 중 면허 조건이 같이 있는 것(설계측량·실시설계용역·전력구공사)은 면허도 맞아야 한다."""
     row = db.execute("SELECT item_type, title FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone()
     item_type, title = (row[0], row[1] or "") if row else (None, "")
     licenses = _restrictions(db, notice_no, "LICENSE")
@@ -216,6 +311,16 @@ def classify(db, notice_no, sources=None):
         if hit:
             return {"name": "송변전감리", "basis": "공고명", "matched": hit.group(0)}
         return {"name": "배전감리", "basis": "공고면허제한", "matched": ", ".join(licenses)}
+    if item_type == "Service" and licenses and set(licenses) <= TELECOM_SUPERVISION_LICENSES:
+        return {"name": "통신공사감리", "basis": "공고면허제한", "matched": ", ".join(licenses)}
+    if "폐기물" in title:
+        return {"name": "폐기물", "basis": "공고명", "matched": "폐기물"}
+    if "설계" in title and "측량" in title and licenses and all(x.startswith(("설계업", "측량업")) for x in licenses):
+        return {"name": "설계측량", "basis": "공고명", "matched": "설계, 측량"}
+    if "설계" in title and "용역" in title and licenses and all(x.startswith("설계업") for x in licenses):
+        return {"name": "실시설계용역", "basis": "공고명", "matched": "설계, 용역"}
+    if "전력구" in title and "공사" in title and set(licenses) == {"전기공사업", "토목공사업"}:
+        return {"name": "전력구공사", "basis": "공고명", "matched": "전력구, 공사"}
     if item_type == "Construction" and licenses == ["전기공사업"]:
         sources = criteria_sources(db, notice_no) if sources is None else sources
         for src in sources:
@@ -267,11 +372,12 @@ def for_notice(db, notice_no):
     sources = criteria_sources(db, notice_no)
     notice_type = classify(db, notice_no, sources)
     result = {"type": notice_type, "mode": "GUIDE", "items": [], "note": None, "guide": GUIDE, "band": None}
-    if notice_type and notice_type["name"] in BANDED_LISTS and notice_type["basis"] == "제한경쟁입찰자격":
+    if notice_type and notice_type["name"] in BANDED_LISTS and notice_type["basis"] != "적격심사기준 문구":
         price = db.execute("SELECT presumed_price FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone()[0]
         if price is not None:  # 추정가격이 없으면 구간을 추측하지 않는다
             band, items = next((b, i) for floor, b, i in BANDED_LISTS[notice_type["name"]] if price >= floor)
-            return {**result, "mode": "LIST", "items": [dict(i) for i in items], "band": band}
+            if items is not None:
+                return {**result, "mode": "LIST", "items": [dict(i) for i in items], "band": band}
     if notice_type and notice_type["name"] in TYPE_LISTS:
         return {**result, "mode": "LIST", "items": [dict(i) for i in TYPE_LISTS[notice_type["name"]]],
                 "note": TYPE_NOTES.get(notice_type["name"])}
