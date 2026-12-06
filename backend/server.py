@@ -369,7 +369,8 @@ window.close();</script>""")
             self.send_json(503, {"error": str(exc)})
             return
         try:
-            if self.session_user(db) is None:
+            # 목록은 로그인 전에도 보여 준다. 상세·배점·일정은 로그인 필요
+            if url.path != "/api/notices" and self.session_user(db) is None:
                 self.send_json(401, {"error": "로그인이 필요합니다."})
                 return
             if url.path == "/api/notices":
