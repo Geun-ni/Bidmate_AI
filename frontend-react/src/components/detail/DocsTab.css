@@ -46,6 +46,7 @@
 
 /* ── #83·#67: 기준 목록 표시, 구간·참고 문구, 반응, 누락 신고 ── */
 .doc-from { font-size: .7rem; font-weight: 600; color: var(--text-3); padding: 1px 7px; border: 1px solid var(--border); border-radius: var(--pill); }
+.doc-from-raw { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, var(--border)); cursor: help; }
 .docs-band { margin-left: 8px; font-size: .72rem; vertical-align: middle; }
 .docs-note { color: var(--text-2); margin: 2px 0 8px; line-height: 1.6; }
 .doc-foot { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 4px 12px; }

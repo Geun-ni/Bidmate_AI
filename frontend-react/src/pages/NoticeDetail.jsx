@@ -124,9 +124,14 @@ export default function NoticeDetail() {
         <dl className="dh-facts">
           <div><dt><Term>추정가격</Term></dt><dd><Money value={notice.estimatedPrice} /></dd></div>
           <div><dt><Term>기초금액</Term></dt><dd><Money value={notice.basePrice} /></dd></div>
-          <div><dt>참가신청 마감</dt><dd className="num">{fullDateTime(notice.schedule.applyEnd)}</dd></div>
-          <div><dt>투찰 마감</dt><dd className="num">{fullDateTime(notice.schedule.bidEnd)}</dd></div>
-          <div><dt>개찰</dt><dd className="num">{fullDateTime(notice.schedule.opening)}</dd></div>
+          {/* 날짜는 아래 1·2·3 단계에 남은 시간과 함께 나오므로, 단계가 안 보이는 취소 공고에서만 여기 보여 준다 */}
+          {step < 0 && (
+            <>
+              <div><dt>참가신청 마감</dt><dd className="num">{fullDateTime(notice.schedule.applyEnd)}</dd></div>
+              <div><dt>투찰 마감</dt><dd className="num">{fullDateTime(notice.schedule.bidEnd)}</dd></div>
+              <div><dt>개찰</dt><dd className="num">{fullDateTime(notice.schedule.opening)}</dd></div>
+            </>
+          )}
           {notice.aAmount !== null && (
             <div>
               <dt><Term>A값</Term></dt>
@@ -137,10 +142,10 @@ export default function NoticeDetail() {
             <div className="span-all doc-due">
               <dt>적격심사 서류 제출기한 <span className="badge badge-warn" style={{ marginLeft: 4 }}>통보 후 지정</span></dt>
               <dd>
-                <p>미리 정해진 날짜가 없습니다. 개찰 후 <strong>적격심사 대상자로 통보</strong>를 받으면 그때 기한이 정해집니다.</p>
-                {dueDays && (
-                  <p>기준서상 통보일로부터 <strong>{dueDays}일 이상</strong>의 기한이 주어집니다. 정확한 마감일은 통보서에서 확인하세요.</p>
-                )}
+                <p>
+                  개찰 후 <strong>적격심사 대상자 통보</strong>
+                  {dueDays ? <>일로부터 <strong>{dueDays}일 이상</strong> (정확한 날짜는 통보서 확인)</> : "를 받으면 기한이 정해집니다"}
+                </p>
                 <details className="source">
                   <summary>기준서 원문 보기</summary>
                   <blockquote>{docDue.note}</blockquote>

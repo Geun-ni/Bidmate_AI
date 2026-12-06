@@ -13,20 +13,12 @@ const EMPTY = { name: "", bizNo: "", representative: "", openingDate: "", addres
 
 const digits = (v) => (v ?? "").replace(/\D/g, "");
 
-/** 사업자번호·업체명·대표자명·개업일자 중 하나라도 처음 정하거나 바꾸는지 (서버가 넷 다 받아 국세청 확인) */
-function identityChanged(form, company) {
-  if (!company) return true;
-  return digits(form.bizNo) !== digits(company.bizNo) || form.name.trim() !== company.name || form.representative.trim() !== (company.representative ?? "") || form.openingDate !== (company.openingDate ?? "");
-}
-
 function validate(form, { isNew, company }) {
   const errors = {};
   if (!form.name.trim()) errors.name = "업체명을 입력하세요.";
-  if (isNew || identityChanged(form, company)) {
-    if (!/^\d{10}$/.test(digits(form.bizNo))) errors.bizNo = "사업자등록번호 숫자 10자리를 입력하세요. (하이픈은 자동으로 제거됩니다)";
-    if (!form.representative.trim()) errors.representative = "대표자명을 입력하세요.";
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(form.openingDate)) errors.openingDate = "개업일자를 입력하세요.";
-  }
+  // 사업자등록번호는 새로 등록하거나 바꿀 때 필수 (서버가 같은 번호 업체가 있는지 확인한다)
+  if ((isNew || digits(form.bizNo) !== digits(company?.bizNo)) && !/^\d{10}$/.test(digits(form.bizNo)))
+    errors.bizNo = "사업자등록번호 숫자 10자리를 입력하세요. (하이픈은 자동으로 제거됩니다)";
   if (isNew && !form.juso) errors.address = "주소 검색으로 본점 소재지를 선택하세요.";
   form.licenses.forEach((l) => {
     if (!l.regNo.trim()) errors[`lic-${l.code}-regNo`] = "면허(등록)번호를 입력하세요.";
@@ -239,7 +231,7 @@ export default function CompanyForm() {
         <NoticeBox tone="info">업체정보는 <strong>업체 소유자</strong>만 수정할 수 있습니다. 바꿀 내용이 있으면 소유자에게 요청하세요.</NoticeBox>
       )}
       <NoticeBox tone="info">
-        사업자등록번호·업체명·대표자명·개업일자는 국세청 등록 정보와 맞는지 확인합니다. 면허·자격은 <strong>업체가 직접 입력한 정보</strong>로, 입찰메이트가 검증하지 않습니다.
+        입력한 정보는 <strong>업체가 직접 제공한 정보</strong>로, 입찰메이트가 진위를 검증하지 않습니다. 같은 사업자등록번호로는 업체를 하나만 등록할 수 있습니다.
       </NoticeBox>
       {testMode && (
         <NoticeBox tone="warn" icon="🧪">
@@ -263,19 +255,16 @@ export default function CompanyForm() {
             {err("bizNo")}
           </label>
           <label className="field">
-            <span className="field-label">대표자명<span className="req">*</span></span>
+            <span className="field-label">대표자명</span>
             <input className="input" value={form.representative} onChange={(e) => set({ representative: e.target.value })} {...inv("representative")} />
             {err("representative")}
           </label>
           <label className="field">
-            <span className="field-label">개업일자<span className="req">*</span></span>
+            <span className="field-label">개업일자</span>
             <input className="input" type="date" value={form.openingDate} onChange={(e) => set({ openingDate: e.target.value })} {...inv("openingDate")} />
             <span className="field-hint">사업자등록증의 개업연월일</span>
             {err("openingDate")}
           </label>
-          {company?.ntsVerified && !identityChanged(form, company) && (
-            <p className="field span-2 small"><span className="badge badge-ok">국세청 확인됨</span></p>
-          )}
         </div>
       </section>
 

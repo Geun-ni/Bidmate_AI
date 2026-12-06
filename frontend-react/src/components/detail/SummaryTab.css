@@ -53,3 +53,6 @@
 .pc-common > summary::before { content: "▸ "; }
 .pc-common[open] > summary::before { content: "▾ "; }
 .pc-common .pc-list { opacity: .85; }
+
+/* 칸 맨 아래 설명(주석) */
+.sum-foot { margin-top: 10px; line-height: 1.6; word-break: keep-all; }
