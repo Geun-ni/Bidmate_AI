@@ -4,6 +4,8 @@
 - 업체는 가상 데이터만 쓴다 (스키마 02_company.sql 규칙).
 - 로그인 필요. 관리자는 모든 업체, 일반 사용자는 company_user ACTIVE 소속 업체만 (backend/auth.py).
   권한 없는 업체는 있는지 여부도 알리지 않게 '없음'(404)과 같게 처리한다.
+- 업체정보 수정은 소유자·관리자만 (구성원은 보기만).
+- 사업자등록번호 1개 = 업체 1개. 번호·업체명을 정하거나 바꿀 때 국세청 진위확인 (backend/nts.py).
 """
 import json
 import re
@@ -12,12 +14,19 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from backend import auth, notices_api, scoring
+from backend import auth, notices_api, nts, scoring
 from backend.db.init_db import DEFAULT_DB_PATH
 
 
 class InputError(ValueError):
     pass
+
+
+class DuplicateCompany(InputError):
+    """같은 사업자등록번호 업체가 이미 있음 → 409 + 그 업체(이름·번호·지역)로 합류 요청 안내"""
+    def __init__(self, company):
+        super().__init__("이미 등록된 업체입니다.")
+        self.company = company
 
 
 def connect(db_path=None):
@@ -119,7 +128,8 @@ def lookup_by_brn(db, brn):
     no = re.sub(r"\D", "", brn or "")
     if len(no) != 10:
         raise InputError("사업자등록번호는 숫자 10자리입니다.")
-    rows = db.execute("""SELECT c.company_id, c.company_name, g.area_limit_name, d.region_name FROM company c
+    rows = db.execute("""SELECT c.company_id, c.company_name, c.business_registration_no, g.area_limit_name,
+                                d.region_name FROM company c
                          JOIN srm_region_group_master g ON g.area_limit = c.area_limit
                          JOIN srm_region_district_master d ON d.area_limit = c.area_limit AND d.region_code = c.sub_area_code
                          WHERE c.business_registration_no=? ORDER BY c.created_at""", (no,))
@@ -159,6 +169,48 @@ def set_member_status(db, company_id, member_id, status, user):
     return members(db, company_id, user)
 
 
+def request_join(db, company_id, user):
+    """가입 후 기존 업체 합류 요청 (PENDING → 소유자 승인). 거절됐던 업체는 다시 요청할 수 있다"""
+    if not db.execute("SELECT 1 FROM company WHERE company_id=?", (company_id,)).fetchone():
+        return None
+    row = db.execute("SELECT membership_status FROM company_user WHERE company_id=? AND user_id=?",
+                     (company_id, user["user_id"])).fetchone()
+    if row and row["membership_status"] == "ACTIVE":
+        raise InputError("이미 소속된 업체입니다.")
+    if row and row["membership_status"] == "PENDING":
+        raise InputError("이미 합류 요청을 보냈습니다. 소유자 승인을 기다려 주세요.")
+    with db:
+        if row:
+            db.execute("UPDATE company_user SET membership_status='PENDING', created_at=? WHERE company_id=? AND user_id=?",
+                       (_now(), company_id, user["user_id"]))
+        else:
+            db.execute("""INSERT INTO company_user (company_id, user_id, role, membership_status, created_at)
+                          VALUES (?,?,'MEMBER','PENDING',?)""", (company_id, user["user_id"], _now()))
+    return list_companies(db, user)
+
+
+def transfer_owner(db, company_id, new_owner_id, user):
+    """소유자 넘기기. 소유자는 승인된 구성원에게만, 관리자는 아무 사용자에게나 (남의 번호 선점 신고 처리).
+    원래 소유자는 구성원으로 남는다"""
+    if not _is_owner(db, user, company_id) or \
+            not db.execute("SELECT 1 FROM company WHERE company_id=?", (company_id,)).fetchone():
+        return None
+    row = db.execute("SELECT role, membership_status FROM company_user WHERE company_id=? AND user_id=?",
+                     (company_id, new_owner_id)).fetchone()
+    if row and row["role"] == "OWNER":
+        raise InputError("이미 이 업체의 소유자입니다.")
+    if not user["is_admin"] and not (row and row["membership_status"] == "ACTIVE"):
+        raise InputError("승인된 구성원에게만 넘길 수 있습니다.")
+    if not db.execute("SELECT 1 FROM app_user WHERE user_id=?", (new_owner_id,)).fetchone():
+        raise InputError("없는 사용자입니다.")
+    with db:
+        db.execute("UPDATE company_user SET role='MEMBER' WHERE company_id=? AND role='OWNER'", (company_id,))
+        db.execute("""INSERT INTO company_user (company_id, user_id, role, membership_status, created_at)
+                      VALUES (?,?,'OWNER','ACTIVE',?) ON CONFLICT(company_id, user_id)
+                      DO UPDATE SET role='OWNER', membership_status='ACTIVE'""", (company_id, new_owner_id, _now()))
+    return {"company_id": company_id, "owner_user_id": new_owner_id}  # 넘긴 사람은 이제 구성원이라 목록은 못 봄
+
+
 def get_company(db, company_id, user=None):
     if user is not None and not auth.can_access_company(db, user, company_id):
         return None
@@ -195,6 +247,13 @@ def _check(db, body, partial=False):
         if no and len(no) != 10:
             raise InputError("사업자등록번호는 숫자 10자리입니다.")
         out["business_registration_no"] = no
+    if "representative_name" in body:
+        out["representative_name"] = (body.get("representative_name") or "").strip() or None
+    if "opening_date" in body:
+        opened = (body.get("opening_date") or "").strip() or None
+        if opened and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", opened):
+            raise InputError("개업일자는 YYYY-MM-DD 형식입니다.")
+        out["opening_date"] = opened
     # 본점 소재지는 행안부 도로명주소 팝업에서 고른 주소만 받는다 (직접 입력·지역 직접 선택 없음).
     # 광역·시군구는 팝업 결과의 시도·시군구(juso.siNm, sggNm)로 서버가 정한다 → address_validation_status=MATCH
     juso = body.get("juso")
@@ -247,14 +306,41 @@ def _replace_children(db, company_id, licenses_in, quals, now):
                        (str(uuid.uuid4()), company_id, code, now, now))
 
 
+IDENTITY = ("business_registration_no", "representative_name", "opening_date", "company_name")
+
+
+def _verify_identity(db, values, current=None):
+    """번호·업체명을 정하거나 바꿀 때: 네 칸 모두 필요, 같은 번호 업체가 있으면 DuplicateCompany, 국세청 확인.
+    바뀐 게 없으면 아무것도 안 한다. 통과하면 values 에 nts_verified_at 을 넣는다"""
+    current = current or {}
+    merged = {k: values.get(k, current.get(k)) for k in IDENTITY}
+    if current and all(merged[k] == current.get(k) for k in IDENTITY):
+        return
+    if not all(merged.values()):
+        raise InputError("사업자등록번호·대표자명·개업일자·업체명을 모두 입력하세요.")
+    dup = db.execute("SELECT company_id FROM company WHERE business_registration_no=? AND company_id IS NOT ?",
+                     (merged["business_registration_no"], current.get("company_id"))).fetchone()
+    if dup:
+        raise DuplicateCompany(lookup_by_brn(db, merged["business_registration_no"])["companies"][0])
+    try:
+        checked = nts.verify(merged["business_registration_no"], merged["representative_name"],
+                             merged["opening_date"], merged["company_name"])
+    except nts.NtsError as exc:
+        raise InputError(str(exc)) from exc
+    values["nts_verified_at"] = _now() if checked else None
+
+
 def create_company(db, body, user):
     values, licenses_in, quals = _check(db, body)
+    _verify_identity(db, values)
     company_id, now = str(uuid.uuid4()), _now()
     with db:
-        db.execute("""INSERT INTO company (company_id, company_name, business_registration_no, head_office_address,
-                      area_limit, sub_area_code, address_validation_status, created_at, updated_at)
-                      VALUES (?,?,?,?,?,?,?,?,?)""",
-                   (company_id, values["company_name"], values.get("business_registration_no"),
+        db.execute("""INSERT INTO company (company_id, company_name, business_registration_no, representative_name,
+                      opening_date, nts_verified_at, head_office_address, area_limit, sub_area_code,
+                      address_validation_status, created_at, updated_at)
+                      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   (company_id, values["company_name"], values["business_registration_no"],
+                    values["representative_name"], values["opening_date"], values["nts_verified_at"],
                     values["head_office_address"], values["area_limit"], values["sub_area_code"],
                     values["address_validation_status"], now, now))
         _replace_children(db, company_id, licenses_in, quals, now)
@@ -264,9 +350,13 @@ def create_company(db, body, user):
 
 
 def update_company(db, company_id, body, user):
-    if get_company(db, company_id, user) is None:
+    current = get_company(db, company_id, user)
+    if current is None:
         return None
+    if not _is_owner(db, user, company_id):
+        raise PermissionError("업체정보는 소유자만 수정할 수 있습니다.")
     values, licenses_in, quals = _check(db, body, partial=True)
+    _verify_identity(db, values, current)
     now = _now()
     with db:
         if values:

@@ -10,6 +10,9 @@ CREATE TABLE IF NOT EXISTS company (
     business_registration_no   TEXT CHECK (business_registration_no IS NULL
                                            OR (length(business_registration_no) = 10
                                                AND business_registration_no NOT GLOB '*[^0-9]*')),
+    representative_name        TEXT,                    -- 대표자명 (국세청 진위확인용)
+    opening_date               TEXT,                    -- 개업일자 YYYY-MM-DD (국세청 진위확인용)
+    nts_verified_at            TEXT,                    -- 국세청 진위확인 통과 시각 (키 없어 건너뛰면 NULL)
     head_office_address        TEXT NOT NULL,
     area_limit                 TEXT NOT NULL REFERENCES srm_region_group_master(area_limit),
     sub_area_code              TEXT NOT NULL,           -- srm_region_district_master.region_code
@@ -20,6 +23,10 @@ CREATE TABLE IF NOT EXISTS company (
     -- (광역, 시군구) 조합이 기준정보에 있어야 저장 가능 (예: 강원 + 가평군 차단)
     FOREIGN KEY (area_limit, sub_area_code) REFERENCES srm_region_district_master(area_limit, region_code)
 );
+
+-- 사업자등록번호 1개 = 업체 1개 (이미 있으면 합류 요청으로 안내)
+CREATE UNIQUE INDEX IF NOT EXISTS ux_company_brn ON company(business_registration_no)
+    WHERE business_registration_no IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS company_license (
     company_license_id         TEXT PRIMARY KEY,        -- UUID
