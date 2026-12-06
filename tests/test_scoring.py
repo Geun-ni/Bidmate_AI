@@ -394,6 +394,8 @@ class CorrectionFlagTest(unittest.TestCase):
         try:
             path = Path(tmp) / "t.sqlite3"
             shutil.copy(DEFAULT_DB_PATH, path)
+            from backend.db.init_db import init_db
+            init_db(path).close()
             db = sqlite3.connect(path)
             db.row_factory = sqlite3.Row
             no = "E012606808"

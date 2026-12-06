@@ -1,10 +1,10 @@
-"""공고 기본 제출서류 (backend/document_sets.py → 공고 상세 default_documents).
+"""공고 제출서류 규칙 (backend/document_sets.py). 저장·상세 응답은 tests/test_required_documents.py.
 
     python -m unittest tests.test_document_sets -v
 """
 import unittest
 
-from backend import document_sets, notices_api
+from backend import document_sets
 from backend.db.init_db import init_db
 
 
@@ -221,14 +221,6 @@ class DocumentSetsTest(unittest.TestCase):
         r = self.notice("N1", "Service", ["폐기물처리업"], criteria=text, items=["이행실적"])
         self.assertEqual(self.names(r), ["일반용역이행실적증명서"])
         self.assertFalse(set(self.names(r)) & set(document_sets.COMMON.values()))
-
-    def test_in_notice_detail(self):
-        import sqlite3
-        self.notice("N1", "Construction", ["정보통신공사업"])
-        self.db.execute("UPDATE bid_notice SET company_id_src='COM01', purchase_type='ConstructionService', "
-                        "bid_type='QualifiedEval'")                # 서비스 범위 공고만 상세가 나온다
-        self.db.row_factory = sqlite3.Row                         # 상세 API 는 Row 로 연결해 쓴다
-        self.assertEqual(notices_api.get_notice(self.db, "N1")["default_documents"]["mode"], "LIST")
 
 
 if __name__ == "__main__":
