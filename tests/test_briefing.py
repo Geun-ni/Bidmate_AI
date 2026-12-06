@@ -100,6 +100,16 @@ class BriefingTest(unittest.TestCase):
         self.assertTrue(under_review)
         self.assertFalse([e for e in found if e["kind"] == "document"])
 
+    def test_documents_keep_alternative_group(self):
+        with self.db:
+            self.db.execute("""INSERT INTO required_document_item(notice_no, stage, position, name, requirement_type,
+                alternative_group, source_quote) VALUES (?, 'BASIC', 9001, '특허등록원부', 'CONDITIONAL', 'patent', '원문')""",
+                            (self.no,))
+        with mock.patch.object(briefing.admin_review, "documents_under_review", return_value=False):
+            found, _ = briefing.evidence(self.db, self.no)
+        doc = next(e for e in found if e["kind"] == "document" and e["label"] == "특허등록원부")
+        self.assertEqual(doc["alternative_group"], "patent")
+
     def test_api_login_and_status_codes(self):
         _, token = auth.signup(self.db, {"email": "brief@bidmate.test", "password": "password-1"})
         srv = ThreadingHTTPServer(("127.0.0.1", 0), partial(server.DemoHandler, directory=self.tmp))

@@ -68,7 +68,7 @@ def evidence(db, notice_no):
         found.append({"id": f"E{n}", "kind": "evaluation", "label": rule["name"],
                       "text": _cut(f"{text}: {children}" if children else text)})
     docs = [dict(r) for r in db.execute("""
-        SELECT id, name, requirement_type, condition_note, source_attachment_id, source_location, source_quote
+        SELECT id, name, requirement_type, alternative_group, condition_note, source_attachment_id, source_location, source_quote
         FROM required_document_item WHERE notice_no=? ORDER BY stage, position""", (notice_no,))]
     cache = db.execute("SELECT analysis_status FROM notice_analysis_cache WHERE notice_no=?", (notice_no,)).fetchone()
     under_review = admin_review.documents_under_review(db, notice_no, docs, cache["analysis_status"] if cache else None)
@@ -76,7 +76,8 @@ def evidence(db, notice_no):
         for d in docs:
             found.append({"id": f"D{d['id']}", "kind": "document", "label": d["name"],
                           "text": _cut(d["source_quote"] or d["name"]), "requirement_type": d["requirement_type"],
-                          "condition_note": d["condition_note"], "attachment_id": d["source_attachment_id"],
+                          "condition_note": d["condition_note"], "alternative_group": d["alternative_group"],
+                          "attachment_id": d["source_attachment_id"],
                           "location": d["source_location"]})
     kept, used = [], 0
     for entry in found:
