@@ -45,7 +45,15 @@ class NoticeBriefingTest(unittest.TestCase):
         caller.assert_called_once()
         payload = caller.call_args.args[0]
         self.assertEqual(caller.call_args.kwargs["attempts"], 1)
-        self.assertEqual(payload["text"]["format"]["name"], "notice_briefing")
+        output_format = payload["text"]["format"]
+        self.assertEqual(output_format["name"], "notice_briefing")
+        self.assertTrue(output_format["strict"])
+        self.assertEqual(payload["max_output_tokens"], 2000)
+        properties = output_format["schema"]["properties"]
+        self.assertEqual(properties["checks"]["maxItems"], 3)
+        self.assertEqual(properties["document_ids"]["maxItems"], 4)
+        evidence_ids = properties["checks"]["items"]["properties"]["evidence_ids"]
+        self.assertEqual((evidence_ids["minItems"], evidence_ids["maxItems"]), (1, 3))
         self.assertEqual(payload["model"], "mock-model")
         self.assertFalse(payload["store"])
         self.assertNotIn("내부 업체명", payload["input"][0]["content"])
@@ -93,5 +101,16 @@ class NoticeBriefingTest(unittest.TestCase):
             self.assertIsNone(notice_briefing.generate_briefing("N1", [PARTICIPATION]))
         with patch.object(notice_briefing, "call_openai", side_effect=RuntimeError("OpenAI HTTP 429")) as caller:
             with self.assertRaisesRegex(RuntimeError, "OpenAI HTTP 429"):
+                notice_briefing.generate_briefing("N1", [PARTICIPATION])
+            caller.assert_called_once()
+
+    def test_output_truncated_at_limit_is_not_returned_or_retried(self):
+        incomplete = {
+            "status": "incomplete",
+            "incomplete_details": {"reason": "max_output_tokens"},
+            "usage": {"output_tokens": 2000},
+        }
+        with patch.object(notice_briefing, "call_openai", return_value=incomplete) as caller:
+            with self.assertRaisesRegex(ValueError, "Incomplete"):
                 notice_briefing.generate_briefing("N1", [PARTICIPATION])
             caller.assert_called_once()
