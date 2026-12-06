@@ -1,0 +1,354 @@
+"""관리자 검토: 규칙으로 못 만든 제출서류·배점을 관리자가 확인하고 반영한다.
+
+- documents: 규칙으로 제출서류 목록을 못 만든 공고 (분석 DONE 인데 서류 0개 = GUIDE)
+- rules: 적격심사기준은 있는데 배점(evaluation_rule)을 못 읽은 공고
+초안(LLM 불러오기 또는 관리자 저장)은 admin_review 에만 있고, 반영(publish)해야 사용자 화면에 나간다.
+반영한 행은 updated_by='USER' → 규칙 재실행(analyze_documents·extract_evaluation_rules)이 덮어쓰지 않는다.
+
+    python -m backend.admin_review export --kind rules --out dist/review-rules     # 검토 대상 원문 → 공고별 JSON
+    python -m backend.admin_review import --kind rules <초안 파일…>                # LLM 초안 → 임시 저장(DRAFT)
+"""
+import argparse
+import json
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+
+from backend.db.init_db import DEFAULT_DB_PATH, init_db
+
+KINDS = ("documents", "rules")
+STAGES = ("BASIC", "ELIGIBILITY", "QUALIFICATION", "SUPERVISOR")
+DEPARTMENTS = ("CONTRACT_DEPT", "SUPERVISOR_DEPT")
+REQUIREMENTS = ("REQUIRED", "CONDITIONAL", "OPTIONAL")
+CATEGORIES = ("PRICE", "PERFORMANCE", "MANAGEMENT", "OFFICE", "BONUS", "PENALTY", "PASS_SCORE")
+RULE_TYPES = ("GROUP", "FORMULA", "TABLE", "FIXED", "THRESHOLD")
+ROUNDING = ("ROUND", "FLOOR", "CEIL")
+
+
+class ReviewError(ValueError):
+    """잘못된 초안 → 400 (문구 그대로 보여 준다)"""
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _require_admin(user):
+    if not user or not user.get("is_admin"):
+        raise PermissionError("관리자만 볼 수 있습니다.")
+
+
+def _kind(kind):
+    if kind not in KINDS:
+        raise ReviewError("kind 는 documents(제출서류) 또는 rules(배점)입니다.")
+    return kind
+
+
+# ------------------------------------------------------------------ 대상
+TARGETS = {
+    "documents": """SELECT n.notice_no FROM bid_notice n JOIN notice_analysis_cache c ON c.notice_no = n.notice_no
+                    WHERE c.analysis_status = 'DONE'
+                      AND NOT EXISTS (SELECT 1 FROM required_document_item i WHERE i.notice_no = n.notice_no)""",
+    "rules": """SELECT n.notice_no FROM bid_notice n
+                WHERE EXISTS (SELECT 1 FROM bid_attachment a WHERE a.notice_no = n.notice_no AND a.doc_kind = 'CRITERIA')
+                  AND NOT EXISTS (SELECT 1 FROM evaluation_rule e WHERE e.notice_no = n.notice_no)""",
+}
+LIVE_COUNT = {"documents": "SELECT count(*) FROM required_document_item WHERE notice_no=?",
+              "rules": "SELECT count(*) FROM evaluation_rule WHERE notice_no=?"}
+
+
+def _state(row):
+    """검토 전(TODO) / 임시 저장(DRAFT) / 반영됨(PUBLISHED). 반영 후 다시 저장하면 DRAFT + published_at 있음"""
+    return row["status"] if row else "TODO"
+
+
+def list_reviews(db, user, kind):
+    """GET /api/admin/reviews?kind= — 검토 대상 공고 (규칙 실패 공고 + 이미 검토를 시작한 공고)"""
+    _require_admin(user)
+    kind = _kind(kind)
+    nos = {r[0] for r in db.execute(TARGETS[kind])}
+    nos |= {r[0] for r in db.execute("SELECT notice_no FROM admin_review WHERE kind=?", (kind,))}
+    out = []
+    for no in sorted(nos):
+        n = db.execute("SELECT title, attend_req_close_at FROM bid_notice WHERE notice_no=?", (no,)).fetchone()
+        r = db.execute("SELECT * FROM admin_review WHERE notice_no=? AND kind=?", (no, kind)).fetchone()
+        out.append({"notice_no": no, "title": n["title"], "attend_req_close_at": n["attend_req_close_at"],
+                    "status": _state(r), "draft_count": len(json.loads(r["draft"])) if r else 0,
+                    "live_count": db.execute(LIVE_COUNT[kind], (no,)).fetchone()[0],
+                    "updated_at": r["updated_at"] if r else None, "published_at": r["published_at"] if r else None})
+    order = {"TODO": 0, "DRAFT": 1, "PUBLISHED": 2}
+    out.sort(key=lambda x: (order[x["status"]], x["attend_req_close_at"] or ""), reverse=False)
+    return {"kind": kind, "reviews": out}
+
+
+def _live(db, kind, notice_no):
+    """지금 사용자에게 보이는 내용을 초안 형식으로"""
+    if kind == "documents":
+        return [dict(r) for r in db.execute("""
+            SELECT stage, submit_to, name, requirement_type, alternative_group, condition_note, validity_note,
+                   source_attachment_id, source_location, source_quote
+            FROM required_document_item WHERE notice_no=? ORDER BY stage, position""", (notice_no,))]
+    rows = db.execute("SELECT * FROM evaluation_rule WHERE notice_no=? ORDER BY position", (notice_no,)).fetchall()
+    pos = {r["id"]: i for i, r in enumerate(rows, 1)}
+    return [{"parent_position": pos.get(r["parent_id"]), "category": r["category"], "item_name": r["item_name"],
+             "rule_type": r["rule_type"], "max_score": r["max_score"], "formula": r["formula"],
+             "parameters": json.loads(r["parameters"]) if r["parameters"] else None, "input_key": r["input_key"],
+             "rounding_digits": r["rounding_digits"], "rounding_mode": r["rounding_mode"],
+             "attachment_id": r["attachment_id"], "source_location": r["source_location"],
+             "source_quote": r["source_quote"]} for r in rows]
+
+
+def get_review(db, user, kind, notice_no):
+    """GET /api/admin/reviews/<kind>/<공고번호> — 공고 정보·첨부·초안(없으면 지금 반영된 내용)"""
+    _require_admin(user)
+    kind = _kind(kind)
+    n = db.execute("SELECT notice_no, title, presumed_price, attend_req_close_at FROM bid_notice WHERE notice_no=?",
+                   (notice_no,)).fetchone()
+    if n is None:
+        return None
+    r = db.execute("SELECT * FROM admin_review WHERE notice_no=? AND kind=?", (notice_no, kind)).fetchone()
+    live = _live(db, kind, notice_no)
+    return {"kind": kind, **dict(n), "status": _state(r),
+            "draft": json.loads(r["draft"]) if r else live, "draft_source": r["draft_source"] if r else None,
+            "live": live, "updated_at": r["updated_at"] if r else None,
+            "published_at": r["published_at"] if r else None,
+            "attachments": [{**dict(a), "url": f"/api/attachments/{a['id']}"} for a in db.execute(
+                """SELECT id, filename, doc_kind FROM bid_attachment WHERE notice_no=? AND download_status='SUCCESS'
+                   ORDER BY id""", (notice_no,))]}
+
+
+# ------------------------------------------------------------------ 초안 검사
+def _text(v, field, required=False):
+    if v is None or (isinstance(v, str) and not v.strip()):
+        if required:
+            raise ReviewError(f"{field} 를 입력하세요.")
+        return None
+    if not isinstance(v, str):
+        raise ReviewError(f"{field} 는 글자여야 합니다.")
+    return v.strip()
+
+
+def _attachment(db, notice_no, v, field):
+    if v is None:
+        return None
+    if type(v) is not int or not db.execute("SELECT 1 FROM bid_attachment WHERE id=? AND notice_no=?",
+                                             (v, notice_no)).fetchone():
+        raise ReviewError(f"{field} 가 이 공고의 첨부파일이 아닙니다: {v}")
+    return v
+
+
+def _choice(v, allowed, field, default=None):
+    v = default if v is None else v
+    if v not in allowed:
+        raise ReviewError(f"{field} 는 {', '.join(allowed)} 중 하나입니다.")
+    return v
+
+
+def check_documents(db, notice_no, items):
+    out = []
+    for i, it in enumerate(items, 1):
+        if not isinstance(it, dict):
+            raise ReviewError(f"{i}번째 서류 형식이 잘못됐습니다.")
+        out.append({"stage": _choice(it.get("stage"), STAGES, "stage"),
+                    "submit_to": _choice(it.get("submit_to"), DEPARTMENTS, "submit_to", "CONTRACT_DEPT"),
+                    "name": _text(it.get("name"), "서류 이름", required=True),
+                    "requirement_type": _choice(it.get("requirement_type"), REQUIREMENTS, "requirement_type"),
+                    **{k: _text(it.get(k), k) for k in ("alternative_group", "condition_note", "validity_note",
+                                                        "source_location", "source_quote")},
+                    "source_attachment_id": _attachment(db, notice_no, it.get("source_attachment_id"),
+                                                        "source_attachment_id")})
+    return out
+
+
+def check_rules(db, notice_no, rows):
+    out = []
+    for i, r in enumerate(rows, 1):
+        if not isinstance(r, dict):
+            raise ReviewError(f"{i}번째 배점 행 형식이 잘못됐습니다.")
+        parent = r.get("parent_position")
+        if parent is not None and (type(parent) is not int or not 1 <= parent < i):
+            raise ReviewError(f"{i}번째 행의 parent_position 은 앞 행 번호(1~{i - 1})여야 합니다.")
+        if parent is not None and out[parent - 1]["rule_type"] != "GROUP":
+            raise ReviewError(f"{i}번째 행의 상위 행({parent})이 GROUP 이 아닙니다.")
+        score = r.get("max_score")
+        if score is not None and (isinstance(score, bool) or not isinstance(score, (int, float))):
+            raise ReviewError(f"{i}번째 행의 max_score 는 숫자입니다.")
+        params = r.get("parameters")
+        if isinstance(params, str):
+            try:
+                params = json.loads(params) if params.strip() else None
+            except ValueError:
+                raise ReviewError(f"{i}번째 행의 parameters 가 JSON 이 아닙니다.") from None
+        if params is not None and not isinstance(params, dict):
+            raise ReviewError(f"{i}번째 행의 parameters 는 JSON 객체입니다.")
+        digits = r.get("rounding_digits")
+        if digits is not None and type(digits) is not int:
+            raise ReviewError(f"{i}번째 행의 rounding_digits 는 정수입니다.")
+        out.append({"parent_position": parent,
+                    "category": _choice(r.get("category"), CATEGORIES, "category"),
+                    "item_name": _text(r.get("item_name"), "항목 이름", required=True),
+                    "rule_type": _choice(r.get("rule_type"), RULE_TYPES, "rule_type"),
+                    "max_score": score, "formula": _text(r.get("formula"), "formula"), "parameters": params,
+                    "input_key": _text(r.get("input_key"), "input_key"), "rounding_digits": digits,
+                    "rounding_mode": None if r.get("rounding_mode") is None else
+                    _choice(r.get("rounding_mode"), ROUNDING, "rounding_mode"),
+                    "attachment_id": _attachment(db, notice_no, r.get("attachment_id"), "attachment_id"),
+                    "source_location": _text(r.get("source_location"), "source_location"),
+                    "source_quote": _text(r.get("source_quote"), "source_quote")})
+    return out
+
+
+CHECK = {"documents": check_documents, "rules": check_rules}
+
+
+# ------------------------------------------------------------------ 저장·반영
+def save_draft(db, user, kind, notice_no, body, source="ADMIN"):
+    """PUT /api/admin/reviews/<kind>/<공고번호> {"items": [...]} — 임시 저장 (사용자에게 안 보임)"""
+    _require_admin(user)
+    kind = _kind(kind)
+    if not db.execute("SELECT 1 FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone():
+        return None
+    items = (body or {}).get("items")
+    if not isinstance(items, list):
+        raise ReviewError("items 는 목록이어야 합니다.")
+    draft = CHECK[kind](db, notice_no, items)
+    with db:
+        db.execute("""INSERT INTO admin_review (notice_no, kind, status, draft, draft_source, updated_at, updated_by)
+                      VALUES (?,?,'DRAFT',?,?,?,?) ON CONFLICT(notice_no, kind) DO UPDATE SET status='DRAFT',
+                      draft=excluded.draft, draft_source=excluded.draft_source, updated_at=excluded.updated_at,
+                      updated_by=excluded.updated_by""",
+                   (notice_no, kind, json.dumps(draft, ensure_ascii=False), source, _now(), user.get("user_id")))
+    return get_review(db, user, kind, notice_no)
+
+
+def _sha(db, attachment_id):
+    if attachment_id is None:
+        return None
+    return db.execute("SELECT sha256 FROM bid_attachment WHERE id=?", (attachment_id,)).fetchone()[0]
+
+
+def _publish_documents(db, notice_no, items, now):
+    db.execute("DELETE FROM required_document_item WHERE notice_no=?", (notice_no,))
+    pos = {}
+    for it in items:
+        pos[it["stage"]] = pos.get(it["stage"], 0) + 1
+        db.execute("""INSERT INTO required_document_item (notice_no, stage, submit_to, position, name, requirement_type,
+                      alternative_group, condition_note, validity_note, source_attachment_id, source_location,
+                      source_quote, source_sha256, updated_by, verification_status)
+                      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'USER','VERIFIED')""",
+                   (notice_no, it["stage"], it["submit_to"], pos[it["stage"]], it["name"], it["requirement_type"],
+                    it["alternative_group"], it["condition_note"], it["validity_note"], it["source_attachment_id"],
+                    it["source_location"], it["source_quote"], _sha(db, it["source_attachment_id"])))
+    db.execute("""INSERT INTO notice_analysis_cache (notice_no, analysis_status, analyzed_at) VALUES (?, 'DONE', ?)
+                  ON CONFLICT(notice_no) DO UPDATE SET analysis_status='DONE', invalidated_at=NULL""", (notice_no, now))
+
+
+def _publish_rules(db, notice_no, rows, now):
+    db.execute("DELETE FROM evaluation_rule WHERE notice_no=?", (notice_no,))
+    ids = []
+    for pos, r in enumerate(rows, 1):
+        cur = db.execute("""INSERT INTO evaluation_rule (notice_no, parent_id, position, category, item_name, rule_type,
+                            max_score, formula, parameters, input_key, rounding_digits, rounding_mode, attachment_id,
+                            source_sha256, source_location, source_quote, verification_status, updated_by,
+                            extracted_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'VERIFIED','USER',?,?)""",
+                         (notice_no, ids[r["parent_position"] - 1] if r["parent_position"] else None, pos,
+                          r["category"], r["item_name"], r["rule_type"], r["max_score"], r["formula"],
+                          json.dumps(r["parameters"], ensure_ascii=False) if r["parameters"] is not None else None,
+                          r["input_key"], r["rounding_digits"], r["rounding_mode"], r["attachment_id"],
+                          _sha(db, r["attachment_id"]), r["source_location"], r["source_quote"], now, now))
+        ids.append(cur.lastrowid)
+
+
+def publish(db, user, kind, notice_no):
+    """POST /api/admin/reviews/<kind>/<공고번호>/publish — 임시 저장한 초안을 사용자 화면에 반영"""
+    _require_admin(user)
+    kind = _kind(kind)
+    r = db.execute("SELECT * FROM admin_review WHERE notice_no=? AND kind=?", (notice_no, kind)).fetchone()
+    if r is None:
+        if not db.execute("SELECT 1 FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone():
+            return None
+        raise ReviewError("저장한 초안이 없습니다. 먼저 저장하세요.")
+    draft = CHECK[kind](db, notice_no, json.loads(r["draft"]))  # 저장 뒤 첨부가 바뀌었을 수도 있어 다시 검사
+    now = _now()
+    with db:
+        (_publish_documents if kind == "documents" else _publish_rules)(db, notice_no, draft, now)
+        db.execute("UPDATE admin_review SET status='PUBLISHED', published_at=?, published_by=? WHERE notice_no=? AND kind=?",
+                   (now, user.get("user_id"), notice_no, kind))
+    return get_review(db, user, kind, notice_no)
+
+
+def documents_under_review(db, notice_no, items, status):
+    """공고 상세 required_documents.under_review: 규칙으로 목록을 못 만들었고 아직 관리자가 반영 안 함"""
+    if items or status != "DONE":
+        return False
+    return not db.execute("SELECT 1 FROM admin_review WHERE notice_no=? AND kind='documents' AND status='PUBLISHED'",
+                          (notice_no,)).fetchone()
+
+
+# ------------------------------------------------------------------ 명령 (서버에서 실행)
+def export(db, kind, out_dir):
+    """검토 전(TODO) 공고의 원문 → 공고별 JSON (LLM 초안 만들 때 쓰는 원본 데이터)"""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    admin = {"is_admin": True}
+    n = 0
+    for rv in list_reviews(db, admin, kind)["reviews"]:
+        if rv["status"] != "TODO":
+            continue
+        no = rv["notice_no"]
+        notice = dict(db.execute("""SELECT notice_no, title, purchase_type, item_type, presumed_price, notice_date,
+                                    attend_req_close_at FROM bid_notice WHERE notice_no=?""", (no,)).fetchone())
+        notice["documents"] = [dict(d) for d in db.execute("""
+            SELECT a.id AS attachment_id, a.filename, a.doc_kind, a.sha256, c.read_status, c.text
+            FROM bid_attachment a LEFT JOIN bid_document_content c ON c.attachment_id = a.id
+            WHERE a.notice_no=? AND a.download_status='SUCCESS' ORDER BY a.id""", (no,))]
+        (out_dir / f"{no}.json").write_text(json.dumps(notice, ensure_ascii=False, indent=2), encoding="utf-8")
+        n += 1
+    return n
+
+
+def _draft_records(path):
+    """초안 파일: JSON 1개 또는 JSONL. {"notice_no", "items"} / {"notice_no", "rows"} / {"notice_no", "result": {...}}"""
+    text = Path(path).read_text(encoding="utf-8").strip()
+    records = [json.loads(line) for line in text.splitlines() if line.strip()] if path.suffix == ".jsonl" \
+        else [json.loads(text)]
+    for rec in records:
+        body = rec.get("result") or rec
+        yield rec["notice_no"], body.get("items", body.get("rows"))
+
+
+def import_drafts(db, kind, paths):
+    admin = {"is_admin": True, "user_id": None}
+    done, failed = [], []
+    for path in paths:
+        for no, items in _draft_records(Path(path)):
+            try:
+                if save_draft(db, admin, kind, no, {"items": items}, source="LLM") is None:
+                    raise ReviewError("없는 공고")
+                done.append(no)
+            except ReviewError as exc:
+                failed.append((no, str(exc)))
+    return done, failed
+
+
+def main():
+    ap = argparse.ArgumentParser(description="관리자 검토 원문 내보내기·초안 불러오기")
+    ap.add_argument("action", choices=("export", "import"))
+    ap.add_argument("--kind", choices=KINDS, required=True)
+    ap.add_argument("--db", default=str(DEFAULT_DB_PATH))
+    ap.add_argument("--out", type=Path, help="export: 저장 폴더 (기본 dist/review-<kind>)")
+    ap.add_argument("files", nargs="*", help="import: 초안 파일 (.json / .jsonl)")
+    args = ap.parse_args()
+    db = init_db(args.db)
+    db.row_factory = sqlite3.Row
+    if args.action == "export":
+        out = args.out or Path("dist") / f"review-{args.kind}"
+        print(f"검토 전 공고 {export(db, args.kind, out)}건 → {out}")
+    else:
+        done, failed = import_drafts(db, args.kind, args.files)
+        print(f"임시 저장 {len(done)}건, 실패 {len(failed)}건")
+        for no, why in failed:
+            print(f"  {no}: {why}")
+
+
+if __name__ == "__main__":
+    main()

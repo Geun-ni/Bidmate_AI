@@ -156,3 +156,19 @@ CREATE TABLE IF NOT EXISTS llm_failure_case (
 );
 CREATE INDEX IF NOT EXISTS llm_failure_case_at ON llm_failure_case (at);
 CREATE UNIQUE INDEX IF NOT EXISTS llm_failure_case_once ON llm_failure_case (at, phase, task, ifnull(response_id, ''));
+
+-- 관리자 검토: 규칙으로 못 만든 제출서류(documents)·배점(rules) 초안 → 관리자 저장(DRAFT) → 서버 반영(PUBLISHED)
+-- draft 는 초안 JSON 목록. 반영하면 required_document_item / evaluation_rule 에 updated_by='USER' 로 들어간다.
+-- 반영 후 다시 고쳐 저장하면 status=DRAFT 가 되지만, 다시 반영할 때까지 이전에 반영한 내용이 사용자에게 보인다.
+CREATE TABLE IF NOT EXISTS admin_review (
+    notice_no     TEXT NOT NULL REFERENCES bid_notice(notice_no) ON DELETE CASCADE,
+    kind          TEXT NOT NULL CHECK (kind IN ('documents', 'rules')),
+    status        TEXT NOT NULL CHECK (status IN ('DRAFT', 'PUBLISHED')),
+    draft         TEXT NOT NULL,                     -- JSON 목록 (제출서류 항목 또는 배점 행)
+    draft_source  TEXT,                              -- 초안 출처: LLM(불러오기) / ADMIN(화면에서 저장)
+    updated_at    TEXT NOT NULL,
+    updated_by    TEXT REFERENCES app_user(user_id) ON DELETE SET NULL,
+    published_at  TEXT,
+    published_by  TEXT REFERENCES app_user(user_id) ON DELETE SET NULL,
+    PRIMARY KEY (notice_no, kind)
+);

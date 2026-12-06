@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from ai.summary import summarize_notice
 from ai import qna
-from backend import (auth, companies_api, email_code, favorites, feedback, llm_usage_store, notices_api, schedule,
+from backend import (admin_review, auth, companies_api, email_code, favorites, feedback, llm_usage_store, notices_api, schedule,
                      scoring, uploaded_criteria)
 from backend.matching import match_notice
 
@@ -157,6 +157,14 @@ window.close();</script>""")
                 return (lambda db, b: feedback.get_feedback(db, user, fid)), True
             case ("PUT", ["api", "admin", "feedback", fid]):          # 처리 상태 {"status": NEW|CHECKED|DONE}
                 return (lambda db, b: feedback.set_status(db, user, fid, b)), True
+            case ("GET", ["api", "admin", "reviews"]):               # 검토 대상 공고 (관리자만, ?kind=documents|rules)
+                return (lambda db, b: admin_review.list_reviews(db, user, q("kind"))), True
+            case ("GET", ["api", "admin", "reviews", kind, no]):     # 공고 1건: 첨부·초안·반영된 내용
+                return (lambda db, b: admin_review.get_review(db, user, kind, no)), True
+            case ("PUT", ["api", "admin", "reviews", kind, no]):     # 임시 저장 {"items": [...]} (사용자에게 안 보임)
+                return (lambda db, b: admin_review.save_draft(db, user, kind, no, b)), True
+            case ("POST", ["api", "admin", "reviews", kind, no, "publish"]):  # 서버 반영 (검토 완료)
+                return (lambda db, b: admin_review.publish(db, user, kind, no)), True
             case ("GET", ["api", "admin", "llm-failures"]):           # LLM 실패 사례 목록·유형별 건수 (관리자만, ?days=&task=&limit=)
                 return (lambda db, b: llm_usage_store.list_failures(
                     db, user, q("days") or 30, q("task") or None, q("limit") or 100)), True
@@ -312,7 +320,7 @@ window.close();</script>""")
             self.send_json(403, {"error": str(exc)})
         except companies_api.DuplicateCompany as exc:  # 이미 등록된 사업자번호 → 그 업체로 합류 안내
             self.send_json(409, {"error": str(exc), "company": exc.company})
-        except (companies_api.InputError, uploaded_criteria.UploadError) as exc:
+        except (companies_api.InputError, uploaded_criteria.UploadError, admin_review.ReviewError) as exc:
             self.send_json(400, {"error": str(exc)})
         except (TypeError, ValueError, IndexError, KeyError) as exc:  # 입력값 형식 오류
             self.send_json(400, {"error": f"입력값을 확인하세요: {exc}"})
