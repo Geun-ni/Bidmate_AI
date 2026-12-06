@@ -136,6 +136,10 @@ export const updateCompany = (id, body) => request("PUT", `/api/companies/${enc(
 export const lookupCompany = (brn) => get(`/api/companies/lookup?brn=${enc(brn)}`);
 /** 가입 후 기존 업체 합류 요청 (소유자 승인 전까지 대기) */
 export const requestJoin = (id) => request("POST", `/api/companies/${enc(id)}/join-requests`);
+/** 업체 삭제 (소유자, 다른 승인된 구성원이 없을 때만). 업체 데이터가 모두 지워진다 */
+export const deleteCompany = (id) => request("DELETE", `/api/companies/${enc(id)}`);
+/** 업체 나가기 (구성원) · 합류 요청 취소 (승인 대기 중) */
+export const leaveCompany = (id) => request("DELETE", `/api/companies/${enc(id)}/members/me`);
 /** 소유자 넘기기 (승인된 구성원에게). 넘긴 사람은 구성원으로 남는다 */
 export const transferOwner = (id, userId) => request("PUT", `/api/companies/${enc(id)}/owner`, { user_id: userId });
 export const fetchMembers = (id) => get(`/api/companies/${enc(id)}/members`);
@@ -222,4 +226,12 @@ export const fetchAdminFeedbackItem = (id) => get(`/api/admin/feedback/${enc(id)
 /** status: NEW(미확인) · CHECKED(확인함) · DONE(반영함) → 바뀐 1건 */
 export const setAdminFeedbackStatus = (id, status) => request("PUT", `/api/admin/feedback/${enc(id)}`, { status });
 /** CSV 내려받기 (목록과 같은 필터). 파일 이름은 서버가 준다 (bidmate_feedback_YYYYMMDD.csv) */
+/* ───────── 관리자 검토 (규칙으로 못 만든 제출서류·배점, kind: documents | rules) ───────── */
+export const fetchAdminReviews = (kind) => get(`/api/admin/reviews?kind=${enc(kind)}`);
+export const fetchAdminReview = (kind, no) => get(`/api/admin/reviews/${enc(kind)}/${enc(no)}`);
+/** 임시 저장 (사용자에게 안 보임) */
+export const saveAdminReview = (kind, no, items) => request("PUT", `/api/admin/reviews/${enc(kind)}/${enc(no)}`, { items });
+/** 서버 반영 (사용자 화면에 바로 나감) */
+export const publishAdminReview = (kind, no) => request("POST", `/api/admin/reviews/${enc(kind)}/${enc(no)}/publish`);
+
 export const downloadAdminFeedbackCsv = (filters) => downloadFile(`/api/admin/feedback/export?${feedbackQuery(filters)}`);

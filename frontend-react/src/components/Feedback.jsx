@@ -168,15 +168,27 @@ function FeedbackDialog({ preset, onClose }) {
  * 결과 옆의 짧은 반응. 👎이면 "무엇이 틀렸나요?" 한 줄을 받는다.
  * target: judgment | score | qna, refId: 공고번호·답변 id 등 (같은 대상에 다시 누르면 바뀐 값으로 보낸다)
  */
-export function FeedbackReaction({ target, refId, question, extra, compact = false }) {
+/** 로그인해야 남길 수 있는 반응 (서버가 사용자별로 마지막 값만 남긴다, #66) */
+const LOGIN_TARGETS = new Set(["documents", "rules", "qna"]);
+
+/**
+ * 👍👎 반응. reasons: 👎일 때 고를 사유 목록 (없으면 자유 입력만). noticeId: 공고번호 (refId가 공고번호가 아닐 때)
+ * label: compact 에서 버튼 옆에 짧게 보일 말 (question 은 화면 읽기용으로 쓰인다)
+ * 로그인 필수 대상은 로그인 전에는 보이지 않고, 누른 값은 계정별로 기억한다.
+ */
+export function FeedbackReaction({ target, refId, question, extra, compact = false, reasons = null, noticeId, label }) {
   const { user, company, testMode } = useAppState();
-  const key = `${target}:${refId}`;
+  const loginOnly = LOGIN_TARGETS.has(target);
+  const key = loginOnly ? `${user?.user_id ?? "-"}:${target}:${refId}` : `${target}:${refId}`;
   const [value, setValue] = useState(() => reactedValue(key));
   const [askWhy, setAskWhy] = useState(false);
+  const [reason, setReason] = useState("");
   const [comment, setComment] = useState("");
+  // 계정이 바뀌면 그 계정이 누른 값으로
+  useEffect(() => setValue(reactedValue(key)), [key]);
   const [state, setState] = useState({ busy: false, sent: false, error: "" });
 
-  const send = async (v, why = null) => {
+  const send = async (v, why = null, picked = null) => {
     setState({ busy: true, sent: false, error: "" });
     try {
       await sendFeedback({
@@ -185,8 +197,8 @@ export function FeedbackReaction({ target, refId, question, extra, compact = fal
         ref_id: refId,
         value: v,
         comment: why,
-        extra: extra ?? null,
-        context: feedbackContext({ user, company, testMode, noticeId: target !== "qna" ? refId : undefined }),
+        extra: picked ? { ...(extra ?? {}), reason: picked } : extra ?? null,
+        context: feedbackContext({ user, company, testMode, noticeId: noticeId ?? (target !== "qna" ? refId : undefined) }),
       });
       rememberReaction(key, v);
       setValue(v);
@@ -206,9 +218,11 @@ export function FeedbackReaction({ target, refId, question, extra, compact = fal
     send("up");
   };
 
+  if (loginOnly && !user) return null;
+
   return (
     <div className={`fb-react${compact ? " compact" : ""}`}>
-      {!compact && <span className="xsmall muted">{question}</span>}
+      {(!compact || label) && <span className="xsmall muted">{compact ? label : question}</span>}
       <div className="fb-react-btns" role="group" aria-label={question}>
         <button type="button" className={`fb-thumb${value === "up" ? " on" : ""}`} aria-pressed={value === "up"} onClick={() => pick("up")} disabled={state.busy} title="정확해요">👍</button>
         <button type="button" className={`fb-thumb${value === "down" ? " on" : ""}`} aria-pressed={value === "down"} onClick={() => pick("down")} disabled={state.busy} title="틀렸어요">👎</button>
@@ -219,11 +233,19 @@ export function FeedbackReaction({ target, refId, question, extra, compact = fal
           className="fb-why"
           onSubmit={(e) => {
             e.preventDefault();
-            send("down", comment.trim() || null);
+            if (reasons && !reason) return;
+            send("down", comment.trim() || null, reason || null);
           }}
         >
+          {reasons && (
+            <div className="fb-reasons" role="radiogroup" aria-label="틀린 이유">
+              {reasons.map((r) => (
+                <button key={r} type="button" role="radio" aria-checked={reason === r} className={`fb-reason${reason === r ? " on" : ""}`} onClick={() => setReason(r)}>{r}</button>
+              ))}
+            </div>
+          )}
           <input className="input" value={comment} onChange={(e) => setComment(e.target.value)} placeholder="무엇이 틀렸나요? (선택)" maxLength={300} autoFocus />
-          <button type="submit" className="btn btn-sm btn-primary" disabled={state.busy}>보내기</button>
+          <button type="submit" className="btn btn-sm btn-primary" disabled={state.busy || (reasons && !reason)}>보내기</button>
         </form>
       )}
       {state.error && <span className="xsmall fb-err">{state.error}</span>}

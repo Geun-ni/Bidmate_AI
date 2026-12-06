@@ -1,4 +1,7 @@
+import { useState } from "react";
 import { useAppState } from "../../state/AppState.jsx";
+import { feedbackContext, sendFeedback } from "../../lib/feedback.js";
+import { FeedbackReaction } from "../Feedback.jsx";
 import { EmptyState, NoticeBox, Source, Term } from "../ui.jsx";
 import Attachments from "./Attachments.jsx";
 import "./DocsTab.css";
@@ -18,6 +21,8 @@ const REQUIREMENT = {
   OPTIONAL: { label: "선택", cls: "badge-outline" },
 };
 const SUBMIT_TO = { CONTRACT_DEPT: "계약부서", SUPERVISOR_DEPT: "감독부서" };
+/** 서류 👎 사유 (#67) */
+const DOC_REASONS = ["서류가 아님", "필수 여부가 틀림", "조건이 틀림", "기타"];
 
 /** FUNC-025: 서류별 상태 4가지 */
 const STATUSES = [
@@ -61,6 +66,9 @@ function EmptyDocs({ notice }) {
     return <EmptyState title="원본 문서를 확보하지 못했습니다">공고문과 적격심사기준이 없어 제출서류를 뽑지 못했습니다. SRM에서 원문을 직접 확인해 주세요.</EmptyState>;
   }
   const status = notice.requiredDocsStatus;
+  if (notice.requiredDocsUnderReview) {
+    return <EmptyState title="관리자가 제출서류 목록을 확인하고 있습니다">자동으로 목록을 만들지 못한 공고라 관리자가 원문을 보고 정리하는 중입니다. 확인이 끝나면 여기에 목록이 나옵니다. 그동안은 아래 원본 문서에서 제출서류 항목을 확인해 주세요.</EmptyState>;
+  }
   if (status === null || status === "PENDING") {
     return <EmptyState title="필요서류를 분석하는 중입니다">분석이 끝나면 여기에 목록이 나옵니다. 그동안은 아래 원본 문서에서 제출서류 항목을 확인해 주세요.</EmptyState>;
   }
@@ -80,6 +88,7 @@ export default function DocsTab({ notice }) {
         <section className="card">
           <EmptyDocs notice={notice} />
         </section>
+        {notice.status !== "CANCELLED" && <MissingReport notice={notice} />}
         {notice.status !== "CANCELLED" && <Attachments notice={notice} />}
       </>
     );
@@ -113,7 +122,7 @@ export default function DocsTab({ notice }) {
           <div className="doc-title">
             <span className="doc-name">{d.name}</span>
             <span className={`badge ${req.cls}`}>{req.label}</span>
-            {d.needsCheck && <span className="badge badge-warn doc-verify">원문 확인 필요</span>}
+            {d.fromList && <span className="doc-from" title="한전 공종별 기준 제출서류 목록에서 가져온 서류입니다">기준 목록</span>}
           </div>
           <StatusPicker name={d.name} value={st} onChange={(v) => setDocStatus(notice.id, d.name, v)} />
         </div>
@@ -124,7 +133,19 @@ export default function DocsTab({ notice }) {
             {showSubmitTo && d.submitTo && <div><dt>제출처</dt><dd>{SUBMIT_TO[d.submitTo] ?? d.submitTo}</dd></div>}
           </dl>
         )}
-        <Source text={d.source} />
+        <div className="doc-foot">
+          {d.source && <Source text={d.source} />}
+          <FeedbackReaction
+            compact
+            target="documents"
+            refId={`${notice.id}:${d.stage}:${d.position}`}
+            noticeId={notice.id}
+            question={`${d.name} 항목이 맞나요?`}
+            reasons={DOC_REASONS}
+            label="이 서류가 맞나요?"
+            extra={{ name: d.name, stage: d.stage, requirement: d.requirement, verification_status: d.fromList ? "VERIFIED" : "REVIEW" }}
+          />
+        </div>
       </li>
     );
   };
@@ -133,9 +154,13 @@ export default function DocsTab({ notice }) {
     <>
       <section className="card card-pad docs-progress" aria-labelledby="docs-title" data-reveal>
         <div className="card-head" style={{ marginBottom: 6 }}>
-          <h2 id="docs-title" className="section-title">제출서류 체크리스트</h2>
+          <h2 id="docs-title" className="section-title">
+            제출서류 체크리스트
+            {notice.requiredDocsBand && <span className="badge badge-outline docs-band">{notice.requiredDocsBand}</span>}
+          </h2>
           <button type="button" className="btn btn-sm no-print" onClick={() => window.print()}>🖨 인쇄</button>
         </div>
+        {notice.requiredDocsNote && <p className="small docs-note">{notice.requiredDocsNote}</p>}
         <p className="small docs-count" aria-live="polite">
           <span>필수 서류 <strong className="num">{readyCount}</strong> / <span className="num">{required.length}</span>개 준비 <span className="muted">({pct}%)</span></span>
           {checkCount > 0 && <span className="badge badge-warn">확인 필요 {checkCount}건</span>}
@@ -148,14 +173,10 @@ export default function DocsTab({ notice }) {
         </p>
       </section>
 
-      {(notice.requiredDocsStatus === "FAILED" || notice.requiredDocsStatus === "PENDING" || unverified > 0) && (
+      {(notice.requiredDocsStatus === "PENDING" || unverified > 0) && (
         <NoticeBox tone="warn" icon="!">
-          {notice.requiredDocsStatus === "FAILED"
-            ? "AI 보완 분석에 실패해 규칙으로 찾은 서류만 보입니다. "
-            : notice.requiredDocsStatus === "PENDING"
-              ? "규칙으로 먼저 찾은 목록입니다. AI 보완 분석이 끝나면 더 채워질 수 있습니다. "
-              : ""}
-          <strong>빠지거나 잘못 잡힌 서류가 있을 수 있습니다.</strong> &lsquo;원문 확인 필요&rsquo; 서류는 원문 근거를 눌러 같이 확인하세요.
+          {notice.requiredDocsStatus === "PENDING" && "분석이 끝나지 않아 목록이 더 채워질 수 있습니다. "}
+          {unverified > 0 && <>공고 원문에서 찾은 서류 {unverified}개는 <strong>빠지거나 잘못 잡혔을 수 있습니다.</strong> 각 서류의 &lsquo;원문 근거&rsquo;를 눌러 같이 확인하세요.</>}
         </NoticeBox>
       )}
 
@@ -187,7 +208,69 @@ export default function DocsTab({ notice }) {
         </section>
       ))}
 
+      <MissingReport notice={notice} />
       <Attachments notice={notice} />
     </>
+  );
+}
+
+/** "서류가 빠졌어요" 누락 신고 (#67). 로그인한 사용자만 */
+function MissingReport({ notice }) {
+  const { user, company, testMode } = useAppState();
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState({ name: "", stage: "QUALIFICATION", note: "" });
+  const [state, setState] = useState({ busy: false, error: "", sent: false });
+  if (!user) return null;
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!form.name.trim()) return;
+    setState({ busy: true, error: "", sent: false });
+    try {
+      await sendFeedback({
+        kind: "reaction",
+        target: "documents",
+        value: "down",
+        ref_id: null,
+        extra: { missing: { name: form.name.trim(), stage: form.stage, note: form.note.trim() || null } },
+        context: feedbackContext({ user, company, testMode, noticeId: notice.id }),
+      });
+      setState({ busy: false, error: "", sent: true });
+      setForm({ name: "", stage: form.stage, note: "" });
+      setOpen(false);
+    } catch (err) {
+      setState({ busy: false, error: err.message, sent: false });
+    }
+  };
+  return (
+    <section className="card card-pad missing-report no-print">
+      <div className="missing-head">
+        <span className="small">목록에 없는 제출서류가 있나요?</span>
+        {!open && <button type="button" className="btn btn-sm" onClick={() => { setOpen(true); setState((s) => ({ ...s, sent: false })); }}>서류가 빠졌어요</button>}
+        {state.sent && !open && <span className="xsmall muted">알려 주셔서 고맙습니다. 확인 후 목록에 반영하겠습니다.</span>}
+      </div>
+      {open && (
+        <form className="missing-form" onSubmit={submit}>
+          <label className="field">
+            <span className="field-label small">서류명<span className="req">*</span></span>
+            <input className="input" value={form.name} maxLength={200} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="예: 시공능력평가액 확인서" autoFocus />
+          </label>
+          <label className="field">
+            <span className="field-label small">단계</span>
+            <select className="input" value={form.stage} onChange={(e) => setForm({ ...form, stage: e.target.value })}>
+              {STAGES.map((st) => <option key={st.id} value={st.id}>{st.title}</option>)}
+            </select>
+          </label>
+          <label className="field missing-note">
+            <span className="field-label small">메모</span>
+            <input className="input" value={form.note} maxLength={300} onChange={(e) => setForm({ ...form, note: e.target.value })} placeholder="어디에 나와 있는지 등 (선택)" />
+          </label>
+          <div className="missing-actions">
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => setOpen(false)}>취소</button>
+            <button type="submit" className="btn btn-sm btn-primary" disabled={state.busy || !form.name.trim()}>{state.busy ? "보내는 중…" : "신고하기"}</button>
+          </div>
+          {state.error && <p className="field-error">{state.error}</p>}
+        </form>
+      )}
+    </section>
   );
 }
