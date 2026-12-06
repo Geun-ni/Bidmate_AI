@@ -16,7 +16,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-from backend import auth, companies_api, notices_api, server
+from backend import auth, companies_api, email_code, notices_api, server
 from backend.db.init_db import DEFAULT_DB_PATH, init_db
 
 
@@ -60,6 +60,28 @@ class QnaApiTest(unittest.TestCase):
                 return res.status, json.loads(res.read())
         except urllib.error.HTTPError as exc:
             return exc.code, json.loads(exc.read())
+
+    def test_email_code_routes_without_login(self):
+        base = self.url.replace("/api/qna", "/api/auth/")
+        sent = []
+        with mock.patch.object(email_code, "send_mail", lambda to, subject, text: sent.append(text)):
+            status, body = self.post(json.dumps({"email": "nobody@bidmate.test", "purpose": "reset"}).encode(),
+                                     base + "email-code", login=False)
+            self.assertEqual((status, body["error"]), (404, email_code.NOT_REGISTERED))
+            status, body = self.post(json.dumps({"email": "new@bidmate.test", "purpose": "signup"}).encode(),
+                                     base + "email-code", login=False)
+            self.assertEqual(status, 200)
+        code = sent[0].split("인증번호: ")[1][:6]
+        signup = {"email": "new@bidmate.test", "password": "password-1"}
+        status, body = self.post(json.dumps({**signup, "code": "000000" if code != "000000" else "111111"}).encode(),
+                                 base + "signup", login=False)
+        self.assertEqual(status, 400)                                   # 틀린 번호로는 가입 안 됨
+        status, body = self.post(json.dumps({**signup, "code": code}).encode(), base + "signup", login=False)
+        self.assertEqual((status, body["user"]["email"]), (201, "new@bidmate.test"))
+        with mock.patch.object(email_code, "send_mail", mock.Mock(side_effect=OSError("down"))),                 mock.patch("sys.stderr"):
+            status, body = self.post(json.dumps({"email": "qna@bidmate.test", "purpose": "reset"}).encode(),
+                                     base + "email-code", login=False)
+        self.assertEqual(status, 503)                                   # 메일 실패는 알려 준다
 
     def get_status(self, path, login):
         req = urllib.request.Request(self.url.replace("/api/qna", path),

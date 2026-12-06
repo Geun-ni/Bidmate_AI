@@ -67,3 +67,14 @@ CREATE TABLE IF NOT EXISTS company_user (
     PRIMARY KEY (company_id, user_id)
 );
 CREATE INDEX IF NOT EXISTS company_user_user_idx ON company_user (user_id);
+
+-- 이메일 인증번호 (회원가입·비밀번호 찾기). 번호는 해시만 저장, 맞게 쓰면 지운다 (backend/email_code.py)
+CREATE TABLE IF NOT EXISTS email_code (
+    email       TEXT NOT NULL,
+    purpose     TEXT NOT NULL CHECK (purpose IN ('SIGNUP', 'RESET')),
+    code_hash   TEXT NOT NULL,
+    expires_at  INTEGER NOT NULL,                   -- 유닉스 초
+    attempts    INTEGER NOT NULL DEFAULT 0,         -- 틀린 횟수
+    sent_at     INTEGER NOT NULL,
+    PRIMARY KEY (email, purpose)
+);

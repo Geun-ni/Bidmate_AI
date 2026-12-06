@@ -11,8 +11,8 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from ai.summary import summarize_notice
 from ai import qna
-from backend import (auth, companies_api, favorites, feedback, llm_usage_store, notices_api, schedule, scoring,
-                     uploaded_criteria)
+from backend import (auth, companies_api, email_code, favorites, feedback, llm_usage_store, notices_api, schedule,
+                     scoring, uploaded_criteria)
 from backend.matching import match_notice
 
 
@@ -142,6 +142,10 @@ window.close();</script>""")
         match (method, parts):
             case ("POST", ["api", "qna"]):                            # 챗봇 답변 (하루 LLM 한도는 AI 모듈이 확인)
                 return (lambda db, b: qna.answer(db, b, user)), True
+            case ("POST", ["api", "auth", "email-code"]):             # 인증번호 메일 {email, purpose: signup|reset}
+                return (lambda db, b: email_code.request_code(db, b)), False
+            case ("POST", ["api", "auth", "password", "reset"]):      # 비밀번호 찾기 {email, code, password}
+                return (lambda db, b: email_code.reset_password(db, b)), False
             case ("POST", ["api", "feedback"]):                       # 베타 의견 저장 (로그인 없이도 가능)
                 return (lambda db, b: feedback.save(db, b, user)), False
             case ("GET", ["api", "admin", "feedback"]):               # 베타 의견 목록 (관리자만, ?kind=&limit=&offset=)
@@ -217,12 +221,18 @@ window.close();</script>""")
         return None
 
     def handle_auth(self, action, db, body):
-        """POST /api/auth/signup · login · logout — 쿠키를 함께 보낸다. {"remember": true} 면 로그인 유지 7일"""
+        """POST /api/auth/signup · login · logout — 쿠키를 함께 보낸다. {"remember": true} 면 로그인 유지 7일.
+        signup 은 이메일 인증번호(code, POST /api/auth/email-code 로 받음)가 맞아야 한다"""
         if action == "logout":
             self.send_json(200, {"user": None}, cookie="")
             return
         try:
-            user, token = auth.signup(db, body) if action == "signup" else auth.login(db, body)
+            if action == "signup":
+                email_code.check(db, body.get("email"), "SIGNUP", body.get("code"))
+                user, token = auth.signup(db, body)
+                email_code.discard(db, body.get("email"), "SIGNUP")
+            else:
+                user, token = auth.login(db, body)
         except auth.AuthError as exc:
             self.send_json(401, {"error": str(exc)})
             return
@@ -300,6 +310,10 @@ window.close();</script>""")
             self.send_json(400, {"error": str(exc)})
         except (TypeError, ValueError, IndexError, KeyError) as exc:  # 입력값 형식 오류
             self.send_json(400, {"error": f"입력값을 확인하세요: {exc}"})
+        except email_code.NotRegistered as exc:  # 비밀번호 찾기: 가입 안 된 이메일
+            self.send_json(404, {"error": str(exc)})
+        except email_code.MailError as exc:  # 인증 메일 발송 실패
+            self.send_json(503, {"error": str(exc)})
         except Exception as exc:
             self.send_json(500, {"error": f"{type(exc).__name__}: {exc}"})
         finally:
