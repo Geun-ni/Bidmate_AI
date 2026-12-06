@@ -65,9 +65,17 @@ class DocumentSetsTest(unittest.TestCase):
         self.assertEqual((r["mode"], r["type"]["name"], r["type"]["basis"]), ("LIST", "정보통신", "공고면허제한"))
         self.assertIn("(가점평가필요시)일자리창출 우대가점 증빙서류", self.names(r))
         r = self.notice("N2", "Service", ["감리업(전력전문감리)"])
-        self.assertEqual(r["type"]["name"], "배전감리")
+        self.assertEqual(r["type"]["name"], "감리용역")
         item = next(i for i in r["items"] if i["name"] == "소기업·소상공인 확인서")
         self.assertEqual(item["condition"], "1억 이상일 시 소기업소상공인확인서 중소기업으로 변경")
+
+    def test_supervision_same_list_for_both_licenses(self):
+        expert = self.notice("N1", "Service", ["감리업(전력전문감리)"])
+        for no, licenses in (("N2", ["감리업(전력종합감리)"]), ("N3", ["감리업(전력종합감리)", "감리업(전력전문감리)"])):
+            r = self.notice(no, "Service", licenses)
+            self.assertEqual((r["mode"], r["type"]["name"]), ("LIST", "감리용역"))
+            self.assertEqual(r["items"], expert["items"])
+            self.assertIn("불법하도급 방지 협약서(입찰공고내 붙임파일 양식 참조)", self.names(r))  # 원문에 없어도 필수
 
     def test_common_documents_shared_in_lists(self):
         overhead = self.notice("N1", "Construction", ["전기공사업"], ["복도체 가공송전선로 건설공사"])
@@ -100,7 +108,7 @@ class DocumentSetsTest(unittest.TestCase):
 
     def test_evaluation_other_context_not_used(self):
         text = "다. 재정상태는 협회가 발행한 공사감리용역수행현황확인서 또는 재정상태 검토보고서 제출"
-        r = self.notice("N1", "Service", ["감리업(전력종합감리)"], criteria=text, items=["유사용역수행실적"])
+        r = self.notice("N1", "Service", ["엔지니어링사업"], criteria=text, items=["유사용역수행실적"])
         self.assertEqual(r["mode"], "GUIDE")                      # 다른 항목 문장은 근거로 안 씀
 
     def test_evaluation_condition(self):

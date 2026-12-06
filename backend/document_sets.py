@@ -80,7 +80,7 @@ TYPE_LISTS = {
         ("산재요양승인/반려여부확인서 및 사업개시사업장현황(근로복지공단 발행, 입찰공고일 기준 최근 2년간)", None),
         ("(가점평가필요시)일자리창출 우대가점 증빙서류", "가점평가필요시"),
         ("그외 적격심사기준에서 요구하는 서류", None))],
-    "배전감리": [
+    "감리용역": [
         common(BASIC, "신청서"),
         common(BASIC, "사업자등록증"),
         doc(BASIC, "감리업 등록 면허증 사본"),
@@ -102,7 +102,7 @@ TYPE_LISTS = {
 
 TYPE_NOTES = {
     "정보통신": "적격심사기준 숙지 후 공문제출",
-    "배전감리": "상기 서류 목록은 참고사항으로 실제 서류 준비 시 입찰자는 직접 적격심사기준, 입찰공고문 등 본 공고를 "
+    "감리용역": "상기 서류 목록은 참고사항으로 실제 서류 준비 시 입찰자는 직접 적격심사기준, 입찰공고문 등 본 공고를 "
                 "구성하는 서류를 반드시 숙지하신 후 준비하시기 바라며, 서류 누락의 책임은 입찰자에게 있음",
 }
 
@@ -171,8 +171,8 @@ def classify(db, notice_no, sources=None):
     if item_type == "Construction" and licenses == ["정보통신공사업"]:
         return {"name": "정보통신", "basis": "공고면허제한", "matched": "정보통신공사업"}
     if item_type == "Service" and licenses and all(x.startswith("감리업(전력") for x in licenses):
-        kind = "배전감리" if licenses == ["감리업(전력전문감리)"] else "송변전감리(PQ)"
-        return {"name": kind, "basis": "공고면허제한", "matched": ", ".join(licenses)}
+        # 전력전문감리 / 전력종합감리 / 둘 다 → 배전·송변전 구분 없이 같은 서류 (영래 확인 12-06)
+        return {"name": "감리용역", "basis": "공고면허제한", "matched": ", ".join(licenses)}
     if item_type == "Construction" and licenses == ["전기공사업"]:
         sources = criteria_sources(db, notice_no) if sources is None else sources
         for src in sources:
