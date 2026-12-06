@@ -239,8 +239,8 @@ window.close();</script>""")
         return None
 
     def handle_auth(self, action, db, body):
-        """POST /api/auth/signup · login · logout — 쿠키를 함께 보낸다. {"remember": true} 면 로그인 유지 7일.
-        signup 은 이메일 인증번호(code, POST /api/auth/email-code 로 받음)가 맞아야 한다"""
+        """POST /api/auth/signup · login · logout. login 은 쿠키를 함께 보낸다 ({"remember": true} 면 로그인 유지 7일).
+        signup 은 이메일 인증번호(code, POST /api/auth/email-code 로 받음)가 맞아야 하고, 쿠키를 안 준다 (가입 후 로그인 화면에서 로그인)"""
         if action == "logout":
             self.send_json(200, {"user": None}, cookie="")
             return
@@ -257,7 +257,10 @@ window.close();</script>""")
         except ValueError as exc:
             self.send_json(400, {"error": str(exc)})
             return
-        self.send_json(201 if action == "signup" else 200, {"user": user}, cookie=token, keep=auth.remember(body))
+        if action == "signup":
+            self.send_json(201, {"user": user})
+            return
+        self.send_json(200, {"user": user}, cookie=token, keep=auth.remember(body))
 
     def handle_api(self, method, url):
         parts = [unquote(p) for p in url.path.strip("/").split("/")]
