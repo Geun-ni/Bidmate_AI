@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from ai.summary import summarize_notice
 from ai import qna
-from backend import (admin_review, auth, companies_api, email_code, favorites, feedback, llm_usage_store, notices_api, schedule,
+from backend import (admin_review, auth, briefing, companies_api, email_code, favorites, feedback, llm_usage_store, notices_api, schedule,
                      scoring, uploaded_criteria)
 from backend.matching import match_notice
 
@@ -140,6 +140,8 @@ window.close();</script>""")
         """→ (함수, 로그인 필요 여부) 또는 None. 함수(db, body) → 결과(None 이면 404). GET 은 읽기 전용 DB"""
         q = lambda k: query.get(k, [""])[0]
         match (method, parts):
+            case ("POST", ["api", "notices", no, "briefing"]):       # AI 브리핑 만들기 (하루 한도, 만드는 중이면 202)
+                return (lambda db, b: briefing.generate(db, unquote(no))), True
             case ("POST", ["api", "qna"]):                            # 챗봇 답변 (하루 LLM 한도는 AI 모듈이 확인)
                 return (lambda db, b: qna.answer(db, b, user)), True
             case ("POST", ["api", "auth", "email-code"]):             # 인증번호 메일 {email, purpose: signup|reset}
@@ -317,7 +319,8 @@ window.close();</script>""")
                 self.end_headers()
                 self.wfile.write(data)
             else:
-                self.send_json(201 if method == "POST" and parts[1] == "companies" else 200, result)
+                status = 202 if isinstance(result, dict) and result.get("status") == "generating" else 200
+                self.send_json(201 if method == "POST" and parts[1] == "companies" else status, result)
         except auth.AuthError as exc:  # 로그인 필요 (추출 결과·챗봇 반응)
             self.send_json(401, {"error": str(exc)})
         except PermissionError as exc:  # 관리자 전용 (feedback 조회), 업체정보 수정은 소유자만
@@ -328,6 +331,10 @@ window.close();</script>""")
             self.send_json(400, {"error": str(exc)})
         except (TypeError, ValueError, IndexError, KeyError) as exc:  # 입력값 형식 오류
             self.send_json(400, {"error": f"입력값을 확인하세요: {exc}"})
+        except briefing.LimitReached as exc:  # AI 브리핑 하루 한도
+            self.send_json(429, {"error": str(exc)})
+        except briefing.BriefingFailed as exc:  # AI 호출·검증 실패
+            self.send_json(502, {"error": str(exc)})
         except email_code.NotRegistered as exc:  # 비밀번호 찾기: 가입 안 된 이메일
             self.send_json(404, {"error": str(exc)})
         except email_code.MailError as exc:  # 인증 메일 발송 실패
@@ -386,6 +393,8 @@ window.close();</script>""")
             parts = url.path.strip("/").split("/")  # ['api', 'notices', 공고번호(, 'evaluation')]
             if len(parts) == 4 and parts[3] == "evaluation":
                 notice = notices_api.get_evaluation(db, unquote(parts[2]))
+            elif len(parts) == 4 and parts[3] == "briefing":  # 저장된 AI 브리핑 (LLM 안 부름)
+                notice = briefing.get_briefing(db, unquote(parts[2]))
             elif len(parts) == 4 and parts[3] == "schedule":  # 공고 1건 일정 (날짜 없는 서류 제출기한 포함)
                 notice = schedule.list_events(db, notice_no=unquote(parts[2]))
             elif len(parts) == 3:
