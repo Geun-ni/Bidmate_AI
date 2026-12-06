@@ -19,6 +19,8 @@ function validate(form, { isNew, company }) {
   // 사업자등록번호는 새로 등록하거나 바꿀 때 필수 (서버가 같은 번호 업체가 있는지 확인한다)
   if ((isNew || digits(form.bizNo) !== digits(company?.bizNo)) && !/^\d{10}$/.test(digits(form.bizNo)))
     errors.bizNo = "사업자등록번호 숫자 10자리를 입력하세요. (하이픈은 자동으로 제거됩니다)";
+  // 대표자명·개업일자는 선택. 개업일자는 값이 있을 때만 형식 확인
+  if (form.openingDate && !/^\d{4}-\d{2}-\d{2}$/.test(form.openingDate)) errors.openingDate = "개업일자는 YYYY-MM-DD 형식입니다.";
   if (isNew && !form.juso) errors.address = "주소 검색으로 본점 소재지를 선택하세요.";
   form.licenses.forEach((l) => {
     if (!l.regNo.trim()) errors[`lic-${l.code}-regNo`] = "면허(등록)번호를 입력하세요.";
@@ -231,7 +233,7 @@ export default function CompanyForm() {
         <NoticeBox tone="info">업체정보는 <strong>업체 소유자</strong>만 수정할 수 있습니다. 바꿀 내용이 있으면 소유자에게 요청하세요.</NoticeBox>
       )}
       <NoticeBox tone="info">
-        입력한 정보는 <strong>업체가 직접 제공한 정보</strong>로, 입찰메이트가 진위를 검증하지 않습니다. 같은 사업자등록번호로는 업체를 하나만 등록할 수 있습니다.
+        입력한 정보는 <strong>업체가 직접 제공한 정보</strong>로, 입찰메이트가 진위를 검증하지 않습니다. 같은 사업자등록번호로는 업체를 하나만 등록할 수 있고, 이미 등록된 번호면 그 업체에 합류하도록 안내합니다.
       </NoticeBox>
       {testMode && (
         <NoticeBox tone="warn" icon="🧪">
