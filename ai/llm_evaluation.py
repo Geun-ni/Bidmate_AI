@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
+from ai import llm_documents
 from ai.env import load_env
 from ai.llm_documents import call_openai, parse_response
 from backend.db.init_db import DEFAULT_DB_PATH
@@ -64,7 +65,7 @@ def needs_evaluation_fallback(db, notice):
     return not rows or any(tuple(row) == ("PARSER", "REVIEW") for row in rows)
 
 
-def load_case(db, notice):
+def load_case(db, notice, *, require_failure_marker=True):
     sources = [dict(r) for r in db.execute("""SELECT a.id attachment_id, a.filename, a.doc_kind,
         a.sha256, c.read_status, c.text content, c.rule_extracted FROM bid_attachment a
         LEFT JOIN bid_document_content c ON c.attachment_id=a.id
@@ -72,7 +73,7 @@ def load_case(db, notice):
     if not sources:
         raise ValueError("No attachments for notice")
     criteria = [s for s in sources if s["doc_kind"] == "CRITERIA"]
-    if not criteria or not any(s["rule_extracted"] == 0 for s in criteria):
+    if not criteria or (require_failure_marker and not any(s["rule_extracted"] == 0 for s in criteria)):
         raise ValueError("Notice is not marked for evaluation LLM fallback")
     rows = [dict(r) for r in db.execute("SELECT * FROM evaluation_rule WHERE notice_no=? ORDER BY position", (notice,))]
     review_rows = [r for r in rows if r["updated_by"] == "PARSER" and r["verification_status"] == "REVIEW"]
@@ -252,6 +253,31 @@ def validate(result, mode, sources, existing, presumed_price=None):
         raise ValueError("Full extraction incomplete; draft cannot be saved")
     if mode == "FULL":
         validate_totals(result["rows"])
+
+
+def draft_evaluation(db, notice_no):
+    """Return a validated full draft for administrator review of missing evaluation rules."""
+    eligible = db.execute("""
+        SELECT 1 FROM bid_attachment a WHERE a.notice_no=? AND a.doc_kind='CRITERIA'
+          AND NOT EXISTS (SELECT 1 FROM evaluation_rule e WHERE e.notice_no=a.notice_no)
+        LIMIT 1
+    """, (notice_no,)).fetchone()
+    if eligible is None:
+        return None
+    mode, sources, existing = load_case(db, notice_no, require_failure_marker=False)
+    if existing:
+        return None
+    presumed_price = notice_price(db, notice_no)
+
+    load_env()
+    model = os.environ.get("OPENAI_MODEL", llm_documents.DEFAULT_MODEL)
+    payload = payload_for(notice_no, mode, sources, existing, model, llm_documents.DRAFT_MAX_OUTPUT_TOKENS,
+                          presumed_price=presumed_price)
+    result = llm_documents.request_draft(payload)
+    if result is None:
+        return None
+    validate(result, mode, sources, existing, presumed_price)
+    return result
 
 
 def apply(db, notice, version, mode, result):
