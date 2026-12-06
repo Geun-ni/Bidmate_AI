@@ -38,7 +38,10 @@ class NoticeBriefingTest(unittest.TestCase):
         candidate = {**PARTICIPATION, "company_name": "내부 업체명"}
         with patch.object(notice_briefing, "call_openai", return_value=response([CHECK], ["D1"])) as caller:
             result = notice_briefing.generate_briefing("N1", [candidate, DOCUMENT])
-        self.assertEqual(result, {"checks": [CHECK], "document_ids": ["D1"], "sources": [PARTICIPATION, DOCUMENT]})
+        self.assertEqual(result, {
+            "checks": [CHECK], "document_ids": ["D1"],
+            "sources": [PARTICIPATION, {**DOCUMENT, "alternative_group": None}],
+        })
         caller.assert_called_once()
         payload = caller.call_args.args[0]
         self.assertEqual(caller.call_args.kwargs["attempts"], 1)
@@ -46,6 +49,14 @@ class NoticeBriefingTest(unittest.TestCase):
         self.assertEqual(payload["model"], "mock-model")
         self.assertFalse(payload["store"])
         self.assertNotIn("내부 업체명", payload["input"][0]["content"])
+
+    def test_selected_document_preserves_its_alternative_group(self):
+        first = {**DOCUMENT, "alternative_group": "patent-evidence",
+                 "text": "가점 신청 시 특허등록증 사본 또는 특허등록원부를 제출한다."}
+        second = {**first, "id": "D2", "label": "특허등록원부"}
+        with patch.object(notice_briefing, "call_openai", return_value=response([], ["D2"])):
+            result = notice_briefing.generate_briefing("N1", [first, second])
+        self.assertEqual(result, {"checks": [], "document_ids": ["D2"], "sources": [second]})
 
     def test_reviewed_sections_still_generate_while_documents_are_pending(self):
         with patch.object(notice_briefing, "call_openai", return_value=response([CHECK], [])) as caller:
