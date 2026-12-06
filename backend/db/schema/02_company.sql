@@ -59,6 +59,8 @@ CREATE TABLE IF NOT EXISTS app_user (
     telegram_enabled   INTEGER NOT NULL DEFAULT 0 CHECK (telegram_enabled IN (0, 1)),
     include_review     INTEGER NOT NULL DEFAULT 1 CHECK (include_review IN (0, 1)),  -- REVIEW 공고도 알릴지
     consent_at         TEXT,                             -- 수신 동의 일시 (NULL이면 발송 금지)
+    failed_logins      INTEGER NOT NULL DEFAULT 0,       -- 연속 로그인 실패 횟수 (성공하면 0)
+    locked_at          TEXT,                             -- 7번 실패로 잠긴 시각. 비밀번호 찾기로만 풀림
     created_at         TEXT NOT NULL,
     updated_at         TEXT NOT NULL
 );

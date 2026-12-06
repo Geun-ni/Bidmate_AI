@@ -189,6 +189,25 @@ def request_join(db, company_id, user):
     return list_companies(db, user)
 
 
+def leave_company(db, company_id, user):
+    """업체 나가기 (합류 요청 취소 포함). 소유자는 다른 승인된 구성원이 있으면 먼저 넘겨야 하고,
+    혼자 남은 소유자가 나가면 업체와 업체 데이터(면허·점수 초안 등)가 모두 지워진다"""
+    row = db.execute("SELECT role FROM company_user WHERE company_id=? AND user_id=?",
+                     (company_id, user["user_id"])).fetchone()
+    if row is None:
+        return None
+    with db:
+        if row["role"] == "OWNER":
+            others = db.execute("""SELECT count(*) FROM company_user WHERE company_id=? AND user_id<>?
+                                   AND membership_status='ACTIVE'""", (company_id, user["user_id"])).fetchone()[0]
+            if others:
+                raise InputError("다른 구성원에게 소유자를 넘긴 뒤 나갈 수 있습니다.")
+            db.execute("DELETE FROM company WHERE company_id=?", (company_id,))
+        else:
+            db.execute("DELETE FROM company_user WHERE company_id=? AND user_id=?", (company_id, user["user_id"]))
+    return list_companies(db, user)
+
+
 def transfer_owner(db, company_id, new_owner_id, user):
     """소유자 넘기기. 소유자는 승인된 구성원에게만, 관리자는 아무 사용자에게나 (남의 번호 선점 신고 처리).
     원래 소유자는 구성원으로 남는다"""

@@ -149,7 +149,7 @@ def reset_password(db, body):
         raise InputError("비밀번호는 8자 이상입니다.")
     check(db, email, "RESET", body.get("code"))
     with db:
-        db.execute("UPDATE app_user SET password_hash=?, updated_at=? WHERE email=?",
+        db.execute("UPDATE app_user SET password_hash=?, updated_at=?, failed_logins=0, locked_at=NULL WHERE email=?",
                    (auth.hash_password(password), auth._now(), email))
         db.execute("DELETE FROM email_code WHERE email=? AND purpose='RESET'", (email,))
     return {"message": "비밀번호를 바꿨습니다. 새 비밀번호로 로그인하세요."}
