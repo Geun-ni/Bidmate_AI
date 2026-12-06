@@ -251,6 +251,9 @@ export function toCompany(c) {
     id: c.company_id,
     name: c.company_name,
     bizNo: c.business_registration_no ?? "",
+    representative: c.representative_name ?? "",
+    openingDate: c.opening_date ?? "",
+    ntsVerified: Boolean(c.nts_verified_at),
     address: c.head_office_address ?? "",
     areaLimit: c.area_limit,
     areaName: c.region?.area_limit_name ?? c.area_limit,
@@ -273,6 +276,8 @@ export function toCompanyPayload(form, { includeAddress }) {
   const body = {
     company_name: form.name.trim(),
     business_registration_no: form.bizNo.replace(/\D/g, "") || null,
+    representative_name: form.representative.trim() || null,
+    opening_date: form.openingDate || null,
     licenses: form.licenses.map((l) => ({
       license_code: l.code,
       license_registration_no: l.regNo.trim(),

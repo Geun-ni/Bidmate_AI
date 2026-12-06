@@ -6,9 +6,11 @@ import { toNotice } from "../lib/adapt.js";
  * 로그인은 백엔드가 주는 HttpOnly 세션 쿠키라서 화면에서는 따로 저장하지 않는다.
  */
 export class ApiError extends Error {
-  constructor(status, message) {
+  /** data: 서버가 보낸 본문 (예: 409 이미 등록된 업체 → data.company) */
+  constructor(status, message, data = null) {
     super(message);
     this.status = status;
+    this.data = data;
   }
 }
 
@@ -41,7 +43,7 @@ async function request(method, path, body, { raw = false } = {}) {
   }
   if (!res.ok) {
     notifyUnauthorized(res.status, path);
-    throw new ApiError(res.status, data?.error ?? `서버 오류 (HTTP ${res.status})`);
+    throw new ApiError(res.status, data?.error ?? `서버 오류 (HTTP ${res.status})`, data);
   }
   return data;
 }
@@ -132,6 +134,10 @@ export const fetchCompany = (id) => get(`/api/companies/${enc(id)}`);
 export const createCompany = (body) => request("POST", "/api/companies", body);
 export const updateCompany = (id, body) => request("PUT", `/api/companies/${enc(id)}`, body);
 export const lookupCompany = (brn) => get(`/api/companies/lookup?brn=${enc(brn)}`);
+/** 가입 후 기존 업체 합류 요청 (소유자 승인 전까지 대기) */
+export const requestJoin = (id) => request("POST", `/api/companies/${enc(id)}/join-requests`);
+/** 소유자 넘기기 (승인된 구성원에게). 넘긴 사람은 구성원으로 남는다 */
+export const transferOwner = (id, userId) => request("PUT", `/api/companies/${enc(id)}/owner`, { user_id: userId });
 export const fetchMembers = (id) => get(`/api/companies/${enc(id)}/members`);
 export const setMemberStatus = (id, userId, status) =>
   request("PUT", `/api/companies/${enc(id)}/members/${enc(userId)}`, { status });
