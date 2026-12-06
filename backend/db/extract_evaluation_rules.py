@@ -1558,6 +1558,13 @@ def pq_details(text, price, srm_amount=None):
         nonres = sec[s2: s3 if s3 > s2 else len(sec)]
         m = re.search(rf"{PQ_BANDS[band][1]}\s*:\s*특급감리원\s*:?\s*{PQ_NUM}\s*점\s*,\s*고급감리원\s*:?\s*{PQ_NUM}\s*점",
                       nonres)
+        if not m and re.search(r"3천만원\s*미만\s*:\s*특급감리원", nonres):
+            # 일부 기준서는 비상주 등급만 3천만원으로 구간을 나눈다 → 그 구간으로 읽되, 3천~4천만원은 다른 항목과 구간이 달라 보류
+            band3 = 0 if price < 30_000_000 else 1 if price < 100_000_000 else 2
+            if band3 == band:
+                label = (r"3천만원\s*미만", r"3천만원\s*이상\s*1억원\s*미만", PQ_BANDS[2][1])[band]
+                m = re.search(rf"{label}\s*:\s*특급감리원\s*:?\s*{PQ_NUM}\s*점\s*,\s*고급감리원\s*:?\s*{PQ_NUM}\s*점",
+                              nonres)
         grade = [float(m.group(1)), float(m.group(2))] if m else None
         t = nonres.find("용역금액 / 특급감리원 / 고급감리원")  # 같은 내용을 표로 쓴 양식
         if grade is None and t >= 0:
@@ -1612,8 +1619,10 @@ def pq_details(text, price, srm_amount=None):
 
     # 다. 신용도 — 업체 자본비율·유동비율 ÷ 업종 평균 비율 구간
     credit = []
-    for name, key, start, avg_re in (("자본비율", "equity_ratio", "(1)자본비율", r"평균\s*자기자본비율\s*:\s*([\d.]+)\s*%"),
-                                     ("유동비율", "current_ratio", "(2) 유동비율", r"평균\s*유동비율\s*:\s*([\d.]+)\s*%")):
+    for name, key, start, avg_re in (("자본비율", "equity_ratio", "(1)자본비율",
+                                      r"평균\s*자기자본비율\s*:\s*(?:\(\d{4}년도\)\s*)?([\d.]+)\s*%"),
+                                     ("유동비율", "current_ratio", "(2) 유동비율",
+                                      r"평균\s*유동비율\s*:\s*(?:\(\d{4}년도\)\s*)?([\d.]+)\s*%")):
         s = sec.find(start)
         seg = sec[s:].split("\n")[0] if s >= 0 else ""
         if name == "자본비율" and "(2) 유동비율" in seg:

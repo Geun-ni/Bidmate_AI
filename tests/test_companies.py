@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from backend import auth, companies_api, favorites, nts, schedule
+from backend import auth, companies_api, email_code, favorites, nts, schedule
 from backend.db.init_db import DEFAULT_DB_PATH, init_db
 
 VALID = {"company_name": "가상전기(주)", "business_registration_no": "123-45-67890",
@@ -171,6 +171,23 @@ class CompanyTest(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT user_id FROM company_user WHERE company_id=? AND role='OWNER'",
                                          (cid,)).fetchall()[0][0], outsider["user_id"])
 
+    def test_leave_company(self):
+        c = companies_api.create_company(self.db, self.body, self.user)
+        cid, other_id = c["company_id"], self.other["user_id"]
+        self.assertIsNone(companies_api.leave_company(self.db, cid, self.other))  # 소속 아님 → 404
+        companies_api.request_join(self.db, cid, self.other)
+        self.assertEqual(companies_api.leave_company(self.db, cid, self.other)["join_requests"], [])  # 요청 취소
+        companies_api.request_join(self.db, cid, self.other)
+        companies_api.set_member_status(self.db, cid, other_id, "ACTIVE", self.user)
+        with self.assertRaises(companies_api.InputError):  # 구성원이 있으면 소유자는 넘긴 뒤에
+            companies_api.leave_company(self.db, cid, self.user)
+        self.assertEqual(companies_api.leave_company(self.db, cid, self.other)["companies"], [])  # 구성원 나가기
+        companies_api.save_evaluation(self.db, cid, "E012608220", {"bid_price": 1}, self.user)
+        self.assertEqual(companies_api.leave_company(self.db, cid, self.user)["companies"], [])  # 혼자 남은 소유자
+        for table in ("company", "company_user", "company_license", "company_evaluation_draft"):
+            self.assertEqual(self.db.execute(f"SELECT count(*) FROM {table} WHERE company_id=?", (cid,)).fetchone()[0],
+                             0, table)
+
     def test_region_match(self):
         name = lambda r: self.db.execute("SELECT region_name FROM srm_region_district_master WHERE area_limit=? "
                                          "AND region_code=?", r).fetchone()[0]
@@ -201,6 +218,7 @@ class AuthTest(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         path = Path(self.tmp) / "t.sqlite3"
         shutil.copy(DEFAULT_DB_PATH, path)
+        init_db(path).close()
         self.db = companies_api.connect(path)
 
     def tearDown(self):
@@ -217,6 +235,23 @@ class AuthTest(unittest.TestCase):
         auth.signup(self.db, {"email": "a@bidmate.test", "password": "password-1"})
         with self.assertRaises(auth.AuthError):
             auth.login(self.db, {"email": "a@bidmate.test", "password": "wrong-pass"})
+
+    def test_lock_after_seven_failures(self):
+        auth.signup(self.db, {"email": "a@bidmate.test", "password": "password-1"})
+        bad, good = {"email": "a@bidmate.test", "password": "wrong-pass"}, {"email": "a@bidmate.test", "password": "password-1"}
+        for _ in range(3):
+            with self.assertRaises(auth.AuthError):
+                auth.login(self.db, bad)
+        auth.login(self.db, good)  # 맞게 로그인하면 횟수 0
+        for i in range(7):
+            with self.assertRaises(auth.AuthError) as ctx:
+                auth.login(self.db, bad)
+        self.assertEqual(str(ctx.exception), auth.LOCKED_MESSAGE)
+        with self.assertRaises(auth.AuthError):  # 잠기면 맞는 비밀번호도 막힘
+            auth.login(self.db, good)
+        with mock.patch("backend.email_code.check"):  # 비밀번호 찾기로 새 비밀번호 → 풀림
+            email_code.reset_password(self.db, {"email": "a@bidmate.test", "code": "x", "password": "password-9"})
+        auth.login(self.db, {"email": "a@bidmate.test", "password": "password-9"})
 
     def test_password_not_stored_plain(self):
         auth.signup(self.db, {"email": "a@bidmate.test", "password": "password-1"})

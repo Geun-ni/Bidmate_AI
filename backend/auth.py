@@ -28,6 +28,8 @@ COOKIE = "bidmate_session"
 SESSION_SECONDS = 7 * 24 * 3600        # 로그인 유지(remember) 했을 때
 SHORT_SESSION_SECONDS = 12 * 3600      # 안 했을 때: 브라우저를 닫으면 풀리고(쿠키 Max-Age 없음), 켜 둬도 12시간까지
 SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1}
+MAX_FAILED_LOGINS = 7                  # 연속으로 이만큼 틀리면 잠금 → 비밀번호 찾기로만 풀림
+LOCKED_MESSAGE = "로그인을 7번 잘못해서 계정이 잠겼습니다. 비밀번호 찾기로 새 비밀번호를 정하면 풀립니다."
 
 
 class AuthError(Exception):
@@ -138,11 +140,25 @@ def remember(body):
 
 def login(db, body):
     """→ (사용자, 쿠키 값). 실패하면 AuthError (이메일·비밀번호 중 무엇이 틀렸는지 알려 주지 않는다).
-    remember=true 면 7일, 아니면 12시간짜리 쿠키 값"""
+    remember=true 면 7일, 아니면 12시간짜리 쿠키 값.
+    연속 7번 틀리면 잠기고, 잠긴 동안은 비밀번호가 맞아도 막는다 (비밀번호 찾기로 풀림)"""
     email = (body.get("email") or "").strip().lower()
     row = db.execute("SELECT * FROM app_user WHERE email=?", (email,)).fetchone()
-    if row is None or not verify_password(body.get("password") or "", row["password_hash"]):
+    if row is None:
         raise AuthError("이메일 또는 비밀번호가 맞지 않습니다.")
+    if row["locked_at"]:
+        raise AuthError(LOCKED_MESSAGE)
+    if not verify_password(body.get("password") or "", row["password_hash"]):
+        failed = row["failed_logins"] + 1
+        with db:
+            db.execute("UPDATE app_user SET failed_logins=?, locked_at=? WHERE user_id=?",
+                       (failed, _now() if failed >= MAX_FAILED_LOGINS else None, row["user_id"]))
+        if failed >= MAX_FAILED_LOGINS:
+            raise AuthError(LOCKED_MESSAGE)
+        raise AuthError(f"이메일 또는 비밀번호가 맞지 않습니다. ({failed}/{MAX_FAILED_LOGINS}회)")
+    if row["failed_logins"]:
+        with db:
+            db.execute("UPDATE app_user SET failed_logins=0 WHERE user_id=?", (row["user_id"],))
     return public_user(row), make_token(row, SESSION_SECONDS if remember(body) else SHORT_SESSION_SECONDS)
 
 
@@ -177,7 +193,7 @@ def create_admin(db_path=DEFAULT_DB_PATH):
     with db:
         row = db.execute("SELECT user_id FROM app_user WHERE email=?", (email,)).fetchone()
         if row:
-            db.execute("UPDATE app_user SET password_hash=?, updated_at=? WHERE user_id=?",
+            db.execute("UPDATE app_user SET password_hash=?, updated_at=?, failed_logins=0, locked_at=NULL WHERE user_id=?",
                        (hash_password(password), now, row["user_id"]))
         else:
             db.execute("INSERT INTO app_user (user_id, email, password_hash, display_name, created_at, updated_at) "

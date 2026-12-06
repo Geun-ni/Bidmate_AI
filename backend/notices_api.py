@@ -9,7 +9,7 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
-from backend import participation
+from backend import admin_review, participation
 from backend.db.init_db import DEFAULT_DB_PATH
 
 SCOPE = """company_id_src = 'COM01' AND purchase_type = 'ConstructionService' AND bid_type = 'QualifiedEval'"""
@@ -115,7 +115,8 @@ def get_notice(db, notice_no):
 def _required_documents(db, notice_no):
     """제출서류 (required_document_item, 규칙은 analyze_documents 가 저장) → 상세 응답 required_documents.
     status: 분석 상태 (notice_analysis_cache: PENDING·DONE·FAILED·INVALIDATED, 아직 안 했으면 null).
-    band: 추정가격 구간마다 목록이 다를 때 구간 이름 (예: 추정가격 50억 이상), note: 목록 참고 문구. 없으면 null."""
+    band: 추정가격 구간마다 목록이 다를 때 구간 이름 (예: 추정가격 50억 이상), note: 목록 참고 문구. 없으면 null.
+    under_review: 규칙으로 목록을 못 만들어 관리자가 검토 중 (반영되면 false + 검토된 목록)"""
     cache = db.execute("SELECT analysis_status, analyzed_at, document_band, document_note FROM notice_analysis_cache "
                        "WHERE notice_no=?", (notice_no,)).fetchone()
     items = [dict(r) for r in db.execute("""
@@ -125,7 +126,9 @@ def _required_documents(db, notice_no):
     return {"status": cache["analysis_status"] if cache else None,
             "analyzed_at": cache["analyzed_at"] if cache else None,
             "band": cache["document_band"] if cache else None, "note": cache["document_note"] if cache else None,
-            "items": items}
+            "items": items,
+            "under_review": admin_review.documents_under_review(db, notice_no, items,
+                                                                cache["analysis_status"] if cache else None)}
 
 
 FILES_ROOT = Path(__file__).resolve().parents[1]  # 수집기가 local_path 를 이 폴더 기준 상대경로로 저장

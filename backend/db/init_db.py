@@ -92,6 +92,9 @@ COLUMN_MIGRATIONS = [
     ("company", "representative_name", "TEXT"),
     ("company", "opening_date", "TEXT"),
     ("company", "nts_verified_at", "TEXT"),
+    # 2026-12-06 로그인 연속 실패 잠금 (backend/auth.py)
+    ("app_user", "failed_logins", "INTEGER NOT NULL DEFAULT 0"),
+    ("app_user", "locked_at", "TEXT"),
 ]
 
 # 시군구 이름을 시/군/구 칸으로 나눈다. region_name 은 'X시', 'X군', 'X구', 'X시 Y구' 네 꼴뿐 (253건 확인)

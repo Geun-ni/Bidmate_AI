@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from ai.summary import summarize_notice
 from ai import qna
-from backend import (auth, companies_api, email_code, favorites, feedback, llm_usage_store, notices_api, schedule,
+from backend import (admin_review, auth, companies_api, email_code, favorites, feedback, llm_usage_store, notices_api, schedule,
                      scoring, uploaded_criteria)
 from backend.matching import match_notice
 
@@ -157,6 +157,14 @@ window.close();</script>""")
                 return (lambda db, b: feedback.get_feedback(db, user, fid)), True
             case ("PUT", ["api", "admin", "feedback", fid]):          # 처리 상태 {"status": NEW|CHECKED|DONE}
                 return (lambda db, b: feedback.set_status(db, user, fid, b)), True
+            case ("GET", ["api", "admin", "reviews"]):               # 검토 대상 공고 (관리자만, ?kind=documents|rules)
+                return (lambda db, b: admin_review.list_reviews(db, user, q("kind"))), True
+            case ("GET", ["api", "admin", "reviews", kind, no]):     # 공고 1건: 첨부·초안·반영된 내용
+                return (lambda db, b: admin_review.get_review(db, user, kind, no)), True
+            case ("PUT", ["api", "admin", "reviews", kind, no]):     # 임시 저장 {"items": [...]} (사용자에게 안 보임)
+                return (lambda db, b: admin_review.save_draft(db, user, kind, no, b)), True
+            case ("POST", ["api", "admin", "reviews", kind, no, "publish"]):  # 서버 반영 (검토 완료)
+                return (lambda db, b: admin_review.publish(db, user, kind, no)), True
             case ("GET", ["api", "admin", "llm-failures"]):           # LLM 실패 사례 목록·유형별 건수 (관리자만, ?days=&task=&limit=)
                 return (lambda db, b: llm_usage_store.list_failures(
                     db, user, q("days") or 30, q("task") or None, q("limit") or 100)), True
@@ -210,6 +218,8 @@ window.close();</script>""")
                 return (lambda db, b: companies_api.set_member_status(db, cid, uid, b.get("status"), user)), True
             case ("POST", ["api", "companies", cid, "join-requests"]):  # 가입 후 기존 업체 합류 요청
                 return (lambda db, b: companies_api.request_join(db, cid, user)), True
+            case ("DELETE", ["api", "companies", cid, "members", "me"]):  # 업체 나가기·합류 요청 취소
+                return (lambda db, b: companies_api.leave_company(db, cid, user)), True
             case ("PUT", ["api", "companies", cid, "owner"]):  # 소유자 넘기기 {"user_id"} (소유자·관리자)
                 return (lambda db, b: companies_api.transfer_owner(db, cid, b.get("user_id"), user)), True
             case ("POST", ["api", "companies"]):  # 같은 사업자번호 업체가 있으면 409 + company
@@ -312,7 +322,7 @@ window.close();</script>""")
             self.send_json(403, {"error": str(exc)})
         except companies_api.DuplicateCompany as exc:  # 이미 등록된 사업자번호 → 그 업체로 합류 안내
             self.send_json(409, {"error": str(exc), "company": exc.company})
-        except (companies_api.InputError, uploaded_criteria.UploadError) as exc:
+        except (companies_api.InputError, uploaded_criteria.UploadError, admin_review.ReviewError) as exc:
             self.send_json(400, {"error": str(exc)})
         except (TypeError, ValueError, IndexError, KeyError) as exc:  # 입력값 형식 오류
             self.send_json(400, {"error": f"입력값을 확인하세요: {exc}"})
@@ -361,7 +371,8 @@ window.close();</script>""")
             self.send_json(503, {"error": str(exc)})
             return
         try:
-            if self.session_user(db) is None:
+            # 목록은 로그인 전에도 보여 준다. 상세·배점·일정은 로그인 필요
+            if url.path != "/api/notices" and self.session_user(db) is None:
                 self.send_json(401, {"error": "로그인이 필요합니다."})
                 return
             if url.path == "/api/notices":

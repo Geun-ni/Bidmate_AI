@@ -23,7 +23,7 @@ import zlib
 import olefile
 from pypdf import PdfReader
 
-PARSER_VERSION = "2"
+PARSER_VERSION = "3"  # 3: HWPX 표 안의 표가 바깥 칸을 덮어쓰던 문제
 
 TAG = {"PARA_TEXT": 67, "CTRL_HEADER": 71, "LIST_HEADER": 72, "TABLE": 77, "PICTURE": 85, "EQEDIT": 88}
 # HWP 문단 안 제어문자: 2바이트짜리(문자형)와 16바이트짜리(인라인·확장 컨트롤)
@@ -290,7 +290,8 @@ def hwpx_blocks(data):
             name = _local(child.tag)
             if name == "tbl":
                 table = {"cells": []}
-                for tc in (x for x in child.iter() if _local(x.tag) == "tc"):
+                # 이 표의 칸만 (tbl > tr > tc). 칸 안의 표 칸까지 세면 같은 행·열 번호로 바깥 칸을 덮어쓴다
+                for tc in (c for tr in child if _local(tr.tag) == "tr" for c in tr if _local(c.tag) == "tc"):
                     addr = next((a for a in tc if _local(a.tag) == "cellAddr"), None)
                     row = int(addr.get("rowAddr", 0)) if addr is not None else 0
                     col = int(addr.get("colAddr", 0)) if addr is not None else 0
