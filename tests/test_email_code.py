@@ -3,6 +3,7 @@
     python -m unittest tests.test_email_code -v
 """
 import os
+import re
 import sqlite3
 import time
 import unittest
@@ -24,12 +25,12 @@ class EmailCodeTest(unittest.TestCase):
         self.user, self.session = auth.signup(self.db, {"email": "a@b.com", "password": "old-pass-1"})
         self.sent = []
 
-    def send(self, to, subject, text):
-        self.sent.append((to, subject, text))
+    def send(self, to, subject, text, html):
+        self.sent.append((to, subject, text, html))
 
     def code(self, email, purpose):
         email_code.request_code(self.db, {"email": email, "purpose": purpose}, send=self.send)
-        return self.sent[-1][2].split("인증번호: ")[1][:6]
+        return re.search(r"^    (\d{6})$", self.sent[-1][2], re.M).group(1)
 
     def wrong(self, code):
         return "000000" if code != "000000" else "111111"
@@ -77,6 +78,20 @@ class EmailCodeTest(unittest.TestCase):
         with self.assertRaises(InputError):
             email_code.check(self.db, "new@b.com", "RESET", code)
 
+    def test_message_by_purpose(self):
+        self.code("new@b.com", "signup")
+        self.code("a@b.com", "reset")
+        (_, subject, signup, signup_html), (_, _, reset, _) = self.sent
+        self.assertEqual(subject, "[입찰메이트] E-mail 인증번호 안내")
+        self.assertIn("회원가입을 위한", signup)
+        self.assertIn("가입되지 않습니다", signup)
+        self.assertNotIn("비밀번호를 바꾸시는", signup)
+        self.assertIn("비밀번호 재설정을 위한", reset)
+        self.assertIn("비밀번호를 바꾸시는 것을 권합니다", reset)
+        self.assertIn(email_code.NEVER_ASK, reset)
+        code = re.search(r"^    (\d{6})$", signup, re.M).group(1)
+        self.assertIn(code, signup_html)
+
     # 공통 제한
     def test_wrong_code_limited(self):
         code = self.code("new@b.com", "signup")
@@ -111,7 +126,7 @@ class EmailCodeTest(unittest.TestCase):
                 email_code.request_code(self.db, body, send=self.send)
 
     def test_mail_failure(self):
-        def down(to, subject, text):
+        def down(to, subject, text, html):
             raise OSError("smtp down")
         with patch("sys.stderr"), self.assertRaises(email_code.MailError):
             email_code.request_code(self.db, {"email": "new@b.com", "purpose": "signup"}, send=down)
