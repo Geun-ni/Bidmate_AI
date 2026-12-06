@@ -99,6 +99,8 @@ SQLite 스키마와 초기화 방법은 [백엔드 DB 문서](backend/db/README.
 
 관리자 계정은 `.env`에 `ADMIN_EMAIL=`을 적고 `python -m backend.auth create-admin`으로 만듭니다(비밀번호가 없으면 만들어 `.env`의 `ADMIN_PASSWORD`에 적고, 로그인 서명용 `SESSION_SECRET`도 함께 만듭니다). 비밀번호는 저장소·문서에 적지 않습니다.
 
+회원가입·비밀번호 찾기 인증번호 메일은 `.env`의 `SMTP_HOST`·`SMTP_PORT`(기본 587)·`SMTP_USER`·`SMTP_PASSWORD`·`MAIL_FROM`(없으면 `SMTP_USER`)으로 보냅니다(Gmail 이면 `smtp.gmail.com` + 앱 비밀번호). 설정이 없으면 인증번호를 못 보내 **새 회원가입이 안 되므로** 배포 전에 넣어야 합니다.
+
 공개 저장소에는 공개 가능한 자료와 가상 데이터만 넣고, API 키는 로컬 `.env`나 GitHub Secrets에서 관리합니다. 이 서비스는 참고용이며 법적 효력이 없습니다. 최종 확인은 공고 원문과 발주처 기준에 따릅니다.
 
 [GitHub 저장소](https://github.com/Geun-ni/Bidmate_AI)

@@ -1,6 +1,6 @@
--- 04. AI 문서 분석 결과
--- 쓰는 모듈: ai/notice_extraction.py (제출서류 처리 상태), 수집기 (정정 시 무효화)
--- 데이터 출처: AI 파트(LLM)가 bid_document_content(03)의 원문 텍스트·수식을 읽어 추출
+-- 04. 문서 분석 상태
+-- 쓰는 모듈: backend/collector/analyze_documents.py (제출서류 규칙 추출 상태), 수집기 (정정 시 무효화)
+-- 데이터 출처: bid_document_content(03)의 적격심사기준 원문을 규칙으로 읽어 추출
 -- 읽는 모듈: (예정) 공고 상세 요약 탭 API, (예정) 룰 엔진
 -- 의존: 03_bid_collection.sql
 -- 이 파일은 저장 구조만 정의한다. field 이름·value JSON 형식은 AI 파트와 협의.
