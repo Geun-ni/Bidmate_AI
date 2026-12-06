@@ -5,7 +5,7 @@
 - 로그인 필요. 관리자는 모든 업체, 일반 사용자는 company_user ACTIVE 소속 업체만 (backend/auth.py).
   권한 없는 업체는 있는지 여부도 알리지 않게 '없음'(404)과 같게 처리한다.
 - 업체정보 수정은 소유자·관리자만 (구성원은 보기만).
-- 사업자등록번호 1개 = 업체 1개. 번호·업체명을 정하거나 바꿀 때 국세청 진위확인 (backend/nts.py).
+- 사업자등록번호 1개 = 업체 1개. 이미 등록된 번호면 409 (합류 안내).
 """
 import json
 import re
@@ -14,7 +14,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from backend import auth, notices_api, nts, scoring
+from backend import auth, notices_api, scoring
 from backend.db.init_db import DEFAULT_DB_PATH
 
 
@@ -334,28 +334,19 @@ def _replace_children(db, company_id, licenses_in, quals, now):
                        (str(uuid.uuid4()), company_id, code, now, now))
 
 
-IDENTITY = ("business_registration_no", "representative_name", "opening_date", "company_name")
-
-
 def _verify_identity(db, values, current=None):
-    """번호·업체명을 정하거나 바꿀 때: 네 칸 모두 필요, 같은 번호 업체가 있으면 DuplicateCompany, 국세청 확인.
-    바뀐 게 없으면 아무것도 안 한다. 통과하면 values 에 nts_verified_at 을 넣는다"""
+    """사업자등록번호를 정하거나 바꿀 때: 같은 번호 업체가 이미 있으면 DuplicateCompany (409 → 합류 안내).
+    번호가 그대로면 아무것도 안 한다"""
     current = current or {}
-    merged = {k: values.get(k, current.get(k)) for k in IDENTITY}
-    if current and all(merged[k] == current.get(k) for k in IDENTITY):
+    brn = values.get("business_registration_no", current.get("business_registration_no"))
+    if current and brn == current.get("business_registration_no"):
         return
-    if not all(merged.values()):
-        raise InputError("사업자등록번호·대표자명·개업일자·업체명을 모두 입력하세요.")
+    if not brn:
+        raise InputError("사업자등록번호를 입력하세요.")
     dup = db.execute("SELECT company_id FROM company WHERE business_registration_no=? AND company_id IS NOT ?",
-                     (merged["business_registration_no"], current.get("company_id"))).fetchone()
+                     (brn, current.get("company_id"))).fetchone()
     if dup:
-        raise DuplicateCompany(lookup_by_brn(db, merged["business_registration_no"])["companies"][0])
-    try:
-        checked = nts.verify(merged["business_registration_no"], merged["representative_name"],
-                             merged["opening_date"], merged["company_name"])
-    except nts.NtsError as exc:
-        raise InputError(str(exc)) from exc
-    values["nts_verified_at"] = _now() if checked else None
+        raise DuplicateCompany(lookup_by_brn(db, brn)["companies"][0])
 
 
 def create_company(db, body, user):
@@ -364,11 +355,11 @@ def create_company(db, body, user):
     company_id, now = str(uuid.uuid4()), _now()
     with db:
         db.execute("""INSERT INTO company (company_id, company_name, business_registration_no, representative_name,
-                      opening_date, nts_verified_at, head_office_address, area_limit, sub_area_code,
+                      opening_date, head_office_address, area_limit, sub_area_code,
                       address_validation_status, created_at, updated_at)
-                      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                      VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                    (company_id, values["company_name"], values["business_registration_no"],
-                    values["representative_name"], values["opening_date"], values["nts_verified_at"],
+                    values.get("representative_name"), values.get("opening_date"),
                     values["head_office_address"], values["area_limit"], values["sub_area_code"],
                     values["address_validation_status"], now, now))
         _replace_children(db, company_id, licenses_in, quals, now)

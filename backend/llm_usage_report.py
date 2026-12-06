@@ -6,7 +6,7 @@
     ... | python -m backend.llm_usage_report --by-day        # 날짜(한국 시간)별
     python -m backend.llm_usage_report 로그파일 ...            # 파일로 받아 둔 로그
 
-기능: evaluation_rules(산식) · required_documents(제출서류) · notice_qna(챗봇)
+기능: evaluation_rules(산식) · required_documents(제출서류) · notice_qna(챗봇) · notice_briefing(브리핑)
 - 시도: llm_api_attempt (재시도 포함 실제 HTTP 요청 수)  · 오류: llm_api_error
 - 응답 검증 실패 llm_validation_failed · 저장 실패 llm_save_failed · 저장 llm_saved · 답변 llm_answered
 - 토큰은 llm_api_response 의 값만 더한다 (같은 호출을 두 번 세지 않게). 토큰이 없는 응답은 '사용량 미확인'으로 따로 센다.
@@ -18,7 +18,7 @@ import json
 from datetime import datetime, timedelta, timezone
 
 KST = timezone(timedelta(hours=9))
-TASKS = {"evaluation_rules": "산식", "required_documents": "제출서류", "notice_qna": "챗봇"}
+TASKS = {"evaluation_rules": "산식", "required_documents": "제출서류", "notice_qna": "챗봇", "notice_briefing": "브리핑"}
 COUNTS = (("llm_api_attempt", "시도"), ("llm_api_response", "응답"), ("llm_api_error", "오류"),
           ("llm_validation_failed", "검증 실패"), ("llm_save_failed", "저장 실패"), ("llm_saved", "저장"),
           ("llm_answered", "답변"))
