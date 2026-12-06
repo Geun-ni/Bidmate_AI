@@ -9,7 +9,7 @@ from ai.llm_usage import event
 
 
 TASK = "notice_briefing"
-PROMPT_VERSION = 1
+PROMPT_VERSION = 2
 MAX_INPUT_CHARS = 12000
 MAX_OUTPUT_TOKENS = 650
 MAX_CHECKS = 3
@@ -79,9 +79,13 @@ def _public_sources(evidence, documents_under_review):
         if kind == "document":
             requirement = entry.get("requirement_type")
             condition = entry.get("condition_note")
-            if requirement not in REQUIREMENTS or (condition is not None and not isinstance(condition, str)):
+            alternative_group = entry.get("alternative_group")
+            if (requirement not in REQUIREMENTS
+                    or (condition is not None and not isinstance(condition, str))
+                    or (alternative_group is not None and not isinstance(alternative_group, str))):
                 raise ValueError("Invalid briefing document requirement")
-            source.update(requirement_type=requirement, condition_note=condition)
+            source.update(requirement_type=requirement, condition_note=condition,
+                          alternative_group=alternative_group)
         sources[source["id"]] = source
     return sources
 
