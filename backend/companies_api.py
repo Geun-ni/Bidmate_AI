@@ -158,7 +158,8 @@ def set_member_status(db, company_id, member_id, status, user):
         return None
     if status not in ("ACTIVE", "REJECTED"):
         raise InputError("status 는 ACTIVE(승인) 또는 REJECTED(거절)입니다.")
-    row = db.execute("SELECT role FROM company_user WHERE company_id=? AND user_id=?", (company_id, member_id)).fetchone()
+    row = db.execute("SELECT role, membership_status FROM company_user WHERE company_id=? AND user_id=?",
+                     (company_id, member_id)).fetchone()
     if row is None:
         return None
     if row["role"] == "OWNER":
@@ -166,6 +167,9 @@ def set_member_status(db, company_id, member_id, status, user):
     with db:
         db.execute("UPDATE company_user SET membership_status=? WHERE company_id=? AND user_id=?",
                    (status, company_id, member_id))
+    if status == "ACTIVE" and row["membership_status"] != "ACTIVE":
+        from backend import notifications
+        notifications.join_approved(db, company_id, member_id)
     return members(db, company_id, user)
 
 
@@ -186,6 +190,8 @@ def request_join(db, company_id, user):
         else:
             db.execute("""INSERT INTO company_user (company_id, user_id, role, membership_status, created_at)
                           VALUES (?,?,'MEMBER','PENDING',?)""", (company_id, user["user_id"], _now()))
+    from backend import notifications
+    notifications.join_requested(db, company_id, user)
     return list_companies(db, user)
 
 
@@ -369,6 +375,8 @@ def create_company(db, body, user):
         _replace_children(db, company_id, licenses_in, quals, now)
         db.execute("""INSERT INTO company_user (company_id, user_id, role, membership_status, created_at)
                       VALUES (?,?,'OWNER','ACTIVE',?)""", (company_id, user["user_id"], now))  # 만든 사람 = 소유자
+    from backend import notifications  # email_code 가 이 모듈을 가져와서 여기서 가져온다
+    notifications.company_created(db, values, user)
     return get_company(db, company_id)
 
 

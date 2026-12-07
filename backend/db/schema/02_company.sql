@@ -87,3 +87,24 @@ CREATE TABLE IF NOT EXISTS email_code (
     sent_at     INTEGER NOT NULL,
     PRIMARY KEY (email, purpose)
 );
+
+-- 알림 (backend/notifications.py). 받는 사람 1명당 1줄. 화면 종 아이콘 + 가입 이메일로도 보낸다
+-- kind: JOIN_REQUEST(소유자: 합류 요청 옴) · JOIN_APPROVED(합류 승인됨) · NEW_NOTICES(새 공고) ·
+--       FEEDBACK(관리자: 의견 보내기) · AI_DRAFT(관리자: AI 초안 저장) · COMPANY_CREATED(관리자: 새 업체) · ISSUE(관리자: 수집·AI 실패)
+CREATE TABLE IF NOT EXISTS notification (
+    id          INTEGER PRIMARY KEY,
+    user_id     TEXT NOT NULL REFERENCES app_user(user_id) ON DELETE CASCADE,
+    kind        TEXT NOT NULL,
+    title       TEXT NOT NULL,
+    body        TEXT,
+    link        TEXT,                               -- 누르면 갈 화면 경로 (예: /company)
+    created_at  TEXT NOT NULL,
+    read_at     TEXT,
+    emailed_at  TEXT                                -- 메일 보낸 시각 (실패·미설정이면 NULL)
+);
+CREATE INDEX IF NOT EXISTS notification_user_idx ON notification (user_id, created_at);
+-- 매일 알림 작업이 어디까지 봤는지 (새 공고·수집 실패를 두 번 알리지 않게)
+CREATE TABLE IF NOT EXISTS notification_job (
+    name         TEXT PRIMARY KEY,
+    last_run_at  TEXT NOT NULL
+);

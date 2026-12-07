@@ -130,6 +130,9 @@ def signup(db, body):
         if join:
             db.execute("INSERT INTO company_user (company_id, user_id, role, membership_status, created_at) "
                        "VALUES (?,?,'MEMBER','PENDING',?)", (join, user_id, now))
+    if join:
+        from backend import notifications  # 소유자에게 합류 요청 알림
+        notifications.join_requested(db, join, {"user_id": user_id, "email": email})
     return login(db, {"email": email, "password": password, "remember": remember(body)})
 
 
