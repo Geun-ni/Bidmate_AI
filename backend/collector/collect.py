@@ -413,7 +413,9 @@ def process_notice(db, srm, row):
     finally:
         # SRM 보완 도중 차단·오류로 끝나면 '없음(0)'이 아니라 '미확인(NULL)'으로 남겨 다음 실행에서 다시 찾게 한다
         # (예전엔 0으로 저장돼 완료로 간주 → E012608004 공고문·기준서를 다시 찾지 않았음)
-        flag = (lambda kind: int(kind in found)) if finished else (lambda kind: 1 if kind in found else None)
+        # 오늘 공고된 건도 못 받으면 미확인: SRM 이 당일 첨부를 아직 못 줄 수 있어 다음 실행에서 다시 받는다 (2026-12-03 감리 3건)
+        today = re.sub(r"\D", "", row.get("noticeDate") or "")[:8] == datetime.now().strftime("%Y%m%d")
+        flag = lambda kind: 1 if kind in found else (0 if finished and not today else None)
         db.execute("UPDATE bid_notice SET notice_doc_found=?, criteria_doc_found=? WHERE notice_no=?",
                    (flag("NOTICE"), flag("CRITERIA"), notice_no))
         db.commit()

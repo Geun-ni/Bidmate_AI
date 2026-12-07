@@ -6,7 +6,9 @@ import json
 import unittest
 from argparse import Namespace
 from datetime import datetime, timedelta
+from unittest import mock
 
+from backend.collector import collect
 from backend.collector.collect import detail_targets
 from backend.db.init_db import init_db
 
@@ -35,3 +37,14 @@ class DetailTargetsTest(unittest.TestCase):
 
     def test_explicit_notice(self):
         self.assertEqual([r["no"] for r in detail_targets(self.db, self.args(notice=["E1"]))], ["E1"])
+
+    def test_today_without_documents_retried(self):
+        """오늘 공고가 서류를 못 받으면 미확인(NULL)으로 남겨 다음 실행에서 다시 받는다. 지난 공고는 없음(0)."""
+        with mock.patch.object(collect, "collect_api_documents", return_value=set()), \
+                mock.patch.object(collect, "collect_srm", return_value={"NOTICE"}):
+            for no in ("E1", "E2"):
+                row = json.loads(self.db.execute("SELECT api_raw FROM bid_notice WHERE notice_no=?", (no,)).fetchone()[0])
+                collect.process_notice(self.db, None, {**row, "no": no})
+        found = {r[0]: r[1:] for r in self.db.execute(
+            "SELECT notice_no, notice_doc_found, criteria_doc_found FROM bid_notice WHERE notice_no IN ('E1','E2')")}
+        self.assertEqual(found, {"E1": (1, None), "E2": (1, 0)})
