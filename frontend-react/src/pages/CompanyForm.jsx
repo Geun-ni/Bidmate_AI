@@ -22,6 +22,7 @@ function validate(form, { isNew, company }) {
     errors.bizNo = "사업자등록번호 숫자 10자리를 입력하세요. (하이픈은 자동으로 제거됩니다)";
   // 대표자명·개업일자는 선택. 개업일자는 값이 있을 때만 형식 확인
   if (form.openingDate && !/^\d{4}-\d{2}-\d{2}$/.test(form.openingDate)) errors.openingDate = "개업일자는 YYYY-MM-DD 형식입니다.";
+  else if (form.openingDate && form.openingDate > new Date().toISOString().slice(0, 10)) errors.openingDate = "개업일자가 오늘보다 뒤일 수 없습니다.";
   if (isNew && !form.juso) errors.address = "주소 검색으로 본점 소재지를 선택하세요.";
   form.licenses.forEach((l) => {
     if (!l.regNo.trim()) errors[`lic-${l.code}-regNo`] = "면허(등록)번호를 입력하세요.";

@@ -126,6 +126,24 @@ a { color: var(--text); text-underline-offset: 3px; }
 .seg button[aria-pressed="true"] { background: var(--ink); color: var(--ink-text); }
 
 .brand, .topbar-nav a, .tool-btn { white-space: nowrap; }
+/* 관리자는 메뉴가 5개라 1280px 안팎에서 헤더가 넘쳤다: 간격을 줄이고, 그래도 모자라면 메뉴 줄만 가로로 밀린다 (페이지 전체가 넘치지 않게) */
+.topbar-nav { min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.topbar-nav::-webkit-scrollbar { display: none; }
+.topbar-nav a { flex: none; }
+.brand, .topbar-tools { flex: none; }
+@media (max-width: 1320px) {
+  .topbar-inner { gap: 10px; }
+  .topbar-nav a { padding: 0 12px; }
+  .theme-label { display: none; }
+  .tool-btn { min-width: 38px; }
+}
+/* 관리자(메뉴 5개): 좁아지면 오른쪽 글자를 먼저 줄여 메뉴가 가려지지 않게 */
+@media (max-width: 1100px) {
+  .many-menus .fb-open-label, .many-menus .user-name { display: none; }
+}
+@media (max-width: 900px) {
+  .many-menus .brand { font-size: 0; gap: 0; }
+}
 @media (max-width: 760px) {
   .demo-chip, .theme-label, .user-name { display: none; }
   .topbar-inner { gap: 6px; }
@@ -300,3 +318,4 @@ html.lenis, html.lenis body { height: auto; }
 .session-notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; margin-bottom: 16px; padding: 12px 16px; border-radius: var(--radius); background: var(--warn-soft); font-size: .88rem; line-height: 1.6; word-break: keep-all; }
 .session-notice > span:first-child { flex: 1 1 320px; }
 .session-notice-actions { display: inline-flex; align-items: center; gap: 4px; }
+.flash-notice { position: sticky; top: calc(var(--header-h, 64px) + 8px); z-index: 90; background: var(--danger-soft); box-shadow: 0 8px 24px rgb(0 0 0 / .08); }

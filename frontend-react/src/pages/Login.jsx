@@ -15,7 +15,6 @@ export default function Login() {
   const navigate = useNavigate();
   const location = useLocation();
   const from = location.state?.from ?? "/";
-  const expired = location.state?.expired === true; // 로그인이 풀려서 온 경우 (AppState.sessionLost)
   const resetDone = location.state?.reset === true; // 비밀번호를 바꾸고 온 경우 (PasswordReset)
   const [signedUp, setSignedUp] = useState(false); // 방금 가입을 마친 경우 → 로그인 탭으로
   const [mode, setMode] = useState("login"); // login | signup
@@ -31,12 +30,14 @@ export default function Login() {
 
   // 이미 로그인한 채로 들어오면 돌려보낸다 (방금 제출해서 로그인된 경우는 submit이 직접 이동)
   const submitted = useRef(false);
+  const submitting = useRef(false);
   useEffect(() => {
     if (user && !submitted.current) navigate(from, { replace: true });
   }, [user, from, navigate]);
 
   const submit = async (e) => {
     e.preventDefault();
+    if (submitting.current) return; // 연타해도 요청은 한 번만 (busy 반영 전 클릭 막기)
     setError("");
     if (mode === "signup") {
       if (form.password.length < 8) return setError("비밀번호는 8자 이상입니다.");
@@ -44,6 +45,7 @@ export default function Login() {
       if (form.code.length !== 6) return setError("이메일로 받은 인증번호 6자리를 입력하세요.");
     }
     setBusy(true);
+    submitting.current = true;
     submitted.current = true;
     try {
       if (mode === "login") {
@@ -68,6 +70,7 @@ export default function Login() {
       submitted.current = false;
       setError(err.message);
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   };
@@ -90,11 +93,6 @@ export default function Login() {
       )}
       {resetDone && (
         <NoticeBox tone="info">비밀번호를 바꿨습니다. 새 비밀번호로 로그인하세요.</NoticeBox>
-      )}
-      {expired && (
-        <NoticeBox tone="warn" icon="!">
-          로그인이 만료되었거나 다른 창에서 로그아웃되었습니다. 다시 로그인하면 보던 화면으로 돌아갑니다.
-        </NoticeBox>
       )}
 
       <div className="seg-light" role="group" aria-label="로그인 또는 회원가입">

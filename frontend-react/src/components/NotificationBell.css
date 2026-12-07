@@ -32,3 +32,7 @@
 .noti-pref { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; cursor: pointer; line-height: 1.5; }
 .noti-pref input { width: 16px; height: 16px; margin: 3px 0 0; flex: none; accent-color: var(--accent); }
 .noti-pref-desc { display: block; }
+/* 휴대폰: 종 위치와 상관없이 화면 안에 꽉 차게 (오른쪽 기준 absolute 면 왼쪽으로 밀려 나감) */
+@media (max-width: 640px) {
+  .noti-panel { position: fixed; top: calc(var(--header-h, 64px) + 4px); left: 12px; right: 12px; width: auto; }
+}

@@ -60,7 +60,6 @@ export default function EmailCode({ email, purpose, code, onCode }) {
           className="input num"
           inputMode="numeric"
           autoComplete="one-time-code"
-          maxLength={6}
           placeholder={sent ? "숫자 6자리" : "먼저 인증번호를 받아 주세요"}
           disabled={!sent}
           value={code}

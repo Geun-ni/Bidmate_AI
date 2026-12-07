@@ -144,8 +144,10 @@ mark.hl { background: color-mix(in srgb, var(--accent) 28%, transparent); color:
 .fp-items { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .fp-preset { height: 30px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: var(--pill); background: var(--surface); color: var(--text-2); font: inherit; font-size: .8rem; font-weight: 650; cursor: pointer; }
 .fp-preset.on { background: var(--ink); color: var(--ink-text); border-color: var(--ink); }
+.fp-preset:disabled, .fp-dates .input:disabled { opacity: .45; cursor: not-allowed; }
 .fp-range { display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; }
 .fp-range .input { width: 64px; height: 30px; padding: 0 8px; font-size: .82rem; text-align: right; }
+.fp-dates .input { width: 136px; text-align: left; }
 .fp-foot { display: flex; justify-content: flex-end; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
 
 @media (max-width: 1180px) and (min-width: 561px) {
@@ -168,3 +170,5 @@ mark.hl { background: color-mix(in srgb, var(--accent) 28%, transparent); color:
 
 /* 우리 업체 칸 (업체 없음): 업체정보 등록 아래 로그인/회원가입 */
 .company-card-actions { display: grid; gap: 8px; }
+/* 휴대폰에서 상세 필터를 연 동안은 고정을 풀어 패널 아래쪽까지 스크롤할 수 있게 */
+@media (max-width: 560px) { .dash-sticky.panel-scroll { position: static; } }

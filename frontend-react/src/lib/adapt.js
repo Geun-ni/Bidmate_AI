@@ -10,6 +10,12 @@ export function isoOf(value) {
   return /^\d{4}-\d{2}-\d{2} \d/.test(s) ? s.replace(" ", "T") : s;
 }
 
+/** 공고일 → YYYY-MM-DD. 20261207 과 2026-12-07 둘 다 받는다 (모르면 null) */
+function toDay(value) {
+  const m = String(value ?? "").replace(/\D/g, "").match(/^(\d{4})(\d{2})(\d{2})/);
+  return m ? `${m[1]}-${m[2]}-${m[3]}` : null;
+}
+
 const KIND = { NOTICE: "공고문", CRITERIA: "적격심사기준" };
 const ORIGIN = { OPEN_API: "공식 Open API", SRM_FALLBACK: "SRM 추가 조회" };
 
@@ -100,7 +106,7 @@ export function toNotice(row, detail, now = new Date()) {
     id: row.notice_no,
     title: row.title,
     // 한전 공고일 ("20261207" → "2026-12-07"), 입찰메이트가 처음 수집한 시각 (#105, 서버에 없으면 null)
-    noticeDate: /^\d{8}$/.test(String(row.notice_date ?? d.notice_date ?? "")) ? String(row.notice_date ?? d.notice_date).replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3") : null,
+    noticeDate: toDay(row.notice_date ?? d.notice_date),
     firstSeenAt: row.first_seen_at ?? null,
     isNew: Boolean(row.first_seen_at) && now - new Date(row.first_seen_at) < 24 * 3600 * 1000,
     issuer: d.place_name ? `한국전력공사 ${d.place_name}` : "한국전력공사",

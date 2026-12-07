@@ -41,7 +41,7 @@ function Header() {
 
   return (
     <header className={`topbar${scrolled ? " scrolled" : ""}`}>
-      <div className="wrap topbar-inner">
+      <div className={`wrap topbar-inner${user?.is_admin ? " many-menus" : ""}`}>
         <NavLink to="/" className="brand">
           <img className="brand-logo" src="/favicon.svg" alt="" aria-hidden="true" width="30" height="30" />
           입찰메이트
@@ -114,6 +114,7 @@ export default function Layout() {
       <Header />
       <main className="wrap page">
         <SessionNotice />
+        <FlashNotice />
         <Outlet />
       </main>
       <footer className="wrap site-footer">
@@ -129,7 +130,8 @@ export default function Layout() {
 function SessionNotice() {
   const { user, sessionNotice, closeSessionNotice } = useAppState();
   const location = useLocation();
-  if (!sessionNotice || user) return null;
+  // 로그인 화면에서는 숨긴다 (안내의 "다시 로그인"을 눌러 온 곳)
+  if (!sessionNotice || user || location.pathname === "/login") return null;
   return (
     <div className="session-notice" role="status">
       <span>로그인이 만료되었거나 다른 창에서 로그아웃했어요. 공고는 그대로 볼 수 있고, AI 기능과 점수 계산은 다시 로그인하면 이용할 수 있어요.</span>
@@ -137,6 +139,23 @@ function SessionNotice() {
         <Link to="/login" state={{ from: location.pathname + location.search }} className="btn btn-sm btn-primary">다시 로그인</Link>
         <button type="button" className="btn btn-sm btn-ghost" onClick={closeSessionNotice} aria-label="안내 닫기">✕</button>
       </span>
+    </div>
+  );
+}
+
+/** 잠깐 보여 주는 위쪽 안내 (저장 실패 등). 6초 뒤 저절로 닫힌다 */
+function FlashNotice() {
+  const { flash, closeFlash } = useAppState();
+  useEffect(() => {
+    if (!flash) return undefined;
+    const t = setTimeout(closeFlash, 6000);
+    return () => clearTimeout(t);
+  }, [flash]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!flash) return null;
+  return (
+    <div className="session-notice flash-notice" role="alert">
+      <span>{flash.text}</span>
+      <button type="button" className="btn btn-sm btn-ghost" onClick={closeFlash} aria-label="안내 닫기">✕</button>
     </div>
   );
 }

@@ -129,6 +129,9 @@ export function AppStateProvider({ children }) {
    * 공고 목록·상세·원본 문서는 로그인 없이도 보이므로 로그인 화면으로 보내지 않고, 위쪽에 안내만 띄운다.
    */
   const [sessionNotice, setSessionNotice] = useState(false);
+  // 잠깐 보여 줄 위쪽 안내 (예: 관심공고 저장 실패). 몇 초 뒤 Layout 이 지운다
+  const [flash, setFlash] = useState(null);
+  const showFlash = useCallback((text) => setFlash({ text, at: Date.now() }), []);
   const sessionLost = useCallback(() => {
     if (testMode || !userRef.current) return;
     setUser(null);
@@ -290,12 +293,15 @@ export function AppStateProvider({ children }) {
       setFavoriteRows((rows) => (on ? rows.filter((r) => r.notice_no !== id) : [...rows, { notice_no: id }]));
       try {
         const r = on ? await api.removeFavorite(id) : await api.addFavorite(id);
-        setFavoriteRows(r.favorites);
-      } catch {
+        // 응답 모양이 다르면 화면 상태를 그대로 둔다 (목록이 없는 응답으로 전체 화면이 멈추지 않게)
+        if (Array.isArray(r?.favorites)) setFavoriteRows(r.favorites);
+      } catch (e) {
         setFavoriteRows((rows) => (on ? [...rows, { notice_no: id }] : rows.filter((r) => r.notice_no !== id)));
+        // 로그인이 풀린 경우(401)는 위쪽 로그인 안내가 따로 뜬다
+        if (e?.status !== 401) showFlash(on ? "관심공고에서 빼지 못했어요. 잠시 뒤 다시 시도해 주세요." : "관심공고에 넣지 못했어요. 잠시 뒤 다시 시도해 주세요.");
       }
     },
-    [user, favorites, requireLogin, testMode, setTestFavorites],
+    [user, favorites, requireLogin, testMode, setTestFavorites, showFlash],
   );
 
   /* 로그인·로그아웃 */
@@ -378,13 +384,14 @@ export function AppStateProvider({ children }) {
     () => ({
       theme, setTheme, fontSize, setFontSize,
       user, signIn, signUp, signOut, requireLogin, sessionNotice, closeSessionNotice: () => setSessionNotice(false),
+      flash, showFlash, closeFlash: () => setFlash(null),
       testEnabled: TEST_ENABLED, testMode, startTestMode, saveTestCompany,
       company, companies, joinRequests, companyLoading, refreshCompany, selectCompany,
       favorites, toggleFavorite, isFavorite: (id) => favorites.includes(id),
       docStatuses, setDocStatus,
       notices, lastRun, loading, error, reload, withJudgment, loadClosedNotices, closedLoading,
     }),
-    [theme, setTheme, fontSize, setFontSize, user, signIn, signUp, signOut, requireLogin, sessionNotice, startTestMode, saveTestCompany, testMode, company, companies, joinRequests, companyLoading, refreshCompany, selectCompany, favorites, toggleFavorite, docStatuses, setDocStatus, notices, lastRun, loading, error, reload, withJudgment, loadClosedNotices, closedLoading],
+    [theme, setTheme, fontSize, setFontSize, user, signIn, signUp, signOut, requireLogin, sessionNotice, flash, showFlash, startTestMode, saveTestCompany, testMode, company, companies, joinRequests, companyLoading, refreshCompany, selectCompany, favorites, toggleFavorite, docStatuses, setDocStatus, notices, lastRun, loading, error, reload, withJudgment, loadClosedNotices, closedLoading],
   );
 
   return <AppState.Provider value={value}>{children}</AppState.Provider>;
