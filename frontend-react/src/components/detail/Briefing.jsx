@@ -20,7 +20,8 @@ export default function Briefing({ notice }) {
   const { user, company } = useAppState();
   const [state, setState] = useState({ phase: "loading", status: null, briefing: null, updatedAt: null, error: "" });
   const current = useRef(notice.id); // 공고를 빠르게 바꿔도 이전 공고 응답이 섞이지 않게
-  const polls = useRef(0);
+  // 생성 중 다시 확인한 횟수. state 라서 확인할 때마다 다음 확인이 다시 예약된다 (#97)
+  const [checks, setChecks] = useState(0);
 
   const load = useCallback(async (no) => {
     try {
@@ -37,21 +38,21 @@ export default function Briefing({ notice }) {
 
   useEffect(() => {
     current.current = notice.id;
-    polls.current = 0;
+    setChecks(0);
     setState({ phase: "loading", status: null, briefing: null, updatedAt: null, error: "" });
     load(notice.id);
   }, [notice.id, load]);
 
   // 다른 요청이 만드는 중이면 잠시 뒤 저장된 결과를 다시 본다
   useEffect(() => {
-    if (state.status !== "generating" || polls.current >= POLL_MAX) return undefined;
+    if (state.status !== "generating" || checks >= POLL_MAX) return undefined;
     const no = notice.id;
-    const t = setTimeout(() => {
-      polls.current += 1;
-      load(no);
+    const t = setTimeout(async () => {
+      await load(no);
+      if (current.current === no) setChecks((c) => c + 1);
     }, POLL_MS);
     return () => clearTimeout(t);
-  }, [state.status, state.updatedAt, notice.id, load]);
+  }, [state.status, checks, notice.id, load]);
 
   const generate = async () => {
     const no = notice.id;
@@ -59,7 +60,7 @@ export default function Briefing({ notice }) {
     try {
       const r = await createBriefing(no);
       if (current.current !== no) return;
-      polls.current = 0;
+      setChecks(0);
       setState({ phase: "done", status: r.status, briefing: r.briefing, updatedAt: r.updated_at ?? null, error: "" });
     } catch (e) {
       if (current.current !== no) return;
@@ -82,7 +83,7 @@ export default function Briefing({ notice }) {
       ) : state.status === "ready" && state.briefing ? (
         <BriefingBody notice={notice} briefing={state.briefing} updatedAt={state.updatedAt} />
       ) : (
-        <Pending status={state.status} creating={state.phase === "creating"} user={user} onGenerate={generate} timedOut={polls.current >= POLL_MAX} />
+        <Pending status={state.status} creating={state.phase === "creating"} user={user} onGenerate={generate} timedOut={checks >= POLL_MAX} />
       )}
 
       {state.error && <p className="small brief-error" role="alert">{state.error}</p>}
@@ -149,8 +150,10 @@ function BriefingBody({ notice, briefing, updatedAt }) {
               </li>
             ))}
           </ul>
-          <Link to="?tab=docs" className="small brief-more">필요서류 전체 {notice.requiredDocs.length}개 보기 →</Link>
         </div>
+      )}
+      {notice.requiredDocs.length > 0 && (
+        <Link to="?tab=docs" className="small brief-more">필요서류 전체 {notice.requiredDocs.length}개 보기 →</Link>
       )}
 
       <p className="xsmall muted brief-foot">
