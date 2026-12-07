@@ -165,3 +165,6 @@ mark.hl { background: color-mix(in srgb, var(--accent) 28%, transparent); color:
 .personal-hint { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-bottom: 12px; }
 .personal-hint p { flex: 1 1 260px; margin: 0; line-height: 1.6; word-break: keep-all; }
 .personal-hint-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+/* 우리 업체 칸 (업체 없음): 업체정보 등록 아래 로그인/회원가입 */
+.company-card-actions { display: grid; gap: 8px; }

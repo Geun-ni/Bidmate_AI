@@ -230,6 +230,15 @@ export const fetchAdminFeedbackItem = (id) => get(`/api/admin/feedback/${enc(id)
 /** status: NEW(미확인) · CHECKED(확인함) · DONE(반영함) → 바뀐 1건 */
 export const setAdminFeedbackStatus = (id, status) => request("PUT", `/api/admin/feedback/${enc(id)}`, { status });
 /** CSV 내려받기 (목록과 같은 필터). 파일 이름은 서버가 준다 (bidmate_feedback_YYYYMMDD.csv) */
+/* ───────── 알림 (#102, #105) ───────── */
+/** 내 알림 목록(새것부터) + 안 읽은 개수 → {items: [{id, kind, title, body, link, created_at, read_at}], unread} */
+export const fetchNotifications = () => get("/api/notifications?limit=50");
+/** 읽음 처리: id 를 주면 1건, 안 주면 전부. 응답은 목록과 같은 모양 */
+export const readNotifications = (id) => request("POST", "/api/notifications/read", id == null ? {} : { id });
+/** 메일로 받을 알림 종류 → {email_prefs: [...], options: [{kind, label}]} (화면 알림은 항상) */
+export const fetchEmailPrefs = () => get("/api/notifications/email-prefs");
+export const saveEmailPrefs = (prefs) => request("PUT", "/api/notifications/email-prefs", { email_prefs: prefs });
+
 /* ───────── 관리자 LLM 사용량·실패 사례 (#101) ───────── */
 /** 날짜·기능별 호출 수·토큰·예상 비용 + 합계 (days: 최근 며칠, 한국 날짜) */
 export const fetchLlmUsage = (days) => get(`/api/llm-usage?days=${enc(days)}`);

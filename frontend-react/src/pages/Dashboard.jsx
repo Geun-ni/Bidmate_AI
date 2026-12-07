@@ -30,7 +30,7 @@ function Stat({ value, label, tone }) {
 const DEFAULT_FILTERS = {
   judgment: "ALL", // ALL | MATCH | REVIEW
   type: "ALL", // ALL | CONSTRUCTION | SERVICE
-  sort: "deadline", // deadline | price | priceAsc
+  sort: "deadline", // deadline | newest(공고일 최신순) | price | priceAsc
   favoritesOnly: false,
   showInactive: false,
   showMismatch: false,
@@ -276,7 +276,9 @@ export default function Dashboard() {
     const byPrice = (a, b) => (b.estimatedPrice ?? 0) - (a.estimatedPrice ?? 0);
     // 금액 낮은순: 금액이 없는 공고는 맨 뒤로
     const byPriceAsc = (a, b) => (a.estimatedPrice ?? Infinity) - (b.estimatedPrice ?? Infinity);
-    const bySort = { price: byPrice, priceAsc: byPriceAsc, deadline: byDeadline };
+    // 공고일 최신순: 공고일이 같으면 먼저 수집된 순서 반대로 (공고일이 없는 공고는 맨 뒤)
+    const byNewest = (a, b) => (b.noticeDate ?? "").localeCompare(a.noticeDate ?? "") || (b.firstSeenAt ?? "").localeCompare(a.firstSeenAt ?? "");
+    const bySort = { price: byPrice, priceAsc: byPriceAsc, deadline: byDeadline, newest: byNewest };
     // 관심공고 보기: 다음 일정(신청 마감·투찰 마감·개찰)이 가까운 순. 일정이 다 지난 공고는 아래로, 최근에 끝난 것부터
     if (filters.favoritesOnly) {
       const st = new Map(list.map((n) => [n.id, trackStage(n)]));
@@ -384,6 +386,7 @@ export default function Dashboard() {
                   onChange={(v) => update({ sort: v })}
                   options={[
                     { value: "deadline", label: "마감 임박순" },
+                    { value: "newest", label: "공고일 최신순" },
                     { value: "price", label: "금액 높은순" },
                     { value: "priceAsc", label: "금액 낮은순" },
                   ]}

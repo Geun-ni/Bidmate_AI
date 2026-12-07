@@ -4,6 +4,7 @@ import { scrollToTop, useScrollReveal, useSmoothScroll } from "../lib/motion.js"
 import { useAppState } from "../state/AppState.jsx";
 import QnaPanel, { QnaProvider } from "./QnaPanel.jsx";
 import { FeedbackProvider, useFeedback } from "./Feedback.jsx";
+import NotificationBell from "./NotificationBell.jsx";
 
 /** 지금 화면에 실제로 적용된 모드 (자동이면 시스템 설정을 따른다) */
 function useEffectiveTheme(theme) {
@@ -57,17 +58,19 @@ function Header() {
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /><path d="M8 9h8M8 13h5" /></svg>
             <span className="fb-open-label">의견 보내기</span>
           </button>
+          <NotificationBell />
           {user === undefined ? null : user ? (
             <span className="user-menu">
               <span className="small muted user-name" title={user.email}>
-                {user.display_name || user.email}
+                {/* 이름이 없으면 이메일 @ 앞부분만 (전체 이메일은 마우스를 올리면) */}
+                {user.display_name || user.email.split("@")[0]}
                 {user.is_admin && <span className="badge badge-brand" style={{ marginLeft: 6 }}>관리자</span>}
                 {user.test && <span className="badge badge-warn" style={{ marginLeft: 6 }}>테스트 모드</span>}
               </span>
               <button type="button" className="btn btn-sm btn-ghost" onClick={signOut}>로그아웃</button>
             </span>
           ) : (
-            <NavLink to="/login" className="btn btn-sm">로그인</NavLink>
+            <NavLink to="/login" className="btn btn-sm">로그인/회원가입</NavLink>
           )}
           <div className="seg" role="group" aria-label="글자 크기">
             {FONTS.map((f) => (
@@ -110,6 +113,7 @@ export default function Layout() {
       <FeedbackProvider>
       <Header />
       <main className="wrap page">
+        <SessionNotice />
         <Outlet />
       </main>
       <footer className="wrap site-footer">
@@ -118,5 +122,21 @@ export default function Layout() {
       <QnaPanel />
       </FeedbackProvider>
     </QnaProvider>
+  );
+}
+
+/** 로그인이 풀렸을 때 위쪽 안내 (보던 화면은 로그인 전 상태로 계속 볼 수 있다) */
+function SessionNotice() {
+  const { user, sessionNotice, closeSessionNotice } = useAppState();
+  const location = useLocation();
+  if (!sessionNotice || user) return null;
+  return (
+    <div className="session-notice" role="status">
+      <span>로그인이 만료되었거나 다른 창에서 로그아웃했어요. 공고는 그대로 볼 수 있고, AI 기능과 점수 계산은 다시 로그인하면 이용할 수 있어요.</span>
+      <span className="session-notice-actions">
+        <Link to="/login" state={{ from: location.pathname + location.search }} className="btn btn-sm btn-primary">다시 로그인</Link>
+        <button type="button" className="btn btn-sm btn-ghost" onClick={closeSessionNotice} aria-label="안내 닫기">✕</button>
+      </span>
+    </div>
   );
 }

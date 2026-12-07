@@ -295,3 +295,8 @@ html.lenis, html.lenis body { height: auto; }
   .topbar-nav a { padding: 0 6px; font-size: .78rem; }
   .tool-btn { min-width: 34px; padding: 0 8px; }
 }
+
+/* 로그인이 풀렸을 때 위쪽 안내 (보던 화면은 그대로) */
+.session-notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; margin-bottom: 16px; padding: 12px 16px; border-radius: var(--radius); background: var(--warn-soft); font-size: .88rem; line-height: 1.6; word-break: keep-all; }
+.session-notice > span:first-child { flex: 1 1 320px; }
+.session-notice-actions { display: inline-flex; align-items: center; gap: 4px; }

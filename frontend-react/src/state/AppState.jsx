@@ -124,15 +124,16 @@ export function AppStateProvider({ children }) {
     api.fetchMe().then((r) => setUser(r.user)).catch(() => setUser(null));
   }, [testMode]);
 
-  /** 로그인이 풀렸을 때(만료, 다른 창에서 로그아웃): 로그아웃 상태로 바꾸고 로그인 화면으로 */
-  const locationRef = useRef(location);
-  locationRef.current = location;
+  /**
+   * 로그인이 풀렸을 때(만료, 다른 창에서 로그아웃): 보던 화면에 그대로 두고 로그인 전 상태로 바꾼다.
+   * 공고 목록·상세·원본 문서는 로그인 없이도 보이므로 로그인 화면으로 보내지 않고, 위쪽에 안내만 띄운다.
+   */
+  const [sessionNotice, setSessionNotice] = useState(false);
   const sessionLost = useCallback(() => {
     if (testMode || !userRef.current) return;
-    const { pathname, search } = locationRef.current;
-    navigate("/login", { replace: true, state: { from: pathname === "/login" ? "/" : pathname + search, expired: true } });
     setUser(null);
-  }, [testMode, navigate]);
+    setSessionNotice(true);
+  }, [testMode]);
 
   // 서버가 '로그인 필요'(401)로 답하면 (api/client.js 가 알림)
   useEffect(() => {
@@ -300,6 +301,7 @@ export function AppStateProvider({ children }) {
   /* 로그인·로그아웃 */
   const signIn = useCallback(async (email, password, remember = false) => {
     const r = await api.login(email, password, remember);
+    setSessionNotice(false);
     setUser(r.user);
     return r.user;
   }, []);
@@ -330,8 +332,10 @@ export function AppStateProvider({ children }) {
     }
     await api.logout().catch(() => {});
     setUser(null);
-    navigate("/");
-  }, [navigate, testMode, setTestFlag]);
+    setSessionNotice(false);
+    // 보던 화면에 그대로 두고 로그인 전 상태로 보여 준다. 관리자 화면만 메인으로
+    if (location.pathname.startsWith("/admin")) navigate("/");
+  }, [navigate, testMode, setTestFlag, location.pathname]);
 
   /** 서류 상태 (FUNC-025): ready 준비 / todo 미준비 / na 해당 없음 / check 확인 필요. */
   const docStatuses = useCallback((noticeId) => checklists[noticeId] ?? {}, [checklists]);
@@ -373,14 +377,14 @@ export function AppStateProvider({ children }) {
   const value = useMemo(
     () => ({
       theme, setTheme, fontSize, setFontSize,
-      user, signIn, signUp, signOut, requireLogin,
+      user, signIn, signUp, signOut, requireLogin, sessionNotice, closeSessionNotice: () => setSessionNotice(false),
       testEnabled: TEST_ENABLED, testMode, startTestMode, saveTestCompany,
       company, companies, joinRequests, companyLoading, refreshCompany, selectCompany,
       favorites, toggleFavorite, isFavorite: (id) => favorites.includes(id),
       docStatuses, setDocStatus,
       notices, lastRun, loading, error, reload, withJudgment, loadClosedNotices, closedLoading,
     }),
-    [theme, setTheme, fontSize, setFontSize, user, signIn, signUp, signOut, requireLogin, startTestMode, saveTestCompany, testMode, company, companies, joinRequests, companyLoading, refreshCompany, selectCompany, favorites, toggleFavorite, docStatuses, setDocStatus, notices, lastRun, loading, error, reload, withJudgment, loadClosedNotices, closedLoading],
+    [theme, setTheme, fontSize, setFontSize, user, signIn, signUp, signOut, requireLogin, sessionNotice, startTestMode, saveTestCompany, testMode, company, companies, joinRequests, companyLoading, refreshCompany, selectCompany, favorites, toggleFavorite, docStatuses, setDocStatus, notices, lastRun, loading, error, reload, withJudgment, loadClosedNotices, closedLoading],
   );
 
   return <AppState.Provider value={value}>{children}</AppState.Provider>;

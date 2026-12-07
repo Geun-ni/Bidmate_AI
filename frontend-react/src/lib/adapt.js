@@ -99,6 +99,10 @@ export function toNotice(row, detail, now = new Date()) {
   return {
     id: row.notice_no,
     title: row.title,
+    // 한전 공고일 ("20261207" → "2026-12-07"), 입찰메이트가 처음 수집한 시각 (#105, 서버에 없으면 null)
+    noticeDate: /^\d{8}$/.test(String(row.notice_date ?? d.notice_date ?? "")) ? String(row.notice_date ?? d.notice_date).replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3") : null,
+    firstSeenAt: row.first_seen_at ?? null,
+    isNew: Boolean(row.first_seen_at) && now - new Date(row.first_seen_at) < 24 * 3600 * 1000,
     issuer: d.place_name ? `한국전력공사 ${d.place_name}` : "한국전력공사",
     ...kind,
     ...noticeAreas(d.region, d.place_name),
@@ -112,7 +116,6 @@ export function toNotice(row, detail, now = new Date()) {
     estimatedPrice: row.presumed_price ?? null,
     basePrice: d.estimated_price_basic_amount ?? null,
     aAmount: d.a_amount ?? null,
-    noticeDate: d.notice_date ?? null,
     regionLabel: regionLabel(d.region),
     schedule,
     scheduleMeta: {

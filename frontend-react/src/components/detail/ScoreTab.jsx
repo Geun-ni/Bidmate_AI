@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import * as api from "../../api/client.js";
 import { won } from "../../lib/format.js";
 import { load, save as saveLocal } from "../../lib/storage.js";
@@ -481,7 +481,27 @@ function RuleBody({ node, get, set, results }) {
   );
 }
 
+/** 점수 계산은 로그인 후 (로그인 전에는 안내만) */
 export default function ScoreTab({ notice }) {
+  const { user } = useAppState();
+  const location = useLocation();
+  if (user === undefined) return <div className="card card-pad"><div className="skeleton" style={{ height: 160 }} /></div>;
+  if (!user) {
+    return (
+      <section className="card">
+        <EmptyState
+          title="점수 계산은 로그인 후 이용할 수 있어요"
+          action={<Link to="/login" state={{ from: location.pathname + location.search }} className="btn btn-primary">로그인 / 회원가입</Link>}
+        >
+          입찰가격과 우리 업체 실적을 넣어 이 공고의 기준서 산식으로 예상 점수를 계산해 드립니다. 공고 조건과 원본 문서는 로그인 없이도 볼 수 있습니다.
+        </EmptyState>
+      </section>
+    );
+  }
+  return <ScoreCalculator notice={notice} />;
+}
+
+function ScoreCalculator({ notice }) {
   const { user, company: realCompany, testMode } = useAppState();
   // 테스트 업체는 서버에 없으므로 서버 호출에는 업체 ID를 넘기지 않는다
   const serverCompanyId = testMode ? undefined : realCompany?.id;

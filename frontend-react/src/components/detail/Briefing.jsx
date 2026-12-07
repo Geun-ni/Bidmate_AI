@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { createBriefing, downloadAttachment, fetchBriefing } from "../../api/client.js";
 import { useAppState } from "../../state/AppState.jsx";
 import { shortDateTime } from "../../lib/format.js";
@@ -37,11 +37,12 @@ export default function Briefing({ notice }) {
   }, []);
 
   useEffect(() => {
+    if (!user) return; // 로그인 전에는 부르지 않고 로그인 안내만
     current.current = notice.id;
     setChecks(0);
     setState({ phase: "loading", status: null, briefing: null, updatedAt: null, error: "" });
     load(notice.id);
-  }, [notice.id, load]);
+  }, [notice.id, load, user]);
 
   // 다른 요청이 만드는 중이면 잠시 뒤 저장된 결과를 다시 본다
   useEffect(() => {
@@ -68,6 +69,7 @@ export default function Briefing({ notice }) {
     }
   };
 
+  if (user === null) return <BriefingLogin />;
   if (state.phase === "hidden") return null;
 
   return (
@@ -196,5 +198,21 @@ function Evidence({ sources }) {
       )}
       {error && <p className="xsmall brief-error">{error}</p>}
     </div>
+  );
+}
+
+/** 로그인 전: AI 브리핑은 로그인 후 이용 */
+function BriefingLogin() {
+  const location = useLocation();
+  return (
+    <section className="card card-pad briefing" aria-labelledby="brief-title" data-reveal>
+      <h2 id="brief-title" className="section-title">
+        공고 입찰 브리핑 <span className="badge badge-outline brief-ai">AI 요약</span>
+      </h2>
+      <div className="brief-empty">
+        <p className="small">입찰 전에 확인할 조건과 먼저 볼 서류를 AI가 원문 근거와 함께 정리해 드려요. AI 기능은 로그인 후 이용할 수 있어요.</p>
+        <Link to="/login" state={{ from: location.pathname + location.search }} className="btn btn-sm btn-primary">로그인 / 회원가입</Link>
+      </div>
+    </section>
   );
 }

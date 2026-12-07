@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Term } from "../ui.jsx";
+import { useAppState } from "../../state/AppState.jsx";
 
 const SHOW = 3; // 이보다 많으면 접어 두고 '+N 펼치기' (아래 관심공고 달력이 너무 내려가지 않게)
 
@@ -25,12 +26,19 @@ function Tags({ items, label }) {
 }
 
 export default function CompanyCard({ company }) {
+  const { user } = useAppState();
   if (!company) {
     return (
       <section className="card card-pad" aria-labelledby="company-title">
         <h2 id="company-title" className="card-title">우리 업체</h2>
-        <p className="small muted" style={{ margin: "8px 0 12px" }}>아직 등록된 업체정보가 없습니다.</p>
-        <Link to="/company" className="btn btn-primary btn-sm">업체정보 등록</Link>
+        <p className="small muted" style={{ margin: "8px 0 12px" }}>
+          {user ? "아직 등록된 업체정보가 없습니다." : "로그인하고 업체를 등록하면 참가할 수 있는 공고를 골라 드립니다."}
+        </p>
+        <div className="company-card-actions">
+          <Link to="/company" className="btn btn-primary btn-sm">업체정보 등록</Link>
+          {/* 로그인 전이면 바로 밑에 로그인/회원가입 */}
+          {user === null && <Link to="/login" className="btn btn-sm">로그인 / 회원가입</Link>}
+        </div>
       </section>
     );
   }

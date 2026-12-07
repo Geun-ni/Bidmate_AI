@@ -7,6 +7,7 @@ import { toCompanyPayload } from "../lib/adapt.js";
 import { openPostcode, preloadPostcode } from "../lib/postcode.js";
 import { useAppState } from "../state/AppState.jsx";
 import TestLoginButton from "../components/TestLoginButton.jsx";
+import NotificationSettings from "../components/NotificationSettings.jsx";
 import "./CompanyForm.css";
 
 const EMPTY = { name: "", bizNo: "", representative: "", openingDate: "", address: "", addressDetail: "", juso: null, licenses: [], qualifications: [] };
@@ -204,6 +205,7 @@ export default function CompanyForm() {
             </button>
           </div>
         )}
+        <NotificationCard />
       </div>
     );
   }
@@ -375,6 +377,8 @@ export default function CompanyForm() {
       </fieldset>
 
       {company && (myRole === "OWNER" || user.is_admin) && <Members companyId={company.id} onOwnerChanged={() => refreshCompany(company.id)} />}
+
+      {!testMode && <NotificationCard />}
 
       {dup && <DuplicateNotice company={dup} onRequested={() => refreshCompany()} />}
       {serverError && <NoticeBox tone="danger" icon="!">{serverError}</NoticeBox>}
@@ -594,6 +598,16 @@ function CompanyExit({ company, owner, onDone }) {
           {busy ? "처리 중…" : owner ? "업체 삭제" : "업체 나가기"}
         </button>
       </div>
+    </section>
+  );
+}
+
+/** 알림 설정 칸 (사용자 개인 설정: 내 아이디, 메일로 받을 알림) */
+function NotificationCard() {
+  return (
+    <section className="card card-pad form-section" aria-labelledby="sec-noti">
+      <h2 id="sec-noti" className="card-title">알림 설정</h2>
+      <NotificationSettings />
     </section>
   );
 }

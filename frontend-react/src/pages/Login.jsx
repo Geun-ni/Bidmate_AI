@@ -24,6 +24,7 @@ export default function Login() {
   const [form, setForm] = useState({ email: location.state?.email ?? savedEmail, password: "", password2: "", displayName: "", code: "" });
   const [saveId, setSaveId] = useState(Boolean(savedEmail));
   const [remember, setRemember] = useState(false); // 로그인 유지
+  const [mailAlerts, setMailAlerts] = useState(false); // 가입: 메일로도 알림 받기 (#105)
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
@@ -50,7 +51,11 @@ export default function Login() {
         if (saveId) storage.save(SAVED_EMAIL, form.email.trim());
         else storage.remove(SAVED_EMAIL);
       } else {
-        await signUp({ email: form.email, password: form.password, display_name: form.displayName || undefined, code: form.code });
+        await signUp({
+          email: form.email, password: form.password, display_name: form.displayName || undefined, code: form.code,
+          // 화면 알림은 항상, 체크하면 새 공고·합류 요청 알림을 메일로도 (업체정보 > 알림 설정에서 바꿀 수 있음)
+          email_prefs: mailAlerts ? ["NEW_NOTICES", "JOIN_REQUEST"] : [],
+        });
         // 가입 완료 → 로그인 탭에서 가입한 이메일로 로그인 (로그인 후 업체정보 화면으로)
         submitted.current = false;
         setSignedUp(true);
@@ -135,6 +140,15 @@ export default function Login() {
             </label>
           )}
           {mode === "login" && <Link to="/password-reset" state={{ email: form.email }} className="auth-find small">비밀번호 찾기</Link>}
+          {mode === "signup" && (
+            <label className="auth-check auth-check-wide">
+              <input type="checkbox" checked={mailAlerts} onChange={(e) => setMailAlerts(e.target.checked)} />
+              <span>
+                메일로도 알림 받기
+                <span className="xsmall muted auth-check-desc">새 공고, 다른 사용자의 합류 요청을 메일로도 알려 드려요. 화면 알림은 항상 표시돼요.</span>
+              </span>
+            </label>
+          )}
         </div>
         {mode === "login" && remember && (
           <p className="auth-remember-note small">
