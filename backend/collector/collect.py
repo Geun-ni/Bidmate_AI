@@ -264,7 +264,7 @@ def save_content(db, attachment_id, filename, data):
 
 
 # ---------------------------------------------------------------- 수집 단계
-def collect_api_documents(db, row):
+def collect_api_documents(db, srm, row):
     """Open API filenlink 1~5 중 공고문·적격심사기준을 받는다. → 확보한 문서 종류 집합."""
     found = set()
     for i in range(1, 6):
@@ -273,7 +273,7 @@ def collect_api_documents(db, row):
         if not (kind and link):
             continue
         try:
-            ok = save_attachment(db, row["no"], kind, name, "OPEN_API", clients.download_open_api_file(link))
+            ok = save_attachment(db, row["no"], kind, name, "OPEN_API", srm.download_link(link))
         except Exception as exc:
             ok = save_attachment(db, row["no"], kind, name, "OPEN_API", error=str(exc)[:300])
         if ok:
@@ -404,7 +404,7 @@ def process_notice(db, srm, row):
     notice_no = row["no"]
     started = now()
     old_version = attachment_version(db, notice_no)
-    found = collect_api_documents(db, row)
+    found = collect_api_documents(db, srm, row)
     db.commit()
     finished = False
     try:

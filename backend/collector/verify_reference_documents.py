@@ -58,7 +58,7 @@ def add_file(entry, kind, no, name, source, data=None, error=None):
 def fetch_notice(srm, no, api_row):
     entry = {"files": {}, "attempts": {k: [] for k in KINDS}, "srm": {}}
     ok_kinds = set()
-    # 1) Open API 첨부 (SRM 요청 아님)
+    # 1) Open API 첨부 (링크가 srm.kepco.net 이라 같은 간격)
     if api_row:
         for i in range(1, 6):
             name, link = api_row.get(f"filename{i}"), api_row.get(f"filenlink{i}")
@@ -66,7 +66,7 @@ def fetch_notice(srm, no, api_row):
             if kind and link:
                 entry["attempts"][kind].append("OPEN_API")
                 try:
-                    data = clients.download_open_api_file(link)
+                    data = srm.download_link(link)
                     if add_file(entry, kind, no, name, "OPEN_API", data):
                         ok_kinds.add(kind)
                 except Exception as exc:
