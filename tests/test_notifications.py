@@ -42,7 +42,8 @@ class NotificationTest(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         self.admin, _ = auth.signup(self.db, {"email": "admin@mail.com", "password": "password-1"})
-        self.owner, _ = auth.signup(self.db, {"email": "owner@mail.com", "password": "password-1"})
+        self.owner, _ = auth.signup(self.db, {"email": "owner@mail.com", "password": "password-1",
+                                              "email_prefs": ["JOIN_REQUEST"]})  # 가입할 때 메일 받을 종류 고름
         self.other, _ = auth.signup(self.db, {"email": "other@bidmate.test", "password": "password-1"})
         lic = self.db.execute("SELECT license_code FROM license_master WHERE license_name='전기공사업'").fetchone()[0]
         self.body = {"company_name": "가상전기(주)", "business_registration_no": "123-45-67890",
@@ -67,6 +68,7 @@ class NotificationTest(unittest.TestCase):
         self.assertEqual(self.kinds(self.other), ["JOIN_APPROVED"])        # 요청한 사람: 승인됨
         self.assertIn(("owner@mail.com", "[입찰메이트] 가상전기(주) 합류 요청"), self.sent)
         self.assertNotIn("other@bidmate.test", [to for to, _ in self.sent])  # 테스트 주소는 메일 안 보냄
+        self.assertNotIn("admin@mail.com", [to for to, _ in self.sent])      # 메일 안 고르면 화면 알림만
 
     def test_admin_owner_gets_join_request(self):
         c = companies_api.create_company(self.db, self.body, self.admin)
@@ -106,6 +108,24 @@ class NotificationTest(unittest.TestCase):
         notifications.daily(self.db)                                        # 같은 공고·중단은 두 번 안 알림
         self.assertEqual(self.kinds(self.owner), ["NEW_NOTICES"])
         self.assertIsNotNone(c)
+
+    def test_email_prefs(self):
+        res = notifications.email_prefs(self.db, self.owner)
+        self.assertEqual(res["email_prefs"], ["JOIN_REQUEST"])
+        self.assertNotIn("ISSUE", [o["kind"] for o in res["options"]])     # 관리자 종류는 관리자에게만
+        self.assertIn("ISSUE", [o["kind"] for o in notifications.email_prefs(self.db, {**self.admin, "is_admin": True})["options"]])
+        res = notifications.set_email_prefs(self.db, self.admin, {"email_prefs": ["FEEDBACK", "FEEDBACK"]})
+        self.assertEqual(res["email_prefs"], ["FEEDBACK"])
+        with self.assertRaises(ValueError):
+            notifications.set_email_prefs(self.db, self.admin, {"email_prefs": ["SPAM"]})
+        with self.assertRaises(ValueError):
+            auth.signup(self.db, {"email": "x@mail.com", "password": "password-1", "email_prefs": "all"})
+        feedback.save(self.db, {"kind": "general", "category": "BUG", "message": "메일 확인"}, self.owner)
+        self.assertEqual([to for to, _ in self.sent], ["admin@mail.com"])  # 고른 종류만 메일
+        notifications.set_email_prefs(self.db, self.admin, {"email_prefs": []})
+        feedback.save(self.db, {"kind": "general", "category": "BUG", "message": "다시"}, self.owner)
+        self.assertEqual(len(self.sent), 1)                                 # 끄면 화면 알림만
+        self.assertEqual(notifications.list_notifications(self.db, self.admin)["unread"], 2)
 
     def test_read(self):
         companies_api.create_company(self.db, self.body, self.owner)

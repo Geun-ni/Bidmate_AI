@@ -61,6 +61,7 @@ CREATE TABLE IF NOT EXISTS app_user (
     consent_at         TEXT,                             -- 수신 동의 일시 (NULL이면 발송 금지)
     failed_logins      INTEGER NOT NULL DEFAULT 0,       -- 연속 로그인 실패 횟수 (성공하면 0)
     locked_at          TEXT,                             -- 7번 실패로 잠긴 시각. 비밀번호 찾기로만 풀림
+    email_prefs        TEXT,                             -- 메일로도 받을 알림 종류 JSON 목록 (예: ["JOIN_REQUEST"]). NULL·[] 이면 메일 안 감, 화면 알림은 항상
     created_at         TEXT NOT NULL,
     updated_at         TEXT NOT NULL
 );
