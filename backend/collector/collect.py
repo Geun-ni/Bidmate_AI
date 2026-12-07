@@ -264,7 +264,7 @@ def save_content(db, attachment_id, filename, data):
 
 
 # ---------------------------------------------------------------- 수집 단계
-def collect_api_documents(db, row):
+def collect_api_documents(db, srm, row):
     """Open API filenlink 1~5 중 공고문·적격심사기준을 받는다. → 확보한 문서 종류 집합."""
     found = set()
     for i in range(1, 6):
@@ -273,7 +273,7 @@ def collect_api_documents(db, row):
         if not (kind and link):
             continue
         try:
-            ok = save_attachment(db, row["no"], kind, name, "OPEN_API", clients.download_open_api_file(link))
+            ok = save_attachment(db, row["no"], kind, name, "OPEN_API", srm.download_link(link))
         except Exception as exc:
             ok = save_attachment(db, row["no"], kind, name, "OPEN_API", error=str(exc)[:300])
         if ok:
@@ -404,7 +404,7 @@ def process_notice(db, srm, row):
     notice_no = row["no"]
     started = now()
     old_version = attachment_version(db, notice_no)
-    found = collect_api_documents(db, row)
+    found = collect_api_documents(db, srm, row)
     db.commit()
     finished = False
     try:
@@ -413,7 +413,9 @@ def process_notice(db, srm, row):
     finally:
         # SRM 보완 도중 차단·오류로 끝나면 '없음(0)'이 아니라 '미확인(NULL)'으로 남겨 다음 실행에서 다시 찾게 한다
         # (예전엔 0으로 저장돼 완료로 간주 → E012608004 공고문·기준서를 다시 찾지 않았음)
-        flag = (lambda kind: int(kind in found)) if finished else (lambda kind: 1 if kind in found else None)
+        # 오늘 공고된 건도 못 받으면 미확인: SRM 이 당일 첨부를 아직 못 줄 수 있어 다음 실행에서 다시 받는다 (2026-12-03 감리 3건)
+        today = re.sub(r"\D", "", row.get("noticeDate") or "")[:8] == datetime.now().strftime("%Y%m%d")
+        flag = lambda kind: 1 if kind in found else (0 if finished and not today else None)
         db.execute("UPDATE bid_notice SET notice_doc_found=?, criteria_doc_found=? WHERE notice_no=?",
                    (flag("NOTICE"), flag("CRITERIA"), notice_no))
         db.commit()
@@ -524,19 +526,12 @@ def detail_targets(db, args):
         params = () if args.include_closed else (datetime.now().strftime("%Y-%m-%d %H:%M:%S"),)
         rows = db.execute(f"SELECT notice_no, api_raw FROM bid_notice WHERE {where} "
                           "ORDER BY needs_recollect DESC, attend_req_close_at, notice_no", params).fetchall()
-    targets, today, held = [], datetime.now().strftime("%Y%m%d"), 0
+    targets = []
     for notice_no, raw in rows:
         if args.refresh or args.notice or not is_done(db, notice_no):
             row = json.loads(raw)
             row["no"] = notice_no
-            # 오늘 공고된 건은 다음 날 받는다: SRM 이 당일 올린 첨부를 '페이지를 찾을 수 없습니다'(HTML)로 주는 경우가
-            # 있어 문서 없이 '완료'로 남는다 (2026-12-03 감리 3건). --notice 로 직접 고른 공고는 예외
-            if not args.notice and re.sub(r"\D", "", row.get("noticeDate") or "")[:8] >= today:
-                held += 1
-                continue
             targets.append(row)
-    if held:
-        print(f"  오늘 공고된 {held}건은 내일 받음 (당일 첨부는 SRM 에서 아직 안 받아질 수 있음)")
     # 정정·첨부변경 → 마감 임박 순 (DB 정렬 그대로). 신규를 앞에 두면 하루 한도(--limit)에서
     # 새 공고가 매일 먼저 차지해 밀린 공고가 마감될 때까지 못 받는다 (2026-12-03: 밀린 75건 대신 신규 10건)
     targets.sort(key=lambda r: not is_flagged(db, r["no"]))

@@ -100,9 +100,10 @@ def _records(value):
 
 
 class SrmClient:
+    _last = 0.0  # 클래스 공용: 목록용·상세용으로 새 클라이언트를 만들어도 직전 SRM 요청과 간격을 둔다
+
     def __init__(self, interval=3.0):
         self.interval = interval
-        self._last = 0.0
         self._tid = 0
         self.session = requests.Session()
         self.session.headers.update({"User-Agent": "Mozilla/5.0",
@@ -113,7 +114,7 @@ class SrmClient:
         delay = self.interval - (time.monotonic() - self._last)
         if delay > 0:
             time.sleep(delay)
-        self._last = time.monotonic()
+        SrmClient._last = time.monotonic()
 
     def _connect(self):
         self._wait()
@@ -198,6 +199,11 @@ class SrmClient:
         if res.status_code != 200:
             raise SrmBlocked(f"downloadAttachment: HTTP {res.status_code}")
         return res.content
+
+    def download_link(self, url):
+        """공식 API 첨부 링크도 srm.kepco.net 이라 SRM 요청과 같은 간격을 둔다."""
+        self._wait()
+        return download_open_api_file(url)
 
 
 def download_open_api_file(url, timeout=90):
