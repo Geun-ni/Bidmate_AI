@@ -38,6 +38,7 @@ const DEFAULT_FILTERS = {
   area: "", // 보고 싶은 시·도 (SRM 광역 코드, NONE=미분류). 비어 있으면 전체
   myLicense: false, // 우리 면허가 요구 조건에 들어간 공고만
   noRestriction: false, // 면허·자격·지역·주력분야 제한이 하나도 없는 공고만
+  includeUnchecked: false, // 위 필터에서 조건을 아직 확인 못 한 공고도 포함 (#106)
   priceMin: null, // 추정가격 (원)
   priceMax: null,
 };
@@ -64,7 +65,7 @@ function activeChips(f) {
   if (f.region === "NATIONWIDE") chips.push({ key: "region", label: "지역 제한 없음(전국)", reset: { region: "ALL" } });
   if (f.area) chips.push({ key: "area", label: `지역 ${AREA_LABEL[f.area]}`, reset: { area: "" } });
   if (f.myLicense) chips.push({ key: "myLicense", label: "우리 면허 요구 공고", reset: { myLicense: false } });
-  if (f.noRestriction) chips.push({ key: "noRestriction", label: "제한 조건 없는 공고", reset: { noRestriction: false } });
+  if (f.noRestriction) chips.push({ key: "noRestriction", label: f.includeUnchecked ? "제한 조건 없는 공고 (미확인 포함)" : "제한 조건 없는 공고", reset: { noRestriction: false, includeUnchecked: false } });
   if (f.priceMin != null || f.priceMax != null)
     chips.push({ key: "price", label: `금액 ${priceLabel(f.priceMin, f.priceMax)}`, reset: { priceMin: null, priceMax: null } });
   return chips;
@@ -80,7 +81,10 @@ const AREA_OPTIONS = [
 const AREA_LABEL = Object.fromEntries(AREA_OPTIONS);
 const inArea = (n, code) => (code === "NONE" ? !n.areas?.length : n.areas?.includes(code));
 
-const isRestrictionFree = (n) => ["license", "qualification", "region", "licenseMain"].every((k) => n.conditions[k]?.status === "제한 없음");
+const COND_KEYS = ["license", "qualification", "region", "licenseMain"];
+const isRestrictionFree = (n) => COND_KEYS.every((k) => n.conditions[k]?.status === "제한 없음");
+/** 확인된 제한은 없음 (제한 없음 + 아직 확인 못 함). 수집 실패를 제한 없음으로 단정하지 않으려고 따로 둔다 */
+const hasNoKnownRestriction = (n) => COND_KEYS.every((k) => !n.conditions[k] || ["제한 없음", "확인 필요"].includes(n.conditions[k].status));
 
 export default function Dashboard() {
   const { user, company, companyLoading, notices: allNotices, lastRun, loading: noticesLoading, error, reload, favorites, loadClosedNotices, closedLoading } = useAppState();
@@ -247,7 +251,7 @@ export default function Dashboard() {
       if (filters.region === "MINE" && !(region?.status === "수집됨" && n.judgment.items.find((i) => i.key === "region")?.status === "MATCH")) return true;
       if (filters.area && !inArea(n, filters.area)) return true;
       if (filters.myLicense && !(n.conditions.license?.status === "수집됨" && n.conditions.license.items.some((i) => held.has(i.code)))) return true;
-      if (filters.noRestriction && !isRestrictionFree(n)) return true;
+      if (filters.noRestriction && !(filters.includeUnchecked ? hasNoKnownRestriction(n) : isRestrictionFree(n))) return true;
       const price = n.estimatedPrice;
       if (filters.priceMin != null && !(price != null && price >= filters.priceMin)) return true;
       if (filters.priceMax != null && !(price != null && price < filters.priceMax)) return true;
@@ -614,6 +618,7 @@ function FilterPanel({ filters, update, onClose, personal, signedIn }) {
         <div className="fp-items">
           {personal && check("myLicense", "우리 면허가 요구되는 공고만", "면허 제한에 우리 업체 보유 면허가 들어간 공고")}
           {check("noRestriction", "제한 조건이 하나도 없는 공고만", "면허·자격·지역·주력분야 제한이 모두 없는 공고")}
+          {check("includeUnchecked", "조건 미확인 공고도 포함", filters.noRestriction ? "SRM 조건을 아직 수집하지 못해 제한 여부를 모르는 공고도 함께 (확인된 제한이 있는 공고는 빠짐)" : "'제한 조건이 하나도 없는 공고만'을 켜면 쓸 수 있어요", !filters.noRestriction)}
         </div>
       </div>
       <div className="fp-row">
@@ -635,7 +640,7 @@ function FilterPanel({ filters, update, onClose, personal, signedIn }) {
         <button
           type="button"
           className="btn btn-ghost btn-sm"
-          onClick={() => update({ favoritesOnly: false, showInactive: false, showMismatch: false, region: "ALL", area: "", myLicense: false, noRestriction: false, priceMin: null, priceMax: null })}
+          onClick={() => update({ favoritesOnly: false, showInactive: false, showMismatch: false, region: "ALL", area: "", myLicense: false, noRestriction: false, includeUnchecked: false, priceMin: null, priceMax: null })}
         >
           상세 필터 초기화
         </button>
