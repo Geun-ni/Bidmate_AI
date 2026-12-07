@@ -122,14 +122,19 @@ def signup(db, body):
     join = (body.get("join_company_id") or "").strip()  # 기존 업체 합류 요청 (소유자 승인 전까지 PENDING)
     if join and not db.execute("SELECT 1 FROM company WHERE company_id=?", (join,)).fetchone():
         raise ValueError("합류할 업체를 찾을 수 없습니다.")
+    from backend import notifications  # 가입할 때 고른 메일 알림 종류 (안 보내면 메일 안 받음)
+    prefs = notifications.parse_prefs(body.get("email_prefs"))
     now, user_id = _now(), str(uuid.uuid4())
     with db:
-        db.execute("INSERT INTO app_user (user_id, email, password_hash, display_name, created_at, updated_at) "
-                   "VALUES (?,?,?,?,?,?)", (user_id, email, hash_password(password),
-                                            (body.get("display_name") or "").strip() or None, now, now))
+        db.execute("INSERT INTO app_user (user_id, email, password_hash, display_name, email_prefs, created_at, "
+                   "updated_at) VALUES (?,?,?,?,?,?,?)", (user_id, email, hash_password(password),
+                                                          (body.get("display_name") or "").strip() or None, prefs,
+                                                          now, now))
         if join:
             db.execute("INSERT INTO company_user (company_id, user_id, role, membership_status, created_at) "
                        "VALUES (?,?,'MEMBER','PENDING',?)", (join, user_id, now))
+    if join:  # 소유자에게 합류 요청 알림
+        notifications.join_requested(db, join, {"user_id": user_id, "email": email})
     return login(db, {"email": email, "password": password, "remember": remember(body)})
 
 

@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from ai.summary import summarize_notice
 from ai import qna
-from backend import (admin_review, auth, briefing, companies_api, email_code, favorites, feedback, llm_usage_store, notices_api, schedule,
+from backend import (admin_review, auth, briefing, companies_api, email_code, favorites, feedback, llm_usage_store, notices_api, notifications, schedule,
                      scoring, uploaded_criteria)
 from backend.matching import match_notice
 
@@ -142,6 +142,14 @@ window.close();</script>""")
         match (method, parts):
             case ("POST", ["api", "notices", no, "briefing"]):       # AI 브리핑 만들기 (하루 한도, 만드는 중이면 202)
                 return (lambda db, b: briefing.generate(db, unquote(no))), True
+            case ("GET", ["api", "notifications"]):                  # 내 알림 목록 + 안 읽은 개수 (?limit=)
+                return (lambda db, b: notifications.list_notifications(db, user, q("limit") or None)), True
+            case ("GET", ["api", "notifications", "email-prefs"]):   # 메일로 받을 알림 종류 + 고를 수 있는 종류
+                return (lambda db, b: notifications.email_prefs(db, user)), True
+            case ("PUT", ["api", "notifications", "email-prefs"]):   # {"email_prefs": [...]} 화면 알림은 항상, 메일만 선택
+                return (lambda db, b: notifications.set_email_prefs(db, user, b)), True
+            case ("POST", ["api", "notifications", "read"]):          # 읽음 {"id": n} (없으면 전부)
+                return (lambda db, b: notifications.mark_read(db, user, b)), True
             case ("POST", ["api", "qna"]):                            # 챗봇 답변 (하루 LLM 한도는 AI 모듈이 확인)
                 return (lambda db, b: qna.answer(db, b, user)), True
             case ("POST", ["api", "auth", "email-code"]):             # 인증번호 메일 {email, purpose: signup|reset}
