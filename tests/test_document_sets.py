@@ -7,6 +7,14 @@ import unittest
 from backend import document_sets
 from backend.db.init_db import init_db
 
+DISTRIBUTION_NOTICE = """1. 공 사 명 : 지장이설공사
+3. 입찰참가자격 : 아래 조건을 모두 충족하는 업체
+가. 전기공사업법에 의한 전기공사업 등록업체
+나. 당해 공사종류와의 동종실적 보유업체
+(1) 공사종류 : □배전저압(내선계기 공사) □배전가공선 □배전지중 □배전활선
+(2) 입찰공고일 전일 기준으로 한국전기공사협회에 공시된 최근 10년 이내 1건 실적
+4. 현장설명 : 생략"""
+
 
 class DocumentSetsTest(unittest.TestCase):
     def setUp(self):
@@ -14,7 +22,8 @@ class DocumentSetsTest(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.next_id = 1
 
-    def notice(self, no, item_type, licenses=(), qualified=(), criteria=None, items=(), title="공고", price=None):
+    def notice(self, no, item_type, licenses=(), qualified=(), criteria=None, items=(), title="공고", price=None,
+               notice_text=None):
         self.db.execute("INSERT INTO bid_notice (notice_no,title,api_raw,first_seen_at,updated_at,item_type,"
                         "presumed_price) VALUES (?,?,'{}','now','now',?,?)", (no, title, item_type, price))
         for category, names in (("LICENSE", licenses), ("QUALIFIED", qualified)):
@@ -29,6 +38,14 @@ class DocumentSetsTest(unittest.TestCase):
                             (aid, no))
             self.db.execute("INSERT INTO bid_document_content (attachment_id,read_status,text,read_at,rule_extracted) "
                             "VALUES (?,'SUCCESS',?,'now',1)", (aid, criteria))
+        if notice_text is not None:  # 공고문 (입찰참가자격 조항)
+            aid = self.next_id
+            self.next_id += 1
+            self.db.execute("INSERT INTO bid_attachment (id,notice_no,doc_kind,filename,source,download_status,"
+                            "fetched_at,sha256) VALUES (?,?,'NOTICE','공고문.hwp','OPEN_API','SUCCESS','now','n')",
+                            (aid, no))
+            self.db.execute("INSERT INTO bid_document_content (attachment_id,read_status,text,read_at,rule_extracted) "
+                            "VALUES (?,'SUCCESS',?,'now',1)", (aid, notice_text))
         for position, item in enumerate(items, 1):
             self.db.execute("INSERT INTO evaluation_rule (notice_no,position,category,item_name,rule_type,"
                             "verification_status,updated_by,extracted_at,updated_at) "
@@ -148,6 +165,46 @@ class DocumentSetsTest(unittest.TestCase):
         self.assertIn("토목공사업 면허 및 등록수첩 사본", by_name)
         r = self.notice("N2", "Service", ["건설엔지니어링업(종합)"], title="전력구공사 감독권한대행 등 건설사업관리용역")
         self.assertIsNone(r["type"])
+
+    def test_distribution_by_experience_clause_and_band(self):
+        """전기공사업만 + 제한경쟁 없음 + 공고문 동종실적 조항에 '배전' → 배전공사 목록 (추정가격 구간별, 영래 12-07)"""
+        small = self.notice("N1", "Construction", ["전기공사업"], price=200_000_000, notice_text=DISTRIBUTION_NOTICE)
+        self.assertEqual((small["mode"], small["type"]["name"], small["type"]["basis"], small["band"]),
+                         ("LIST", "배전공사", "공고문 동종실적", "추정가격 1.6억 이상 3억 미만"))
+        self.assertIn("배전가공선", small["type"]["matched"])
+        self.assertTrue(small["note"].startswith("감독부서 제출서류"))
+        by_name = {i["name"]: i for i in small["items"]}
+        self.assertEqual(by_name["시공인증서 사본"]["condition"], "택1 ② 시공인증 및 유자격인력 보유로 낼 때")
+        self.assertEqual(by_name["(공증 확인 불가 및 추가확인이 필요한 경우)발주처 발급 실적증명서"]["condition"],
+                         "택1 ① 동종실적 보유로 낼 때; 공증 확인 불가 및 추가확인이 필요한 경우")
+        self.assertEqual({i["group"] for i in small["items"]},
+                         {"입찰참가신청 및 기본서류", "입찰참가자격 서류", "적격심사서류", "감독부서 제출서류"})
+        mid = self.notice("N2", "Construction", ["전기공사업"], price=300_000_000, notice_text=DISTRIBUTION_NOTICE)
+        big = self.notice("N3", "Construction", ["전기공사업"], price=1_000_000_000, notice_text=DISTRIBUTION_NOTICE)
+        self.assertEqual((mid["band"], big["band"]), ("추정가격 3억 이상 10억 미만", "추정가격 10억 이상 50억 미만"))
+        self.assertNotIn("시공인증서 사본", self.names(mid))                  # 3억 이상은 동종실적만
+        self.assertIsNone(next(i for i in mid["items"] if i["name"].startswith("전기공사협회에서 발급한 실적증명서"))
+                          ["condition"])
+        self.assertIn("전기공사협회에서 발급한 실적증명서(전기공사 실적확인원 서식 제 2호, 한전발주공사)", self.names(big))
+        self.assertNotIn("전기공사협회에서 발급한 실적증명서(전기공사 실적확인원 서식 제 2호, 한전발주공사)",
+                         self.names(mid))
+
+    def test_distribution_needs_all_conditions(self):
+        out = [
+            self.notice("N1", "Construction", ["전기공사업"], price=5_000_000_000, notice_text=DISTRIBUTION_NOTICE),
+            self.notice("N2", "Construction", ["전기공사업"], price=159_999_999, notice_text=DISTRIBUTION_NOTICE),
+        ]
+        self.assertEqual([(r["type"]["name"], r["mode"]) for r in out], [("배전공사", "GUIDE")] * 2)  # 목록 없는 구간
+        r = self.notice("N3", "Construction", ["전기공사업"], price=200_000_000,
+                        notice_text=DISTRIBUTION_NOTICE.replace("□배전저압(내선계기 공사) □배전가공선 □배전지중 □배전활선",
+                                                                "변전소 전기공사"))
+        self.assertIsNone(r["type"])                                          # 동종실적에 배전 없음
+        r = self.notice("N4", "Construction", ["전기공사업"], ["배전활선 유자격"], price=200_000_000,
+                        notice_text=DISTRIBUTION_NOTICE)
+        self.assertNotEqual((r["type"] or {}).get("name"), "배전공사")        # 제한경쟁입찰자격 있음
+        r = self.notice("N5", "Construction", ["전기공사업", "토목공사업"], price=200_000_000,
+                        notice_text=DISTRIBUTION_NOTICE)
+        self.assertIsNone(r["type"])                                          # 면허가 전기공사업만이 아님
 
     def test_underground_list_by_price_band(self):
         q = ["지중송전 협력회사"]

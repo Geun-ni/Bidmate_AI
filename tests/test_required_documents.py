@@ -57,7 +57,7 @@ class AnalyzeNoticeTest(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.db.row_factory = sqlite3.Row
 
-    def notice(self, no, item_type, licenses=(), qualified=(), criteria=None, items=(), price=None):
+    def notice(self, no, item_type, licenses=(), qualified=(), criteria=None, items=(), price=None, notice_text=None):
         self.db.execute("INSERT INTO bid_notice (notice_no,title,api_raw,first_seen_at,updated_at,item_type,"
                         "presumed_price,attend_req_close_at,company_id_src,purchase_type,bid_type) "
                         "VALUES (?,'공고','{}','now','now',?,?,'2099-01-01','COM01','ConstructionService',"
@@ -72,6 +72,12 @@ class AnalyzeNoticeTest(unittest.TestCase):
                                   (no,)).lastrowid
             self.db.execute("INSERT INTO bid_document_content (attachment_id,read_status,text,read_at,rule_extracted) "
                             "VALUES (?,'SUCCESS',?,'now',1)", (aid, criteria))
+        if notice_text is not None:
+            aid = self.db.execute("INSERT INTO bid_attachment (notice_no,doc_kind,filename,source,download_status,"
+                                  "fetched_at,sha256) VALUES (?,'NOTICE','공고문.hwp','OPEN_API','SUCCESS','now','n1')",
+                                  (no,)).lastrowid
+            self.db.execute("INSERT INTO bid_document_content (attachment_id,read_status,text,read_at,rule_extracted) "
+                            "VALUES (?,'SUCCESS',?,'now',1)", (aid, notice_text))
         for position, item in enumerate(items, 1):
             self.db.execute("INSERT INTO evaluation_rule (notice_no,position,category,item_name,rule_type,"
                             "verification_status,updated_by,extracted_at,updated_at) "
@@ -102,6 +108,18 @@ class AnalyzeNoticeTest(unittest.TestCase):
                          ("REQUIRED", "지중송전접속원 양성실적 서류 세부 서류"))
         bonus = next(r for r in rows if r["name"] == "가점 필요시 신인도 서류")
         self.assertEqual((bonus["requirement_type"], bonus["condition_note"]), ("CONDITIONAL", "가점 필요시"))
+
+    def test_distribution_stages_and_supervisor_dept(self):
+        from tests.test_document_sets import DISTRIBUTION_NOTICE
+        self.notice("N1", "Construction", ["전기공사업"], price=200_000_000, notice_text=DISTRIBUTION_NOTICE)
+        self.assertEqual(analyze_notice(self.db, "N1")["mode"], "LIST")
+        rows = self.rows("N1")
+        self.assertEqual({r["stage"] for r in rows}, {"BASIC", "ELIGIBILITY", "QUALIFICATION", "SUPERVISOR"})
+        self.assertEqual({r["submit_to"] for r in rows if r["stage"] == "SUPERVISOR"}, {"SUPERVISOR_DEPT"})
+        self.assertEqual({r["submit_to"] for r in rows if r["stage"] != "SUPERVISOR"}, {"CONTRACT_DEPT"})
+        cert = next(r for r in rows if r["name"] == "시공인증서 사본")
+        self.assertEqual((cert["stage"], cert["requirement_type"]), ("ELIGIBILITY", "CONDITIONAL"))
+        self.assertEqual(self.docs("N1")["band"], "추정가격 1.6억 이상 3억 미만")
 
     def test_list_note_and_telecom_stage(self):
         self.notice("N1", "Service", ["감리업(전력전문감리)"])
