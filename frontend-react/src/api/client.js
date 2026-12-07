@@ -230,6 +230,14 @@ export const fetchAdminFeedbackItem = (id) => get(`/api/admin/feedback/${enc(id)
 /** status: NEW(미확인) · CHECKED(확인함) · DONE(반영함) → 바뀐 1건 */
 export const setAdminFeedbackStatus = (id, status) => request("PUT", `/api/admin/feedback/${enc(id)}`, { status });
 /** CSV 내려받기 (목록과 같은 필터). 파일 이름은 서버가 준다 (bidmate_feedback_YYYYMMDD.csv) */
+/* ───────── 관리자 LLM 사용량·실패 사례 (#101) ───────── */
+/** 날짜·기능별 호출 수·토큰·예상 비용 + 합계 (days: 최근 며칠, 한국 날짜) */
+export const fetchLlmUsage = (days) => get(`/api/llm-usage?days=${enc(days)}`);
+/** 실패 사례 목록·유형별 건수 (task: evaluation_rules | required_documents | notice_qna | notice_briefing, 비우면 전체) */
+export const fetchLlmFailures = (days, task) => get(`/api/admin/llm-failures?days=${enc(days)}${task ? `&task=${enc(task)}` : ""}&limit=200`);
+/** 실패 1건 + AI 응답 본문 */
+export const fetchLlmFailure = (id) => get(`/api/admin/llm-failures/${enc(id)}`);
+
 /* ───────── 관리자 검토 (규칙으로 못 만든 제출서류·배점, kind: documents | rules) ───────── */
 export const fetchAdminReviews = (kind) => get(`/api/admin/reviews?kind=${enc(kind)}`);
 export const fetchAdminReview = (kind, no) => get(`/api/admin/reviews/${enc(kind)}/${enc(no)}`);

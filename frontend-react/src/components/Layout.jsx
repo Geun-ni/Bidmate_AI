@@ -50,6 +50,7 @@ function Header() {
           <NavLink to="/company">업체정보</NavLink>
           {user?.is_admin && <NavLink to="/admin/feedback">의견 관리</NavLink>}
           {user?.is_admin && <NavLink to="/admin/reviews">관리자 검토</NavLink>}
+          {user?.is_admin && <NavLink to="/admin/llm">LLM 사용량</NavLink>}
         </nav>
         <div className="topbar-tools">
           <button type="button" className="btn btn-sm btn-ghost fb-open" onClick={() => openFeedback()} title="베타테스트 의견 보내기">
