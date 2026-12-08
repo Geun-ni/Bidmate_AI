@@ -69,3 +69,6 @@
 .company-exit { border-color: color-mix(in srgb, var(--danger) 35%, var(--border)); }
 .btn-danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); }
 .btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.auth-check-wide { flex-basis: 100%; align-items: flex-start; line-height: 1.5; }
+.auth-check-wide input { margin-top: 3px; }
+.auth-check-desc { display: block; font-weight: 500; }

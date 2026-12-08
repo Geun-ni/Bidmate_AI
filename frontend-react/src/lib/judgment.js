@@ -28,9 +28,10 @@ function base(key, cond) {
 
 /** 조회 전·실패·제한 없음처럼 비교 전에 결론이 나는 경우 */
 function precheck(key, cond) {
-  if (!cond) return { ...base(key, cond), required: "확인 필요", company: "-", status: "REVIEW", reason: "공고 상세를 불러오지 못했습니다." };
+  // unchecked: 조건을 아직 수집·조회하지 못함 (제한이 있다는 뜻이 아님, #106)
+  if (!cond) return { ...base(key, cond), required: "아직 확인 못 함", company: "-", status: "REVIEW", unchecked: true, reason: "공고 상세를 불러오지 못했습니다." };
   if (cond.status === "확인 필요")
-    return { ...base(key, cond), required: "확인 필요", company: "-", status: "REVIEW", reason: `SRM 조건을 확인하지 못했습니다 (${cond.reason ?? "사유 없음"}).` };
+    return { ...base(key, cond), required: "아직 확인 못 함", company: "-", status: "REVIEW", unchecked: true, reason: `SRM 조건을 확인하지 못했습니다 (${cond.reason ?? "사유 없음"}). 제한이 있는지 없는지 아직 모르니 공고 원문을 확인하세요.` };
   if (cond.status === "제한 없음")
     return { ...base(key, cond), required: "제한 없음", company: "-", status: "NOT_APPLICABLE", reason: "정상 조회 결과 제한이 없습니다." };
   return null;
@@ -113,8 +114,17 @@ export function judge(notice, company) {
     licenseMainItem(c.licenseMain),
   ];
   const overall = items.some((i) => i.status === "MISMATCH") ? "MISMATCH" : items.some((i) => i.status === "REVIEW") ? "REVIEW" : "MATCH";
-  const reviewReasons = items
-    .filter((i) => i.status === "REVIEW")
-    .map((i) => (i.mode === "MANUAL" ? `${i.label} 조건이 수동심사입니다` : i.key === "licenseMain" ? "주력분야 제한이 있습니다" : `${i.label} 조건을 확인해야 합니다`));
+  // 수집 실패(unchecked)는 "제한이 있다"로 읽히지 않게 따로 모은다 (#106)
+  const unchecked = items.filter((i) => i.unchecked);
+  const reviewReasons = [
+    ...(unchecked.length === items.length
+      ? ["SRM 조건을 아직 수집하지 못했어요. 공고 원문을 확인하세요"]
+      : unchecked.length
+        ? [`${unchecked.map((i) => i.label).join("·")} 조건을 아직 확인하지 못했어요`]
+        : []),
+    ...items
+      .filter((i) => i.status === "REVIEW" && !i.unchecked)
+      .map((i) => (i.mode === "MANUAL" ? `${i.label} 조건이 수동심사입니다` : i.key === "licenseMain" ? "주력분야 제한이 있습니다" : `${i.label} 조건을 확인해야 합니다`)),
+  ];
   return { overall, items, reviewReasons };
 }
