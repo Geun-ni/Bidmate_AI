@@ -14,8 +14,8 @@ from backend.db.init_db import DEFAULT_DB_PATH
 
 SCOPE = """company_id_src = 'COM01' AND purchase_type = 'ConstructionService' AND bid_type = 'QualifiedEval'"""
 OPEN = """is_open = 1 AND (attend_req_close_at IS NULL OR attend_req_close_at >= :now)"""
-LIST_COLUMNS = ("notice_no", "title", "attend_req_begin_at", "attend_req_close_at", "bid_begin_at",
-                "bid_end_at", "presumed_price")
+LIST_COLUMNS = ("notice_no", "title", "notice_date", "first_seen_at", "attend_req_begin_at", "attend_req_close_at",
+                "bid_begin_at", "bid_end_at", "presumed_price")
 CONDITION_CATEGORIES = {"LICENSE": "license", "QUALIFIED": "qualification"}
 
 
@@ -81,7 +81,7 @@ def _conditions(db, notice_no, category):
 
 def get_notice(db, notice_no):
     columns = {r["name"] for r in db.execute("PRAGMA table_info(bid_notice)")}
-    extra = [c for c in ("place_name", "notice_date", "progress_state", "estimated_price_basic_amount",
+    extra = [c for c in ("place_name", "progress_state", "estimated_price_basic_amount",
                          "approximate_amount", "a_amount", "overhead_cost_amount", "open_bid_at",
                          "notice_doc_found", "criteria_doc_found", "last_collected_at", "srm_revision") if c in columns]
     row = db.execute(f"SELECT {', '.join(LIST_COLUMNS + tuple(extra))} FROM bid_notice WHERE notice_no=? AND {SCOPE}",
