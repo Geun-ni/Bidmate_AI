@@ -365,10 +365,7 @@ window.close();</script>""")
         except notices_api.DatabaseMissing as exc:
             self.send_json(503, {"error": str(exc)})
             return
-        try:
-            if self.session_user(db) is None:
-                self.send_json(401, {"error": "로그인이 필요합니다."})
-                return
+        try:  # 원본 파일은 로그인 전에도 받을 수 있다 (#107)
             found = notices_api.attachment_file(db, int(attachment_id))
         finally:
             db.close()
@@ -391,8 +388,8 @@ window.close();</script>""")
             self.send_json(503, {"error": str(exc)})
             return
         try:
-            # 목록은 로그인 전에도 보여 준다. 상세·배점·일정은 로그인 필요
-            if url.path != "/api/notices" and self.session_user(db) is None:
+            # 목록·상세·배점·일정은 로그인 전에도 보여 준다. AI 브리핑만 로그인 필요 (#107)
+            if url.path.endswith("/briefing") and self.session_user(db) is None:
                 self.send_json(401, {"error": "로그인이 필요합니다."})
                 return
             if url.path == "/api/notices":
