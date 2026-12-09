@@ -24,7 +24,7 @@
 .agenda-item .cal-dot { margin-top: .5em; }
 .agenda-text { display: grid; min-width: 0; }
 .agenda-label { font-size: .78rem; color: var(--text-2); font-weight: 650; }
-.agenda-title { font-size: .88rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agenda-title { font-size: .88rem; overflow-wrap: anywhere; }
 
 /* FUNC-016: 미확정 일정은 속이 빈 점 */
 .tone-accent { background: var(--accent); }
@@ -33,7 +33,7 @@
 .cal-dot.tone-danger.unconfirmed { color: var(--danger); }
 .cal-dot.tone-brand.unconfirmed { color: var(--text); }
 .cal-dot.tone-accent.unconfirmed { color: var(--accent); }
-.agenda-src { font-size: .72rem; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agenda-src { font-size: .72rem; color: var(--text-3); overflow-wrap: anywhere; }
 
 /* 일정 5개씩 넘기기. 목록 높이를 5칸으로 고정해 페이지를 넘겨도 아래 버튼이 움직이지 않게 */
 .agenda-pager { display: flex; align-items: center; gap: 6px; }

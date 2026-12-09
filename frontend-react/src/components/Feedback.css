@@ -60,9 +60,8 @@
 
 @media (max-width: 560px) {
   .fb-cats, .fb-row { grid-template-columns: 1fr; }
-  .likert-opt .xsmall { display: none; }
+  .likert-opt .xsmall { font-size: .62rem; line-height: 1.2; word-break: keep-all; }
   .nps { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  .fb-open .fb-open-label { display: none; }
 }
 
 .footer-beta a { text-decoration: underline; text-underline-offset: 2px; }

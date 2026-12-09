@@ -220,9 +220,11 @@ function DocStatus({ documents }) {
       {items.map(([key, label]) => {
         const st = documents[key]?.status;
         const ok = st === "OK";
+        const wait = st === "PENDING" || st === "RETRY"; // 수집 전 · 파일은 찾았지만 아직 못 받음 (다시 받는 중)
+        const title = st === "RETRY" ? `${documents[key].fileName} — SRM에 파일이 아직 열리지 않아 다시 받는 중` : documents[key]?.fileName ?? (st === "PENDING" ? "아직 수집하지 않음" : "첨부에서 찾지 못함");
         return (
-          <li key={key} className={`badge ${ok ? "badge-ok" : st === "PENDING" ? "badge-warn" : "badge-danger"}`} title={documents[key]?.fileName ?? (st === "PENDING" ? "아직 수집하지 않음" : "첨부에서 찾지 못함")}>
-            {ok ? "✓" : st === "PENDING" ? "…" : "✕"} {label} {ok ? "확보" : st === "PENDING" ? "수집 전" : "미확보"}
+          <li key={key} className={`badge ${ok ? "badge-ok" : wait ? "badge-warn" : "badge-danger"}`} title={title}>
+            {ok ? "✓" : wait ? "…" : "✕"} {label} {ok ? "확보" : st === "RETRY" ? "받는 중" : st === "PENDING" ? "수집 전" : "미확보"}
           </li>
         );
       })}

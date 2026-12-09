@@ -138,6 +138,9 @@ export const fetchCompany = (id) => get(`/api/companies/${enc(id)}`);
 export const createCompany = (body) => request("POST", "/api/companies", body);
 export const updateCompany = (id, body) => request("PUT", `/api/companies/${enc(id)}`, body);
 export const lookupCompany = (brn) => get(`/api/companies/lookup?brn=${enc(brn)}`);
+/** 관리자: 전체 업체 목록 (최근 수정순, q: 업체명 일부·사업자번호) → { total, companies } (#119, 서버 PR #117 배포 전에는 404) */
+export const fetchAdminCompanies = ({ q = "", limit = 50, offset = 0 } = {}) =>
+  get(`/api/admin/companies?q=${enc(q)}&limit=${limit}&offset=${offset}`);
 /** 가입 후 기존 업체 합류 요청 (소유자 승인 전까지 대기) */
 export const requestJoin = (id) => request("POST", `/api/companies/${enc(id)}/join-requests`);
 /** 업체 삭제 (소유자, 다른 승인된 구성원이 없을 때만). 업체 데이터가 모두 지워진다 */

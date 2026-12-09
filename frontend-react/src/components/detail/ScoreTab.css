@@ -66,7 +66,7 @@
 
 /* 남은 항목이 줄어도 요약 카드 높이가 바뀌지 않도록 한 줄로 고정 */
 .score-summary .verdict { min-width: 0; }
-.pending-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.pending-line { max-width: 100%; overflow-wrap: anywhere; }
 .score-summary { grid-template-columns: auto auto minmax(0, 1fr); }
 .score-summary > * { min-width: 0; }
 @media (max-width: 760px) {
@@ -139,8 +139,8 @@
 @media (max-width: 640px) {
   .rule-row { grid-template-columns: minmax(0, 1fr); }
   .rule-label { min-height: 0; }
-  .rule-group-head { grid-template-columns: 14px minmax(0, 1fr) auto; }
-  .rule-group-head .rule-progress { display: none; }
+  .rule-group-head { grid-template-columns: 14px minmax(0, 1fr) auto auto; gap: 6px; }
+  .rule-group-head .rule-progress { font-size: .68rem; }
 }
 .field-stack { display: grid; gap: 6px; }
 .inline-field { display: grid; gap: 2px; }
