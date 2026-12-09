@@ -119,6 +119,37 @@ def list_companies(db, user):
     return {"companies": [dict(r) for r in rows], "join_requests": [dict(r) for r in requests]}
 
 
+def admin_companies(db, user, q="", limit=50, offset=0):
+    """GET /api/admin/companies — 관리자 업체 목록 (전체, 최근 수정순). q: 업체명 일부 또는 사업자번호.
+    수정은 업체 ID 로 기존 업체 API(GET·PUT /api/companies/<id>)를 쓴다 (관리자는 소유자처럼 통과)"""
+    if not user or not user.get("is_admin"):
+        raise PermissionError("관리자만 볼 수 있습니다.")
+    limit, offset = int(limit or 50), int(offset or 0)
+    if not 1 <= limit <= 200 or offset < 0:
+        raise ValueError("limit 은 1~200, offset 은 0 이상이어야 합니다.")
+    q = (q or "").strip()
+    cond, args = "", []
+    if q:
+        cond = "WHERE c.company_name LIKE ? OR c.business_registration_no = ?"
+        args = [f"%{q}%", re.sub(r"\D", "", q) or q]
+    total = db.execute(f"SELECT count(*) FROM company c {cond}", args).fetchone()[0]
+    rows = db.execute(f"""
+        SELECT c.company_id, c.company_name, c.business_registration_no, c.head_office_address,
+               g.area_limit_name, d.region_name, c.created_at, c.updated_at,
+               (SELECT a.email FROM company_user m JOIN app_user a ON a.user_id = m.user_id
+                 WHERE m.company_id = c.company_id AND m.role = 'OWNER' AND m.membership_status = 'ACTIVE' LIMIT 1) AS owner_email,
+               (SELECT count(*) FROM company_user m WHERE m.company_id = c.company_id
+                 AND m.membership_status = 'ACTIVE') AS member_count,
+               (SELECT count(*) FROM company_user m WHERE m.company_id = c.company_id
+                 AND m.membership_status = 'PENDING') AS pending_count,
+               (SELECT count(*) FROM company_license l WHERE l.company_id = c.company_id) AS license_count
+        FROM company c
+        LEFT JOIN srm_region_group_master g ON g.area_limit = c.area_limit
+        LEFT JOIN srm_region_district_master d ON d.area_limit = c.area_limit AND d.region_code = c.sub_area_code
+        {cond} ORDER BY c.updated_at DESC LIMIT ? OFFSET ?""", (*args, limit, offset))
+    return {"total": total, "companies": [dict(r) for r in rows]}
+
+
 # ------------------------------------------------------------------ 업체 합류 (가입 때 요청 → 소유자 승인)
 def lookup_by_brn(db, brn):
     """가입 화면에서 합류할 업체 찾기: 사업자등록번호 10자리가 정확히 같은 업체의 이름·지역만 준다.

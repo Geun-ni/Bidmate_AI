@@ -167,6 +167,8 @@ window.close();</script>""")
                 return (lambda db, b: feedback.get_feedback(db, user, fid)), True
             case ("PUT", ["api", "admin", "feedback", fid]):          # 처리 상태 {"status": NEW|CHECKED|DONE}
                 return (lambda db, b: feedback.set_status(db, user, fid, b)), True
+            case ("GET", ["api", "admin", "companies"]):              # 전체 업체 목록 (관리자만, ?q=&limit=&offset=)
+                return (lambda db, b: companies_api.admin_companies(db, user, q("q"), q("limit") or 50, q("offset") or 0)), True
             case ("GET", ["api", "admin", "reviews"]):               # 검토 대상 공고 (관리자만, ?kind=documents|rules)
                 return (lambda db, b: admin_review.list_reviews(db, user, q("kind"))), True
             case ("GET", ["api", "admin", "reviews", kind, no]):     # 공고 1건: 첨부·초안·반영된 내용
