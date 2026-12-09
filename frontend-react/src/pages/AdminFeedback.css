@@ -62,7 +62,17 @@
 
 @media (max-width: 1000px) {
   .afb-detail { grid-template-columns: minmax(0, 1fr); }
-  .afb-table th:nth-child(5), .afb-table td:nth-child(5), .afb-table th:nth-child(7), .afb-table td:nth-child(7) { display: none; }
+  /* 열을 숨기지 않고 글자·칸을 줄인다. 그래도 모자라면 표만 가로로 밀어 본다 */
+  .afb-table-wrap { overflow-x: auto; }
+  .afb-table { font-size: .78rem; min-width: 680px; }
+  .afb-table th, .afb-table td { padding: 8px 6px; }
+  .afb-table th:nth-child(1) { width: 96px; }
+  .afb-table th:nth-child(2) { width: 62px; }
+  .afb-table th:nth-child(3) { width: 96px; }
+  .afb-table th:nth-child(5) { width: 112px; }
+  .afb-table th:nth-child(6) { width: 86px; }
+  .afb-table th:nth-child(7) { width: 46px; }
+  .afb-table th:nth-child(8) { width: 106px; }
 }
 
 /* 휴대폰: 표 대신 카드 */
@@ -71,11 +81,12 @@
   .afb-frow { flex-direction: column; gap: 6px; }
   .afb-flabel { width: auto; padding-top: 0; }
   .afb-table, .afb-table tbody, .afb-table tr, .afb-table td { display: block; width: 100%; }
+  .afb-table { min-width: 0; }
   .afb-table thead { display: none; }
   .afb-row { display: grid !important; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
   .afb-table td { padding: 0; border: 0; width: auto; }
   .afb-table td[data-label="시각"] { grid-column: 1; font-size: .78rem; }
-  .afb-table td[data-label="종류"] { display: none; }
+  .afb-table td[data-label="종류"] { grid-column: 1; font-size: .74rem; }
   .afb-table td[data-label="유형"] { grid-column: 2; grid-row: 1; justify-self: end; }
   .afb-table td.afb-col-msg { grid-column: 1 / -1; }
   .afb-table td[data-label="보낸 사람"], .afb-table td[data-label="첨부"] { display: block !important; grid-column: 1 / -1; font-size: .78rem; }

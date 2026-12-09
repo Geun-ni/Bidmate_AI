@@ -69,7 +69,7 @@
 
 @media (max-width: 560px) {
   .qna-fab { right: 14px; bottom: 14px; height: 46px; padding: 0 14px; }
-  .qna-fab-label { display: none; }
+  .qna-fab-label { font-size: .8rem; }
   .qna-panel { inset: 0; width: 100%; border-radius: 0; border: 0; }
 }
 
