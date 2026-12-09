@@ -76,6 +76,14 @@
 
 /* 관리자: 전체 업체 조회·수정 (/admin/companies) */
 .admin-companies-link { text-decoration: none; font-weight: 600; }
-.admin-company-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
-.admin-company-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; overflow-wrap: anywhere; }
-.admin-company-row strong { flex: 1 1 12rem; }
+.admin-company-section, .admin-company-table-wrap { min-width: 0; } /* 넓은 표가 칸을 늘리지 않고 안에서 가로 스크롤 */
+.admin-company-table-wrap { position: relative; overflow-x: auto; margin-top: 8px; border: 1px solid var(--border); border-radius: 10px; }
+.admin-company-table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.admin-company-table th, .admin-company-table td { padding: 10px 12px; text-align: left; vertical-align: middle; border-bottom: 1px solid var(--border); }
+.admin-company-table th { font-size: .8rem; font-weight: 600; color: var(--text-2); background: var(--surface-2); white-space: nowrap; }
+.admin-company-table tbody tr:last-child td { border-bottom: 0; }
+.admin-company-table td:first-child { min-width: 10rem; overflow-wrap: anywhere; }
+.admin-company-table td.num, .admin-company-table td:last-child { white-space: nowrap; }
+.admin-company-owner { overflow-wrap: anywhere; min-width: 9rem; }
+.admin-company-pending { margin-left: 6px; }
+.admin-company-pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 12px; }

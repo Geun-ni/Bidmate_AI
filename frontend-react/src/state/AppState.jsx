@@ -216,17 +216,6 @@ export function AppStateProvider({ children }) {
       setCompanyLoading(true);
       try {
         const list = await api.fetchCompanies();
-        // 관리자는 서버가 전체 업체를 역할 없이 준다 → 구성원 목록으로 내가 속한 업체만 남긴다 (일반 사용자와 같게)
-        if (user.is_admin) {
-          const roles = await Promise.all(
-            list.companies.map((c) =>
-              api.fetchMembers(c.company_id)
-                .then((r) => r.members.find((m) => m.user_id === user.user_id && m.membership_status === "ACTIVE")?.role)
-                .catch(() => undefined),
-            ),
-          );
-          list.companies = list.companies.map((c, i) => ({ ...c, role: roles[i] })).filter((c) => c.role);
-        }
         setCompanies(list.companies);
         setJoinRequests(list.join_requests ?? []);
         const pick = list.companies.find((c) => c.company_id === preferId) ?? list.companies[0];

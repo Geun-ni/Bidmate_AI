@@ -63,6 +63,7 @@ function Header() {
         <nav className="topbar-nav" aria-label="주 메뉴">
           <NavLink to="/" end>추천 공고</NavLink>
           <NavLink to="/company">업체정보</NavLink>
+          {user?.is_admin && <NavLink to="/admin/companies">업체 목록</NavLink>}
           {user?.is_admin && <NavLink to="/admin/feedback">의견 관리</NavLink>}
           {user?.is_admin && <NavLink to="/admin/reviews">관리자 검토</NavLink>}
           {user?.is_admin && <NavLink to="/admin/llm">LLM 사용량</NavLink>}
