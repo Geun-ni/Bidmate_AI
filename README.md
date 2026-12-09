@@ -86,7 +86,7 @@
 2. 저장된 브리핑이 있으면 확인할 조건과 먼저 볼 서류를 살펴봅니다. 요약이 아직 없으면 로그인 후 **AI 요약 생성**을 누릅니다.
 3. 브리핑에 표시된 출처를 열어 원문을 확인합니다. 업체별 결과는 바로 아래 **SRM 투찰제한 1차 판정**에 표시됩니다.
 
-[![공고 상세 AI 요약 생성 화면](docs/assets/readme/briefing.webp)](docs/assets/readme/briefing.webp)
+[![AI 요약 생성 버튼을 강조한 생성 전 화면과 확인 조건·우선 서류가 표시된 생성 후 화면](docs/assets/readme/briefing.webp)](docs/assets/readme/briefing.webp)
 
 ### 4. 제출서류 준비 상태 기록하기
 
@@ -104,7 +104,7 @@
 2. 상단의 **현재까지 산정된 점수**를 기준 점수와 비교합니다. **미산정**·**산정 보류** 항목은 입력값과 기준서의 적용 조건을 확인합니다.
 3. 등록된 업체로 로그인한 경우 **입력값 저장**을 눌러 다음에 이어서 확인할 수 있습니다.
 
-[![예상 점수와 입찰가격·예정가격 입력란](docs/assets/readme/score.webp)](docs/assets/readme/score.webp)
+[![예상 총점과 통과 기준, 입찰가격 및 감리용역수행능력 항목이 표시된 점수 계산 화면](docs/assets/readme/score.webp)](docs/assets/readme/score.webp)
 
 ### 6. AI 챗봇에 공고 질문하기
 
