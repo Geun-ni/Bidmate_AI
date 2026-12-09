@@ -45,13 +45,20 @@ def _kind(kind):
 
 
 # ------------------------------------------------------------------ 대상
+# 참가신청 마감이 지난 공고는 새로 검토할 필요가 없어 뺀다 (이미 검토를 시작한 공고는 list_reviews 에서 계속 보임)
+_OPEN = "(n.attend_req_close_at IS NULL OR n.attend_req_close_at >= datetime('now', '+9 hours'))"
 TARGETS = {
-    "documents": """SELECT n.notice_no FROM bid_notice n JOIN notice_analysis_cache c ON c.notice_no = n.notice_no
+    "documents": f"""SELECT n.notice_no FROM bid_notice n JOIN notice_analysis_cache c ON c.notice_no = n.notice_no
                     WHERE c.analysis_status = 'DONE'
-                      AND NOT EXISTS (SELECT 1 FROM required_document_item i WHERE i.notice_no = n.notice_no)""",
-    "rules": """SELECT n.notice_no FROM bid_notice n
+                      AND NOT EXISTS (SELECT 1 FROM required_document_item i WHERE i.notice_no = n.notice_no)
+                      -- 원문을 아직 못 받은 공고(SRM 수집 전·첨부 없음)는 빼고, 받아서 읽었는데도 규칙이 못 채운 것만
+                      AND EXISTS (SELECT 1 FROM bid_attachment a JOIN bid_document_content d ON d.attachment_id = a.id
+                                  WHERE a.notice_no = n.notice_no AND d.read_status = 'SUCCESS')
+                      AND {_OPEN}""",
+    "rules": f"""SELECT n.notice_no FROM bid_notice n
                 WHERE EXISTS (SELECT 1 FROM bid_attachment a WHERE a.notice_no = n.notice_no AND a.doc_kind = 'CRITERIA')
-                  AND NOT EXISTS (SELECT 1 FROM evaluation_rule e WHERE e.notice_no = n.notice_no)""",
+                  AND NOT EXISTS (SELECT 1 FROM evaluation_rule e WHERE e.notice_no = n.notice_no)
+                  AND {_OPEN}""",
 }
 LIVE_COUNT = {"documents": "SELECT count(*) FROM required_document_item WHERE notice_no=?",
               "rules": "SELECT count(*) FROM evaluation_rule WHERE notice_no=?"}

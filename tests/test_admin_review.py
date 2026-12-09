@@ -41,8 +41,8 @@ class AdminReviewTest(unittest.TestCase):
         self.admin = {**user, "is_admin": True}
         self.user = {**user, "is_admin": False}
         # 제출서류: 분석은 끝났는데 서류 0개(GUIDE)인 공고
-        self.doc_no, self.att = self.db.execute("""SELECT notice_no, id FROM bid_attachment
-            WHERE download_status='SUCCESS' ORDER BY id LIMIT 1""").fetchone()
+        self.doc_no, self.att = self.db.execute("""SELECT a.notice_no, a.id FROM bid_attachment a
+            JOIN bid_document_content d ON d.attachment_id = a.id WHERE d.read_status='SUCCESS' ORDER BY a.id LIMIT 1""").fetchone()
         with self.db:
             self.db.execute("DELETE FROM required_document_item WHERE notice_no=?", (self.doc_no,))
             self.db.execute("""INSERT OR REPLACE INTO notice_analysis_cache (notice_no, analysis_status, analyzed_at)
@@ -50,6 +50,9 @@ class AdminReviewTest(unittest.TestCase):
         # 배점: 기준서는 있는데 배점이 없는 공고
         self.rule_no = self.db.execute("""SELECT notice_no FROM bid_attachment a WHERE doc_kind='CRITERIA'
             AND NOT EXISTS (SELECT 1 FROM evaluation_rule e WHERE e.notice_no=a.notice_no) LIMIT 1""").fetchone()[0]
+        with self.db:  # 흐름 테스트는 마감 전 공고로
+            self.db.execute("UPDATE bid_notice SET attend_req_close_at='2099-01-01 18:00:00' WHERE notice_no IN (?, ?)",
+                            (self.doc_no, self.rule_no))
 
     def tearDown(self):
         self.db.close()
@@ -63,6 +66,30 @@ class AdminReviewTest(unittest.TestCase):
             admin_review.list_reviews(self.db, self.user, "documents")
         with self.assertRaises(admin_review.ReviewError):
             admin_review.list_reviews(self.db, self.admin, "nope")
+
+    def test_documents_skip_not_collected(self):
+        """원문(첨부)을 아직 못 받은 공고는 서류 0개여도 검토 목록에 안 올린다"""
+        no = self.db.execute("""SELECT notice_no FROM bid_notice n WHERE NOT EXISTS (SELECT 1 FROM bid_attachment a
+            WHERE a.notice_no = n.notice_no) LIMIT 1""").fetchone()[0]
+        with self.db:
+            self.db.execute("""INSERT OR REPLACE INTO notice_analysis_cache (notice_no, analysis_status, analyzed_at)
+                               VALUES (?, 'DONE', '2026-12-06')""", (no,))
+        listed = [r["notice_no"] for r in admin_review.list_reviews(self.db, self.admin, "documents")["reviews"]]
+        self.assertIn(self.doc_no, listed)
+        self.assertNotIn(no, listed)
+
+    def test_closed_notices_skipped(self):
+        """참가신청 마감이 지난 공고는 검토 전(TODO) 목록에 안 올린다"""
+        with self.db:
+            self.db.execute("UPDATE bid_notice SET attend_req_close_at='2099-01-01 18:00:00' WHERE notice_no IN (?, ?)",
+                            (self.doc_no, self.rule_no))
+        self.assertIn(self.doc_no, [r["notice_no"] for r in admin_review.list_reviews(self.db, self.admin, "documents")["reviews"]])
+        self.assertIn(self.rule_no, [r["notice_no"] for r in admin_review.list_reviews(self.db, self.admin, "rules")["reviews"]])
+        with self.db:
+            self.db.execute("UPDATE bid_notice SET attend_req_close_at='2020-01-01 18:00:00' WHERE notice_no IN (?, ?)",
+                            (self.doc_no, self.rule_no))
+        self.assertNotIn(self.doc_no, [r["notice_no"] for r in admin_review.list_reviews(self.db, self.admin, "documents")["reviews"]])
+        self.assertNotIn(self.rule_no, [r["notice_no"] for r in admin_review.list_reviews(self.db, self.admin, "rules")["reviews"]])
 
     def test_documents_flow(self):
         listed = {r["notice_no"]: r for r in admin_review.list_reviews(self.db, self.admin, "documents")["reviews"]}
