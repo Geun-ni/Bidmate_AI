@@ -131,9 +131,9 @@ def _save(db, notice_no, version, status, briefing=None):
 
 
 def _disabled():
-    """BRIEFING_DAILY_LLM_LIMIT=0 (또는 숫자가 아닌 값)이면 새로 만들지 않는다. 없거나 양수면 제한 없음"""
-    value = auth._env("BRIEFING_DAILY_LLM_LIMIT")
-    if value is None:
+    """BRIEFING_DAILY_LLM_LIMIT=0 (또는 숫자가 아닌 값)이면 새로 만들지 않는다. 없거나 비어 있거나 양수면 제한 없음"""
+    value = (auth._env("BRIEFING_DAILY_LLM_LIMIT") or "").strip()
+    if not value:  # 'BRIEFING_DAILY_LLM_LIMIT=' 처럼 값만 비어 있어도 설정 없음 (#115)
         return False
     try:
         return int(value) <= 0

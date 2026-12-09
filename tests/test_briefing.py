@@ -91,6 +91,19 @@ class BriefingTest(unittest.TestCase):
             briefing.generate(self.db, no, fake(calls))
         self.assertEqual(len(calls), 11)
 
+    def test_blank_setting_means_no_limit(self):
+        """.env 에 'BRIEFING_DAILY_LLM_LIMIT=' 처럼 값만 비어 있어도 새로 만들 수 있다 (#115)"""
+        env = Path(self.tmp) / ".env"
+        for line in ("BRIEFING_DAILY_LLM_LIMIT=", "BRIEFING_DAILY_LLM_LIMIT=  "):
+            env.write_text(line, encoding="utf-8")
+            with mock.patch.object(auth, "ENV_PATH", env):
+                self.assertFalse(briefing._disabled())
+        env.write_text("BRIEFING_DAILY_LLM_LIMIT=0", encoding="utf-8")
+        with mock.patch.object(auth, "ENV_PATH", env):
+            self.assertTrue(briefing._disabled())
+        with mock.patch.dict(os.environ, {"BRIEFING_DAILY_LLM_LIMIT": " "}):
+            self.assertFalse(briefing._disabled())
+
     def test_zero_blocks_new_but_keeps_saved(self):
         """BRIEFING_DAILY_LLM_LIMIT=0: 새로 만들기만 막고 저장된 요약은 그대로 보인다"""
         briefing.generate(self.db, self.no, fake([]))
