@@ -73,3 +73,9 @@
 .auth-check-wide { flex-basis: 100%; align-items: flex-start; line-height: 1.5; }
 .auth-check-wide input { margin-top: 3px; }
 .auth-check-desc { display: block; font-weight: 500; }
+
+/* 관리자: 전체 업체 조회·수정 (/admin/companies) */
+.admin-companies-link { text-decoration: none; font-weight: 600; }
+.admin-company-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.admin-company-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; overflow-wrap: anywhere; }
+.admin-company-row strong { flex: 1 1 12rem; }
