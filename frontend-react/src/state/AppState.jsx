@@ -124,15 +124,19 @@ export function AppStateProvider({ children }) {
     api.fetchMe().then((r) => setUser(r.user)).catch(() => setUser(null));
   }, [testMode]);
 
-  /** 로그인이 풀렸을 때(만료, 다른 창에서 로그아웃): 로그아웃 상태로 바꾸고 로그인 화면으로 */
-  const locationRef = useRef(location);
-  locationRef.current = location;
+  /**
+   * 로그인이 풀렸을 때(만료, 다른 창에서 로그아웃): 보던 화면에 그대로 두고 로그인 전 상태로 바꾼다.
+   * 공고 목록·상세·원본 문서는 로그인 없이도 보이므로 로그인 화면으로 보내지 않고, 위쪽에 안내만 띄운다.
+   */
+  const [sessionNotice, setSessionNotice] = useState(false);
+  // 잠깐 보여 줄 위쪽 안내 (예: 관심공고 저장 실패). 몇 초 뒤 Layout 이 지운다
+  const [flash, setFlash] = useState(null);
+  const showFlash = useCallback((text) => setFlash({ text, at: Date.now() }), []);
   const sessionLost = useCallback(() => {
     if (testMode || !userRef.current) return;
-    const { pathname, search } = locationRef.current;
-    navigate("/login", { replace: true, state: { from: pathname === "/login" ? "/" : pathname + search, expired: true } });
     setUser(null);
-  }, [testMode, navigate]);
+    setSessionNotice(true);
+  }, [testMode]);
 
   // 서버가 '로그인 필요'(401)로 답하면 (api/client.js 가 알림)
   useEffect(() => {
@@ -289,17 +293,21 @@ export function AppStateProvider({ children }) {
       setFavoriteRows((rows) => (on ? rows.filter((r) => r.notice_no !== id) : [...rows, { notice_no: id }]));
       try {
         const r = on ? await api.removeFavorite(id) : await api.addFavorite(id);
-        setFavoriteRows(r.favorites);
-      } catch {
+        // 응답 모양이 다르면 화면 상태를 그대로 둔다 (목록이 없는 응답으로 전체 화면이 멈추지 않게)
+        if (Array.isArray(r?.favorites)) setFavoriteRows(r.favorites);
+      } catch (e) {
         setFavoriteRows((rows) => (on ? [...rows, { notice_no: id }] : rows.filter((r) => r.notice_no !== id)));
+        // 로그인이 풀린 경우(401)는 위쪽 로그인 안내가 따로 뜬다
+        if (e?.status !== 401) showFlash(on ? "관심공고에서 빼지 못했어요. 잠시 뒤 다시 시도해 주세요." : "관심공고에 넣지 못했어요. 잠시 뒤 다시 시도해 주세요.");
       }
     },
-    [user, favorites, requireLogin, testMode, setTestFavorites],
+    [user, favorites, requireLogin, testMode, setTestFavorites, showFlash],
   );
 
   /* 로그인·로그아웃 */
   const signIn = useCallback(async (email, password, remember = false) => {
     const r = await api.login(email, password, remember);
+    setSessionNotice(false);
     setUser(r.user);
     return r.user;
   }, []);
@@ -330,8 +338,10 @@ export function AppStateProvider({ children }) {
     }
     await api.logout().catch(() => {});
     setUser(null);
-    navigate("/");
-  }, [navigate, testMode, setTestFlag]);
+    setSessionNotice(false);
+    // 보던 화면에 그대로 두고 로그인 전 상태로 보여 준다. 관리자 화면만 메인으로
+    if (location.pathname.startsWith("/admin")) navigate("/");
+  }, [navigate, testMode, setTestFlag, location.pathname]);
 
   /** 서류 상태 (FUNC-025): ready 준비 / todo 미준비 / na 해당 없음 / check 확인 필요. */
   const docStatuses = useCallback((noticeId) => checklists[noticeId] ?? {}, [checklists]);
@@ -373,14 +383,15 @@ export function AppStateProvider({ children }) {
   const value = useMemo(
     () => ({
       theme, setTheme, fontSize, setFontSize,
-      user, signIn, signUp, signOut, requireLogin,
+      user, signIn, signUp, signOut, requireLogin, sessionNotice, closeSessionNotice: () => setSessionNotice(false),
+      flash, showFlash, closeFlash: () => setFlash(null),
       testEnabled: TEST_ENABLED, testMode, startTestMode, saveTestCompany,
       company, companies, joinRequests, companyLoading, refreshCompany, selectCompany,
       favorites, toggleFavorite, isFavorite: (id) => favorites.includes(id),
       docStatuses, setDocStatus,
       notices, lastRun, loading, error, reload, withJudgment, loadClosedNotices, closedLoading,
     }),
-    [theme, setTheme, fontSize, setFontSize, user, signIn, signUp, signOut, requireLogin, startTestMode, saveTestCompany, testMode, company, companies, joinRequests, companyLoading, refreshCompany, selectCompany, favorites, toggleFavorite, docStatuses, setDocStatus, notices, lastRun, loading, error, reload, withJudgment, loadClosedNotices, closedLoading],
+    [theme, setTheme, fontSize, setFontSize, user, signIn, signUp, signOut, requireLogin, sessionNotice, flash, showFlash, startTestMode, saveTestCompany, testMode, company, companies, joinRequests, companyLoading, refreshCompany, selectCompany, favorites, toggleFavorite, docStatuses, setDocStatus, notices, lastRun, loading, error, reload, withJudgment, loadClosedNotices, closedLoading],
   );
 
   return <AppState.Provider value={value}>{children}</AppState.Provider>;

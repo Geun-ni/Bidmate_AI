@@ -13,7 +13,7 @@ import sqlite3
 import sys
 from datetime import datetime
 
-from backend import admin_review
+from backend import admin_review, notifications
 from backend.db.init_db import DEFAULT_DB_PATH, init_db
 
 SYSTEM = {"is_admin": True, "user_id": None}
@@ -75,7 +75,8 @@ def main():
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys = ON")
     try:
-        run(db, log=lambda s: print(s, flush=True))
+        out = run(db, log=lambda s: print(s, flush=True))
+        notifications.drafts_done(db, out)  # 관리자: 저장된 초안·실패
     finally:
         db.close()
     return 0

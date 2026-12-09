@@ -25,6 +25,7 @@ export default function NoticeCard({ notice, highlight, track = false }) {
           {track ? <StageBadge stage={stage} /> : <Dday iso={deadline.iso} inactive={inactive} />}
           {/* 따라가기 보기: '마감'(참가신청 마감)은 단계 배지가 대신 알려 주므로 뺀다 */}
           {!(track && notice.status === "CLOSED") && <NoticeStatusBadge status={notice.status} />}
+          {notice.isNew && <span className="badge nc-new" title="최근 24시간 안에 새로 수집된 공고">NEW</span>}
           {notice.notStarted && <span className="badge badge-outline" title="참가신청 기간이 아직 시작되지 않았습니다">신청 {shortDateTime(notice.schedule.applyStart)} 시작</span>}
           {overall && <JudgmentBadge status={overall} ended={inactive} />}
         </div>
@@ -41,6 +42,12 @@ export default function NoticeCard({ notice, highlight, track = false }) {
         <span className="num"><Highlight text={notice.id} query={highlight} /></span>
         <span aria-hidden="true">·</span>
         <span>{notice.regionLabel}</span>
+        {notice.noticeDate && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span className="num">공고일 {notice.noticeDate.slice(2).replace(/-/g, ".")}</span>
+          </>
+        )}
       </p>
 
       <dl className="nc-facts">

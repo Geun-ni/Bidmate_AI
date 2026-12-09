@@ -228,6 +228,7 @@ def save_attachment(db, notice_no, kind, filename, source, data=None, error=None
         (folder / safe).write_bytes(data)
         path = str((folder / safe).relative_to(ROOT))
         sha, size, ext = hashlib.sha256(data).hexdigest(), len(data), detect_ext(filename, data)
+    content = read_content(filename, data) if data is not None else None  # 본문 읽기는 쓰기 잠금 잡기 전에
     db.execute("""
         INSERT INTO bid_attachment (notice_no, doc_kind, filename, file_ext, source, download_status,
             local_path, size_bytes, sha256, error, fetched_at)
@@ -240,18 +241,22 @@ def save_attachment(db, notice_no, kind, filename, source, data=None, error=None
           path, size, sha, error, now()))
     attachment_id = db.execute("SELECT id FROM bid_attachment WHERE notice_no=? AND filename=?",
                                (notice_no, filename)).fetchone()[0]
-    if data is not None:
-        save_content(db, attachment_id, filename, data)
+    if content is not None:
+        save_content(db, attachment_id, content)
+    db.commit()  # 다음 다운로드(SRM 요청 간격 대기 포함) 동안 쓰기 잠금을 잡고 있지 않게
     return data is not None
 
 
-def save_content(db, attachment_id, filename, data):
+def read_content(filename, data):
     try:
         paragraphs, equations = read_document(filename, data)
-        values = ("SUCCESS", "\n".join(paragraphs), json.dumps(equations, ensure_ascii=False),
-                  len(paragraphs), len(equations), None)
+        return ("SUCCESS", "\n".join(paragraphs), json.dumps(equations, ensure_ascii=False),
+                len(paragraphs), len(equations), None)
     except Exception as exc:  # 손상·암호화·미지원 형식: 실패로 기록하고 계속
-        values = ("FAILED", None, None, None, None, f"{type(exc).__name__}: {exc}"[:500])
+        return ("FAILED", None, None, None, None, f"{type(exc).__name__}: {exc}"[:500])
+
+
+def save_content(db, attachment_id, values):
     db.execute("""
         INSERT INTO bid_document_content (attachment_id, read_status, text, equations, paragraph_count,
             equation_count, error, read_at, parser_version)
@@ -264,7 +269,7 @@ def save_content(db, attachment_id, filename, data):
 
 
 # ---------------------------------------------------------------- 수집 단계
-def collect_api_documents(db, row):
+def collect_api_documents(db, srm, row):
     """Open API filenlink 1~5 중 공고문·적격심사기준을 받는다. → 확보한 문서 종류 집합."""
     found = set()
     for i in range(1, 6):
@@ -273,7 +278,7 @@ def collect_api_documents(db, row):
         if not (kind and link):
             continue
         try:
-            ok = save_attachment(db, row["no"], kind, name, "OPEN_API", clients.download_open_api_file(link))
+            ok = save_attachment(db, row["no"], kind, name, "OPEN_API", srm.download_link(link))
         except Exception as exc:
             ok = save_attachment(db, row["no"], kind, name, "OPEN_API", error=str(exc)[:300])
         if ok:
@@ -297,33 +302,37 @@ def parse_restriction_item(category, item):
 
 
 def collect_srm(db, srm, notice_no, found_kinds):
-    """SRM 투찰제한 + (API에 없던) 공고문·적격심사기준 보완. SrmBlocked 는 호출자에게 전달."""
+    """SRM 투찰제한 + (API에 없던) 공고문·적격심사기준 보완. SrmBlocked 는 호출자에게 전달.
+    SRM 요청(요청 간격 대기로 몇 분 걸림)을 먼저 다 하고 DB 에는 한 번에 쓰고 커밋한다.
+    쓰기 잠금을 잡은 채 SRM 을 기다리면 그동안 사이트 저장이 전부 database is locked 로 실패한다 (2026-12-09)"""
     t = now()
     row = srm.find_bid(notice_no)
     if row is None:
         db.execute("""INSERT OR REPLACE INTO bid_restriction_snapshot (notice_no, fetch_status, error, fetched_at)
                       VALUES (?, 'FAILED', 'SRM 검색 결과 없음', ?)""", (notice_no, t))
+        db.commit()
         return found_kinds
     bid_id = row["id"]
-    db.execute("UPDATE bid_notice SET bid_id=? WHERE notice_no=?", (bid_id, notice_no))
     basic = srm.basic_info(bid_id)
 
     # 범주별 목록 (조회 실패와 '제한 없음'을 구분해서 기록)
-    items, failed = {}, []
-    db.execute("DELETE FROM bid_restriction_item WHERE notice_no=?", (notice_no,))
+    items, failed, results = {}, [], []
     for cat in CATEGORIES:
         try:
             items[cat] = srm.restriction(bid_id, cat)
-            db.execute("""INSERT OR REPLACE INTO bid_restriction_category VALUES (?,?,'SUCCESS',?,NULL,?)""",
-                       (notice_no, cat, len(items[cat]), now()))
+            results.append((cat, "SUCCESS", len(items[cat]), None, now()))
         except clients.SrmBlocked:
             raise
         except Exception as exc:
             failed.append(cat)
-            db.execute("""INSERT OR REPLACE INTO bid_restriction_category VALUES (?,?,'FAILED',NULL,?,?)""",
-                       (notice_no, cat, str(exc)[:300], now()))
-            continue
-        for it in items[cat]:
+            results.append((cat, "FAILED", None, str(exc)[:300], now()))
+
+    db.execute("UPDATE bid_notice SET bid_id=? WHERE notice_no=?", (bid_id, notice_no))
+    db.execute("DELETE FROM bid_restriction_item WHERE notice_no=?", (notice_no,))
+    for cat, status, count, error, at in results:
+        db.execute("""INSERT OR REPLACE INTO bid_restriction_category VALUES (?,?,?,?,?,?)""",
+                   (notice_no, cat, status, count, error, at))
+        for it in items.get(cat, ()):
             db.execute("""INSERT INTO bid_restriction_item (notice_no, category, code, name, area_code,
                           sub_area_code, sub_area_name) VALUES (?,?,?,?,?,?,?)""",
                        (notice_no, cat, *parse_restriction_item(cat, it)))
@@ -351,6 +360,7 @@ def collect_srm(db, srm, notice_no, found_kinds):
                    VALUES (?,?,?,{",".join("?" * len(EVAL_KEYS))},?,?,?)""",
                (notice_no, "PARTIAL" if failed else "SUCCESS", f"조회 실패: {failed}" if failed else None,
                 *evals.values(), basic.get("limitedReasonCode"), json.dumps(raw, ensure_ascii=False), t))
+    db.commit()  # 아래 첨부 다운로드(SRM 요청) 전에 잠금을 푼다
 
     # API에 없던 문서 종류만 SRM 전체 첨부에서 보완.
     # 기준서를 받았어도 배점표(입찰가격 행)가 없으면 진짜 기준서를 놓친 것으로 보고 더 찾는다
@@ -404,7 +414,7 @@ def process_notice(db, srm, row):
     notice_no = row["no"]
     started = now()
     old_version = attachment_version(db, notice_no)
-    found = collect_api_documents(db, row)
+    found = collect_api_documents(db, srm, row)
     db.commit()
     finished = False
     try:
@@ -413,7 +423,9 @@ def process_notice(db, srm, row):
     finally:
         # SRM 보완 도중 차단·오류로 끝나면 '없음(0)'이 아니라 '미확인(NULL)'으로 남겨 다음 실행에서 다시 찾게 한다
         # (예전엔 0으로 저장돼 완료로 간주 → E012608004 공고문·기준서를 다시 찾지 않았음)
-        flag = (lambda kind: int(kind in found)) if finished else (lambda kind: 1 if kind in found else None)
+        # 오늘 공고된 건도 못 받으면 미확인: SRM 이 당일 첨부를 아직 못 줄 수 있어 다음 실행에서 다시 받는다 (2026-12-03 감리 3건)
+        today = re.sub(r"\D", "", row.get("noticeDate") or "")[:8] == datetime.now().strftime("%Y%m%d")
+        flag = lambda kind: 1 if kind in found else (0 if finished and not today else None)
         db.execute("UPDATE bid_notice SET notice_doc_found=?, criteria_doc_found=? WHERE notice_no=?",
                    (flag("NOTICE"), flag("CRITERIA"), notice_no))
         db.commit()
@@ -524,19 +536,12 @@ def detail_targets(db, args):
         params = () if args.include_closed else (datetime.now().strftime("%Y-%m-%d %H:%M:%S"),)
         rows = db.execute(f"SELECT notice_no, api_raw FROM bid_notice WHERE {where} "
                           "ORDER BY needs_recollect DESC, attend_req_close_at, notice_no", params).fetchall()
-    targets, today, held = [], datetime.now().strftime("%Y%m%d"), 0
+    targets = []
     for notice_no, raw in rows:
         if args.refresh or args.notice or not is_done(db, notice_no):
             row = json.loads(raw)
             row["no"] = notice_no
-            # 오늘 공고된 건은 다음 날 받는다: SRM 이 당일 올린 첨부를 '페이지를 찾을 수 없습니다'(HTML)로 주는 경우가
-            # 있어 문서 없이 '완료'로 남는다 (2026-12-03 감리 3건). --notice 로 직접 고른 공고는 예외
-            if not args.notice and re.sub(r"\D", "", row.get("noticeDate") or "")[:8] >= today:
-                held += 1
-                continue
             targets.append(row)
-    if held:
-        print(f"  오늘 공고된 {held}건은 내일 받음 (당일 첨부는 SRM 에서 아직 안 받아질 수 있음)")
     # 정정·첨부변경 → 마감 임박 순 (DB 정렬 그대로). 신규를 앞에 두면 하루 한도(--limit)에서
     # 새 공고가 매일 먼저 차지해 밀린 공고가 마감될 때까지 못 받는다 (2026-12-03: 밀린 75건 대신 신규 10건)
     targets.sort(key=lambda r: not is_flagged(db, r["no"]))
@@ -564,6 +569,7 @@ def check_srm_revisions(db, srm, count):
         if revision is not None and stored is not None and str(revision) != str(stored):
             db.execute("UPDATE bid_notice SET needs_recollect=1, recollect_reason=? WHERE notice_no=?",
                        (f"SRM 정정 차수 변경 {stored} → {revision}", notice_no))
+            db.commit()  # 다음 SRM 요청 동안 쓰기 잠금을 잡고 있지 않게
             changed.append(notice_no)
     db.commit()
     return changed

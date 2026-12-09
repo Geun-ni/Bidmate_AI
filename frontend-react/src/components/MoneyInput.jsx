@@ -62,10 +62,15 @@ export default function MoneyInput({ label, value, onChange, hint, required }) {
     let before = raw.slice(0, caret).replace(/\D/g, "").length;
     let digits = raw.replace(/\D/g, "");
 
-    // 자릿수 초과 입력은 무시
+    // 자릿수 초과: 이미 꽉 찬 칸에 더 치면 무시, 긴 숫자를 붙여 넣으면 앞에서부터 자릿수만큼만
     if (digits.length > MAX_DIGITS) {
-      before -= digits.length - MAX_DIGITS;
-      digits = shown;
+      if (shown.length >= MAX_DIGITS) {
+        before -= digits.length - MAX_DIGITS;
+        digits = shown;
+      } else {
+        digits = digits.slice(0, MAX_DIGITS);
+        before = Math.min(before, MAX_DIGITS);
+      }
     }
 
     caretDigits.current = Math.max(0, before);

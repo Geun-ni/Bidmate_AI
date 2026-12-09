@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { createBriefing, downloadAttachment, fetchBriefing } from "../../api/client.js";
 import { useAppState } from "../../state/AppState.jsx";
 import { shortDateTime } from "../../lib/format.js";
@@ -20,7 +20,8 @@ export default function Briefing({ notice }) {
   const { user, company } = useAppState();
   const [state, setState] = useState({ phase: "loading", status: null, briefing: null, updatedAt: null, error: "" });
   const current = useRef(notice.id); // 공고를 빠르게 바꿔도 이전 공고 응답이 섞이지 않게
-  const polls = useRef(0);
+  // 생성 중 다시 확인한 횟수. state 라서 확인할 때마다 다음 확인이 다시 예약된다 (#97)
+  const [checks, setChecks] = useState(0);
 
   const load = useCallback(async (no) => {
     try {
@@ -36,22 +37,23 @@ export default function Briefing({ notice }) {
   }, []);
 
   useEffect(() => {
+    if (!user) return; // 로그인 전에는 부르지 않고 로그인 안내만
     current.current = notice.id;
-    polls.current = 0;
+    setChecks(0);
     setState({ phase: "loading", status: null, briefing: null, updatedAt: null, error: "" });
     load(notice.id);
-  }, [notice.id, load]);
+  }, [notice.id, load, user]);
 
   // 다른 요청이 만드는 중이면 잠시 뒤 저장된 결과를 다시 본다
   useEffect(() => {
-    if (state.status !== "generating" || polls.current >= POLL_MAX) return undefined;
+    if (state.status !== "generating" || checks >= POLL_MAX) return undefined;
     const no = notice.id;
-    const t = setTimeout(() => {
-      polls.current += 1;
-      load(no);
+    const t = setTimeout(async () => {
+      await load(no);
+      if (current.current === no) setChecks((c) => c + 1);
     }, POLL_MS);
     return () => clearTimeout(t);
-  }, [state.status, state.updatedAt, notice.id, load]);
+  }, [state.status, checks, notice.id, load]);
 
   const generate = async () => {
     const no = notice.id;
@@ -59,7 +61,7 @@ export default function Briefing({ notice }) {
     try {
       const r = await createBriefing(no);
       if (current.current !== no) return;
-      polls.current = 0;
+      setChecks(0);
       setState({ phase: "done", status: r.status, briefing: r.briefing, updatedAt: r.updated_at ?? null, error: "" });
     } catch (e) {
       if (current.current !== no) return;
@@ -67,6 +69,7 @@ export default function Briefing({ notice }) {
     }
   };
 
+  if (user === null) return <BriefingLogin />;
   if (state.phase === "hidden") return null;
 
   return (
@@ -82,7 +85,7 @@ export default function Briefing({ notice }) {
       ) : state.status === "ready" && state.briefing ? (
         <BriefingBody notice={notice} briefing={state.briefing} updatedAt={state.updatedAt} />
       ) : (
-        <Pending status={state.status} creating={state.phase === "creating"} user={user} onGenerate={generate} timedOut={polls.current >= POLL_MAX} />
+        <Pending status={state.status} creating={state.phase === "creating"} user={user} onGenerate={generate} timedOut={checks >= POLL_MAX} />
       )}
 
       {state.error && <p className="small brief-error" role="alert">{state.error}</p>}
@@ -149,8 +152,10 @@ function BriefingBody({ notice, briefing, updatedAt }) {
               </li>
             ))}
           </ul>
-          <Link to="?tab=docs" className="small brief-more">필요서류 전체 {notice.requiredDocs.length}개 보기 →</Link>
         </div>
+      )}
+      {notice.requiredDocs.length > 0 && (
+        <Link to="?tab=docs" className="small brief-more">필요서류 전체 {notice.requiredDocs.length}개 보기 →</Link>
       )}
 
       <p className="xsmall muted brief-foot">
@@ -193,5 +198,21 @@ function Evidence({ sources }) {
       )}
       {error && <p className="xsmall brief-error">{error}</p>}
     </div>
+  );
+}
+
+/** 로그인 전: AI 브리핑은 로그인 후 이용 */
+function BriefingLogin() {
+  const location = useLocation();
+  return (
+    <section className="card card-pad briefing" aria-labelledby="brief-title" data-reveal>
+      <h2 id="brief-title" className="section-title">
+        공고 입찰 브리핑 <span className="badge badge-outline brief-ai">AI 요약</span>
+      </h2>
+      <div className="brief-empty">
+        <p className="small">입찰 전에 확인할 조건과 먼저 볼 서류를 AI가 원문 근거와 함께 정리해 드려요. AI 기능은 로그인 후 이용할 수 있어요.</p>
+        <Link to="/login" state={{ from: location.pathname + location.search }} className="btn btn-sm btn-primary">로그인 / 회원가입</Link>
+      </div>
+    </section>
   );
 }

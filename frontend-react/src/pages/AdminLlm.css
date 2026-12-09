@@ -1,0 +1,61 @@
+/* LLM 사용량·실패 사례 (/admin/llm) */
+.allm { display: grid; gap: 16px; }
+.allm-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; }
+.allm-bad { color: var(--danger); font-weight: 650; }
+.allm-warn { color: var(--warn); }
+
+/* 한 줄 요약 */
+.allm-overview { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 28px; }
+.allm-big { font-size: 1.8rem; font-weight: 800; letter-spacing: -.02em; }
+.allm-sentence { flex: 1 1 320px; margin: 0; line-height: 1.7; word-break: keep-all; }
+.allm-overview .allm-warn { flex-basis: 100%; margin: 0; }
+
+/* 기능 카드 (누르면 고름) */
+.allm-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.allm-card { display: grid; gap: 4px; align-content: start; text-align: left; font: inherit; color: inherit; cursor: pointer; border: 1px solid var(--border); transition: border-color .15s, box-shadow .15s; }
+.allm-card:hover { border-color: var(--border-strong); }
+.allm-card.on { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink) inset; }
+.allm-card-name { font-weight: 750; font-size: .9rem; display: grid; gap: 1px; }
+.allm-mid { font-size: 1.25rem; font-weight: 750; }
+
+/* 날짜별 기록 · 최근 실패 */
+.allm-days { overflow: hidden; }
+.allm-sec-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 14px 16px 10px; margin: 0; border-bottom: 1px solid var(--border); }
+.allm-table { font-size: .86rem; }
+.allm-table th.r, .allm-table td.r { text-align: right; }
+.allm-day-row { cursor: pointer; }
+.allm-day-row:hover td, .allm-day.open .allm-day-row td { background: var(--surface-2); }
+.allm-day-row:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.allm-caret { width: 24px; color: var(--text-3); font-size: .8rem; text-align: center; }
+.allm-day-detail-row > td { padding: 0 !important; background: var(--surface-2); }
+.allm-day-detail { padding: 4px 16px 18px; white-space: normal; }
+.allm-legend { margin: 6px 0 0; line-height: 1.6; word-break: keep-all; }
+.allm-sub { font-size: .84rem; font-weight: 750; margin: 12px 0 6px; }
+.allm-events { display: grid; gap: 2px; }
+.allm-events li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 6px 10px; border-radius: 8px; background: var(--surface); }
+.allm-result { font-size: .74rem; font-weight: 700; padding: 1px 8px; border-radius: var(--pill); background: var(--surface-2); }
+.allm-result.ok { color: var(--ok); background: var(--ok-soft); }
+.allm-result.bad { color: var(--danger); background: var(--danger-soft); }
+.allm-ev-reason { flex-basis: 100%; padding-left: 46px; }
+
+/* 그날 실패 목록 (모두 펼친 상태) */
+.allm-fails { display: grid; gap: 8px; }
+.allm-fails > li { border: 1px solid color-mix(in srgb, var(--danger) 30%, var(--border)); border-radius: 10px; overflow: hidden; background: var(--surface); }
+.allm-fail-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 9px 12px; }
+.allm-fail-reason { flex: 1 1 240px; min-width: 0; font-size: .88rem; font-weight: 600; }
+.allm-fail-detail { padding: 10px 12px 12px; background: var(--surface-2); border-top: 1px solid var(--border); }
+.allm-fail-detail dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px 16px; margin: 0 0 10px; font-size: .84rem; }
+.allm-fail-detail dt { color: var(--text-3); font-size: .74rem; }
+.allm-fail-detail dd { margin: 0; word-break: break-all; }
+.allm-raw-title { margin-bottom: 4px; }
+.allm-raw { max-height: 320px; overflow: auto; margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); font-size: .78rem; line-height: 1.5; white-space: pre-wrap; word-break: break-all; }
+.allm-gap { margin: 0 0 6px; line-height: 1.6; word-break: keep-all; }
+/* 평균·비율 */
+.allm-avg { color: var(--text-2); }
+.allm-card .allm-avg { margin-top: 2px; }
+.allm-rates { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 8px 0 4px; }
+.allm-rates > div { padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.allm-rates dt { font-size: .76rem; font-weight: 650; color: var(--text-2); }
+.allm-rates dd { margin: 2px 0; font-size: 1.15rem; font-weight: 750; }
+.allm-rates p { margin: 0; line-height: 1.4; word-break: keep-all; }
+@media (max-width: 640px) { .allm-rates { grid-template-columns: 1fr; } }

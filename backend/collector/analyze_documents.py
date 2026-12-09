@@ -23,7 +23,8 @@ from backend.db.init_db import DEFAULT_DB_PATH, init_db
 FIELDS = ("notice_no", "stage", "submit_to", "position", "name", "requirement_type", "alternative_group",
           "condition_note", "validity_note", "source_attachment_id", "source_location", "verification_status",
           "source_quote", "source_sha256", "updated_by")
-STAGE = {document_sets.BASIC: "BASIC", document_sets.QUALIFY: "QUALIFICATION", "제출서류": "QUALIFICATION"}
+STAGE = {document_sets.BASIC: "BASIC", document_sets.QUALIFY: "QUALIFICATION", "제출서류": "QUALIFICATION",
+         document_sets.ELIGIBLE: "ELIGIBILITY", document_sets.SUPERVISOR: "SUPERVISOR"}
 
 
 def load_sources(db, notice):
@@ -46,7 +47,8 @@ def to_rows(notice, result, sha):
 
     def add(stage, name, requirement, condition, evidence):
         positions[stage] += 1
-        rows.append({"notice_no": notice, "stage": stage, "submit_to": "CONTRACT_DEPT", "position": positions[stage],
+        rows.append({"notice_no": notice, "stage": stage, "position": positions[stage],
+                     "submit_to": "SUPERVISOR_DEPT" if stage == "SUPERVISOR" else "CONTRACT_DEPT",
                      "name": name, "requirement_type": requirement, "alternative_group": None,
                      "condition_note": condition, "validity_note": None,
                      "source_attachment_id": evidence["attachment_id"] if evidence else None,

@@ -114,6 +114,9 @@ def save(db, body, user=None):
     with db:
         cur = db.execute(f"INSERT INTO beta_feedback ({cols}) VALUES ({', '.join('?' * len(row))})",
                          tuple(row.values()))
+    if kind == "general":  # 의견 보내기 → 관리자 알림 (👍👎 반응·설문은 알림 안 함)
+        from backend import notifications
+        notifications.feedback_received(db, row, user)
     return {"ok": True, "id": cur.lastrowid}
 
 

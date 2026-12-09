@@ -13,11 +13,14 @@ COMMON 한 곳에 두고 목록에서 가져다 쓴다. 공통 서류는 목록 
 """
 import re
 
-RULES_VERSION = "2026-12-06"  # 목록·판정 규칙을 바꾸면 올린다 → 저장된 공고를 다시 분석한다
+from backend import participation
+
+RULES_VERSION = "2026-12-07"  # 목록·판정 규칙을 바꾸면 올린다 → 저장된 공고를 다시 분석한다
 
 GUIDE = "그 밖에 필요한 서류는 공고의 적격심사기준과 입찰공고문을 직접 확인하세요."
 
 BASIC, QUALIFY = "입찰참가신청 및 기본서류", "적격심사서류"
+ELIGIBLE, SUPERVISOR = "입찰참가자격 서류", "감독부서 제출서류"  # 배전공사 목록에만 있음
 
 
 def doc(group, name, condition=None, details=None):
@@ -239,6 +242,78 @@ BANDED_LISTS = {
     ],
 }
 
+# 일반 배전공사 (면허 전기공사업만, 제한경쟁입찰자격 없음, 공고문 동종실적 조항에 '배전'). 영래 목록 3개 (docs/reference/제출서류)
+DISTRIBUTION_BASIC = [common(BASIC, k) for k in ("사업자등록증", "전기공사업면허", "인감", "등기부", "부정당")] + [
+    doc(BASIC, "불법하도급 방지 협약서(입찰공고내 붙임파일 양식 참조)")]
+DISTRIBUTION_EXPERIENCE = ("전기공사협회에서 발급한 실적증명서(전기공사 실적확인원 서식 제 2호)",
+                           "(공증 확인 불가 및 추가확인이 필요한 경우)발주처 발급 실적증명서")
+NO_NOTARY = "공증 확인 불가 및 추가확인이 필요한 경우"
+
+
+def _distribution_eligibility(choice=None):
+    """입찰참가자격 서류: 동종실적 보유. choice 가 있으면 (1.6억~3억) 시공인증·유자격인력과 택1"""
+    def cond(extra=None):
+        return "; ".join(filter(None, (choice, extra))) or None
+    return [doc(ELIGIBLE, DISTRIBUTION_EXPERIENCE[0], cond()), doc(ELIGIBLE, DISTRIBUTION_EXPERIENCE[1], cond(NO_NOTARY))]
+
+
+def _distribution_qualify(engineer, extra=(), tail=()):
+    return ([doc(QUALIFY, "전기공사협회에서 발급한 전기공사실적확인원(5년간)")] + list(extra) + [
+        doc(QUALIFY, "경영상태확인서류(2025년)"),
+        doc(QUALIFY, engineer),
+        doc(QUALIFY, "행정처분 사실 확인서(입찰공고일 기준 최근 1년간)"),
+        doc(QUALIFY, "산재요양승인/반려여부확인서 및 사업개시사업장현황(근로복지공단 발행, 입찰공고일 기준 최근 2년간)"),
+        doc(QUALIFY, "가점 필요시 일자리 창출 우대가점 서류(적격심사 기준 참조)", "가점 필요시"),
+    ] + list(tail))
+
+
+def _distribution_supervisor(insurance_until):
+    return [doc(SUPERVISOR, name, condition) for name, condition in (
+        ("인원장비 서류심사 요청 공문 1부", None),
+        ("유자격 전공자의 자격증(앞면, 뒷면) 사본", None),
+        ("전기원 국민연금 가입자 가입증명원(상세내역 포함, 전체이력) 또는 고용보험 피보험자격 취득 신고명세 통지서"
+         f"(사업주용{insurance_until})", None),
+        ("전기공사기술자 보유증명서(개찰일 이후 발급)", None),
+        ("4대 사회보험 사업장 가입자 명부", None),
+        ("장비 보유증명서(배전 총액계약 시공회사 관리절차서 장비 확보기준 참조)", None),
+        ("(전공자 인증평가 합격 증빙 필요시) 전공자 QR코드 자격증(앞면, 뒷면) 사본", "전공자 인증평가 합격 증빙 필요시"))]
+
+
+CHOICE_EXPERIENCE, CHOICE_CERTIFIED = "택1 ① 동종실적 보유로 낼 때", "택1 ② 시공인증 및 유자격인력 보유로 낼 때"
+BANDED_LISTS["배전공사"] = [
+    (5_000_000_000, "추정가격 50억 이상", None),
+    (1_000_000_000, "추정가격 10억 이상 50억 미만", DISTRIBUTION_BASIC + _distribution_eligibility() + _distribution_qualify(
+        "전기공사기술자 보유증명서(입찰공고일 기준 1부)",
+        extra=[doc(QUALIFY, "전기공사협회에서 발급한 실적증명서(전기공사 실적확인원 서식 제 2호, 한전발주공사)")])
+        + _distribution_supervisor(", 신고일자 계약체결일 이내")),
+    (300_000_000, "추정가격 3억 이상 10억 미만", DISTRIBUTION_BASIC + _distribution_eligibility() + _distribution_qualify(
+        "전기공사기술자 보유증명서(입찰공고일 기준 1부)") + _distribution_supervisor(", 신고일자 계약체결일 이내")),
+    (160_000_000, "추정가격 1.6억 이상 3억 미만", DISTRIBUTION_BASIC + _distribution_eligibility(CHOICE_EXPERIENCE) + [
+        doc(ELIGIBLE, name, "; ".join(filter(None, (CHOICE_CERTIFIED, condition)))) for name, condition in (
+            ("시공인증서 사본", None),
+            ("유자격 전공자의 자격증(앞면, 뒷면) 사본", None),
+            ("무정전 및 지중배전 시공능력 인증평가제 관련 시공능력 보유 증빙(입찰공고문 참조)", None),
+            ("해당 전기원 국민연금 가입자 가입증명원(상세내역 포함, 전체이력)(“처리일자” 입찰신청마감일 이내)", None),
+            ("(국민연금 가입증명서 발행 불가능한 경우) 고용보험 피보험자격 취득 신고명세 통지서(사업주용)"
+             "(신고일자 입찰신청마감일 이내)", "국민연금 가입증명서 발행 불가능한 경우"))]
+        + _distribution_qualify("전기공사기술자 보유증명서(입찰공고일 기준)",
+                                tail=[doc(QUALIFY, "그 외 적격심사 필요 서류")])
+        + _distribution_supervisor(")(신고일자 입찰신청마감일 이내")),
+    (float("-inf"), "추정가격 1.6억 미만", None),
+]
+TYPE_NOTES["배전공사"] = ("감독부서 제출서류(인원장비 서류심사)는 공사감독자와 협의 후 감독부서에 직접 제출. "
+                       "상기 서류 목록은 참고사항으로 실제 서류 준비 시 입찰자는 직접 적격심사기준, 입찰공고문 등 본 공고를 "
+                       "구성하는 서류를 반드시 숙지하신 후 준비하시기 바라며, 서류 누락의 책임은 입찰자에게 있음")
+
+
+def _distribution_experience_line(db, notice_no):
+    """공고문 입찰참가자격 조항 중 동종실적 항목에 '배전'이 있으면 그 줄"""
+    for item in participation.for_notice(db, notice_no).get("items", []):
+        if "동종" in item["text"] and "배전" in item["text"]:
+            return next(line.strip() for line in item["text"].splitlines() if "배전" in line)
+    return None
+
+
 # 감리업 용역 중 공고명으로 송변전감리를 가른다. '배전철탑'은 배전이다
 TRANSMISSION_TITLE = re.compile(r"책임|T\s*/\s*L|(?<!배전)철탑")
 EHV_TITLE = re.compile(r"(?:345|765)\s*kV")
@@ -325,6 +400,10 @@ def classify(db, notice_no, sources=None):
     if "전력구" in title and "공사" in title and set(licenses) == {"전기공사업", "토목공사업"}:
         return {"name": "전력구공사", "basis": "공고명", "matched": "전력구, 공사"}
     if item_type == "Construction" and licenses == ["전기공사업"]:
+        if not _restrictions(db, notice_no, "QUALIFIED"):
+            line = _distribution_experience_line(db, notice_no)
+            if line:
+                return {"name": "배전공사", "basis": "공고문 동종실적", "matched": line[:120]}
         sources = criteria_sources(db, notice_no) if sources is None else sources
         for src in sources:
             lines = src["text"].splitlines()
@@ -380,7 +459,8 @@ def for_notice(db, notice_no):
         if price is not None:  # 추정가격이 없으면 구간을 추측하지 않는다
             band, items = next((b, i) for floor, b, i in BANDED_LISTS[notice_type["name"]] if price >= floor)
             if items is not None:
-                return {**result, "mode": "LIST", "items": [dict(i) for i in items], "band": band}
+                return {**result, "mode": "LIST", "items": [dict(i) for i in items], "band": band,
+                        "note": TYPE_NOTES.get(notice_type["name"])}
     if notice_type and notice_type["name"] in TYPE_LISTS:
         return {**result, "mode": "LIST", "items": [dict(i) for i in TYPE_LISTS[notice_type["name"]]],
                 "note": TYPE_NOTES.get(notice_type["name"])}

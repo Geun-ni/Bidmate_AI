@@ -175,13 +175,13 @@ class QnaApiTest(unittest.TestCase):
         self.assertEqual(code, 401)
 
     def test_notice_data_needs_login(self):
-        """로그인 없이 공고 상세·배점·일정·원본 파일·챗봇을 못 받는다 (#70). 공고 목록은 로그인 전에도 보인다"""
-        for path in ("/api/notices", "/api/notices?include_closed=1"):
+        """공고 목록·상세·배점·일정은 로그인 전에도 보인다 (#107). 브리핑·전체 일정·챗봇·점수는 로그인 필요 (#70)"""
+        for path in ("/api/notices", "/api/notices?include_closed=1", f"/api/notices/{self.notice}",
+                     f"/api/notices/{self.notice}/evaluation", f"/api/notices/{self.notice}/schedule"):
             with self.subTest(path=path):
                 self.assertEqual(self.get_status(path, login=False), 200)
-        for path in (f"/api/notices/{self.notice}",
-                     f"/api/notices/{self.notice}/evaluation", f"/api/notices/{self.notice}/schedule",
-                     "/api/schedule", "/api/attachments/1"):
+        self.assertNotEqual(self.get_status("/api/attachments/1", login=False), 401)  # 파일 없으면 404
+        for path in (f"/api/notices/{self.notice}/briefing", "/api/schedule"):
             with self.subTest(path=path):
                 self.assertEqual(self.get_status(path, login=False), 401)
         self.assertEqual(self.get_status("/api/notices", login=True), 200)

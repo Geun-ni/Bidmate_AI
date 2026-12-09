@@ -347,7 +347,10 @@ function DocEditor({ items, onChange, noticeNo, title }) {
                   onSet={(patch) => set(i, patch)}
                   onPick={(name) => {
                     const known = names.get(name);
-                    set(i, known ? { name, requirement_type: known.requirement_type, submit_to: known.submit_to } : { name });
+                    // 목록의 다른 서류로 바뀌면 이전 서류의 원문 근거·택1 묶음을 지운다 (#97). 오타만 고친 경우는 그대로
+                    set(i, known
+                      ? { name, requirement_type: known.requirement_type, submit_to: known.submit_to, source_quote: null, source_location: null, source_attachment_id: null, alternative_group: null }
+                      : { name });
                   }}
                   onMove={(d) => move(i, d)}
                   onRemove={() => onChange(items.filter((_, j) => j !== i))}

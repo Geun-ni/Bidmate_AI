@@ -30,7 +30,7 @@ function Stat({ value, label, tone }) {
 const DEFAULT_FILTERS = {
   judgment: "ALL", // ALL | MATCH | REVIEW
   type: "ALL", // ALL | CONSTRUCTION | SERVICE
-  sort: "deadline", // deadline | price | priceAsc
+  sort: "deadline", // deadline | newest(공고일 최신순) | price | priceAsc
   favoritesOnly: false,
   showInactive: false,
   showMismatch: false,
@@ -38,9 +38,30 @@ const DEFAULT_FILTERS = {
   area: "", // 보고 싶은 시·도 (SRM 광역 코드, NONE=미분류). 비어 있으면 전체
   myLicense: false, // 우리 면허가 요구 조건에 들어간 공고만
   noRestriction: false, // 면허·자격·지역·주력분야 제한이 하나도 없는 공고만
+  includeUnchecked: false, // 위 필터에서 조건을 아직 확인 못 한 공고도 포함 (#106)
   priceMin: null, // 추정가격 (원)
   priceMax: null,
+  dateFrom: "", // 공고일 범위 (YYYY-MM-DD, 비우면 제한 없음)
+  dateTo: "",
 };
+
+const SORTS = ["deadline", "newest", "price", "priceAsc"];
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+/** 브라우저에 저장된 필터를 믿지 않고 하나씩 검사한다 (값이 깨져 목록이 비지 않게) */
+function cleanFilters(raw) {
+  const f = { ...DEFAULT_FILTERS };
+  if (!raw || typeof raw !== "object") return f;
+  for (const k of ["favoritesOnly", "showInactive", "showMismatch", "myLicense", "noRestriction", "includeUnchecked"]) if (typeof raw[k] === "boolean") f[k] = raw[k];
+  if (["ALL", "MATCH", "REVIEW"].includes(raw.judgment)) f.judgment = raw.judgment;
+  if (["ALL", "CONSTRUCTION", "SERVICE"].includes(raw.type)) f.type = raw.type;
+  if (SORTS.includes(raw.sort)) f.sort = raw.sort;
+  if (["ALL", "MINE", "NATIONWIDE"].includes(raw.region)) f.region = raw.region;
+  if (AREA_LABEL[raw.area]) f.area = raw.area;
+  for (const k of ["priceMin", "priceMax"]) if (typeof raw[k] === "number" && Number.isFinite(raw[k]) && raw[k] > 0) f[k] = raw[k];
+  // 형식만 맞고 없는 날짜(2026-99-99 등)는 버린다
+  for (const k of ["dateFrom", "dateTo"]) if (typeof raw[k] === "string" && DAY_RE.test(raw[k]) && !Number.isNaN(Date.parse(raw[k])) && new Date(raw[k]).toISOString().slice(0, 10) === raw[k]) f[k] = raw[k];
+  return f;
+}
 
 /** 금액 빠른 선택 (추정가격) */
 const EOK = 1e8;
@@ -55,7 +76,7 @@ const eokText = (v) => `${Math.round((v / EOK) * 100) / 100}억`;
 const priceLabel = (min, max) => (min != null && max != null ? `${eokText(min)}~${eokText(max)}` : min != null ? `${eokText(min)} 이상` : `${eokText(max)} 미만`);
 
 /** 상세 필터(패널 안) 중 기본값에서 바뀐 것들 → 위쪽 요약 칩 */
-function activeChips(f) {
+function activeChips(f, dated = true) {
   const chips = [];
   if (f.favoritesOnly) chips.push({ key: "favoritesOnly", label: "★ 관심공고만", reset: { favoritesOnly: false } });
   if (f.showInactive) chips.push({ key: "showInactive", label: "마감건 포함", reset: { showInactive: false } });
@@ -64,9 +85,11 @@ function activeChips(f) {
   if (f.region === "NATIONWIDE") chips.push({ key: "region", label: "지역 제한 없음(전국)", reset: { region: "ALL" } });
   if (f.area) chips.push({ key: "area", label: `지역 ${AREA_LABEL[f.area]}`, reset: { area: "" } });
   if (f.myLicense) chips.push({ key: "myLicense", label: "우리 면허 요구 공고", reset: { myLicense: false } });
-  if (f.noRestriction) chips.push({ key: "noRestriction", label: "제한 조건 없는 공고", reset: { noRestriction: false } });
+  if (f.noRestriction) chips.push({ key: "noRestriction", label: f.includeUnchecked ? "제한 조건 없는 공고 (미확인 포함)" : "제한 조건 없는 공고", reset: { noRestriction: false, includeUnchecked: false } });
   if (f.priceMin != null || f.priceMax != null)
     chips.push({ key: "price", label: `금액 ${priceLabel(f.priceMin, f.priceMax)}`, reset: { priceMin: null, priceMax: null } });
+  if (dated && (f.dateFrom || f.dateTo))
+    chips.push({ key: "date", label: `공고일 ${f.dateFrom ? f.dateFrom.slice(2).replace(/-/g, ".") : "처음"} ~ ${f.dateTo ? f.dateTo.slice(2).replace(/-/g, ".") : "오늘"}`, reset: { dateFrom: "", dateTo: "" } });
   return chips;
 }
 
@@ -80,7 +103,10 @@ const AREA_OPTIONS = [
 const AREA_LABEL = Object.fromEntries(AREA_OPTIONS);
 const inArea = (n, code) => (code === "NONE" ? !n.areas?.length : n.areas?.includes(code));
 
-const isRestrictionFree = (n) => ["license", "qualification", "region", "licenseMain"].every((k) => n.conditions[k]?.status === "제한 없음");
+const COND_KEYS = ["license", "qualification", "region", "licenseMain"];
+const isRestrictionFree = (n) => COND_KEYS.every((k) => n.conditions[k]?.status === "제한 없음");
+/** 확인된 제한은 없음 (제한 없음 + 아직 확인 못 함). 수집 실패를 제한 없음으로 단정하지 않으려고 따로 둔다 */
+const hasNoKnownRestriction = (n) => COND_KEYS.every((k) => !n.conditions[k] || ["제한 없음", "확인 필요"].includes(n.conditions[k].status));
 
 export default function Dashboard() {
   const { user, company, companyLoading, notices: allNotices, lastRun, loading: noticesLoading, error, reload, favorites, loadClosedNotices, closedLoading } = useAppState();
@@ -89,11 +115,7 @@ export default function Dashboard() {
   const notices = allNotices;
   // 업체가 있어야 맞춤 추천(판정·우리 조건 필터). 로그인 전이나 업체가 없으면 전체 공고 목록만
   const personal = Boolean(company);
-  const [saved, setFilters] = useState(() => {
-    const saved = { ...DEFAULT_FILTERS, ...load("filters", {}) };
-    delete saved.areas; // 예전 형식(여러 개 고르기) 정리
-    return { ...saved, area: AREA_LABEL[saved.area] ? saved.area : "" };
-  });
+  const [saved, setFilters] = useState(() => cleanFilters(load("filters", {})));
   // 저장된 필터 중 업체·로그인이 있어야 의미 있는 것은 지금 상태에 맞게 끈다 (저장값은 그대로 둔다)
   const filters = useMemo(
     () =>
@@ -230,6 +252,9 @@ export default function Dashboard() {
       return next;
     });
 
+  // 서버가 공고일을 아직 안 주면(공고일 값이 하나도 없으면) 공고일 필터는 쓰지 않는다. 걸면 목록이 통째로 비기 때문
+  const dated = useMemo(() => notices.some((n) => n.noticeDate), [notices]);
+
   /** 이 공고를 지금 필터가 숨기는지 (모든 필터를 한곳에서 판단) */
   const filterOut = useMemo(() => {
     const held = new Set((company?.licenses ?? []).map((l) => l.code));
@@ -247,19 +272,25 @@ export default function Dashboard() {
       if (filters.region === "MINE" && !(region?.status === "수집됨" && n.judgment.items.find((i) => i.key === "region")?.status === "MATCH")) return true;
       if (filters.area && !inArea(n, filters.area)) return true;
       if (filters.myLicense && !(n.conditions.license?.status === "수집됨" && n.conditions.license.items.some((i) => held.has(i.code)))) return true;
-      if (filters.noRestriction && !isRestrictionFree(n)) return true;
+      if (filters.noRestriction && !(filters.includeUnchecked ? hasNoKnownRestriction(n) : isRestrictionFree(n))) return true;
       const price = n.estimatedPrice;
       if (filters.priceMin != null && !(price != null && price >= filters.priceMin)) return true;
       if (filters.priceMax != null && !(price != null && price < filters.priceMax)) return true;
+      // 공고일 범위 (공고일을 모르는 공고는 범위를 정하면 뺀다)
+      if (dated && filters.dateFrom && !(n.noticeDate && n.noticeDate >= filters.dateFrom)) return true;
+      if (dated && filters.dateTo && !(n.noticeDate && n.noticeDate <= filters.dateTo)) return true;
       return false;
     };
-  }, [filters, favorites, company]);
-  const chips = activeChips(filters);
+  }, [filters, favorites, company, dated]);
+  const chips = activeChips(filters, dated);
   const [panelOpen, setPanelOpen] = useState(false);
+  // 휴대폰에서는 패널이 화면보다 길어 스크롤해야 아래 줄(추정가격·공고일)이 보인다.
+  // 그래서 패널을 연 동안은 상단 고정을 풀고, 스크롤해도 닫지 않는다
+  const scrollPanel = panelOpen && window.matchMedia("(max-width: 560px)").matches;
   // 스크롤해서 상단이 고정되면 상세 필터 패널은 닫는다 (고정 영역이 목록을 너무 가리지 않게)
   useEffect(() => {
-    if (stuck) setPanelOpen(false);
-  }, [stuck]);
+    if (stuck && !scrollPanel) setPanelOpen(false);
+  }, [stuck]); // eslint-disable-line react-hooks/exhaustive-deps
   // 검색 결과에 든 공고 (검색 중이 아니면 전체)
   const matched = useMemo(
     () => (searching && search.ids ? notices.filter((n) => search.ids.has(n.id)) : searching ? [] : notices),
@@ -276,7 +307,9 @@ export default function Dashboard() {
     const byPrice = (a, b) => (b.estimatedPrice ?? 0) - (a.estimatedPrice ?? 0);
     // 금액 낮은순: 금액이 없는 공고는 맨 뒤로
     const byPriceAsc = (a, b) => (a.estimatedPrice ?? Infinity) - (b.estimatedPrice ?? Infinity);
-    const bySort = { price: byPrice, priceAsc: byPriceAsc, deadline: byDeadline };
+    // 공고일 최신순: 공고일이 같으면 먼저 수집된 순서 반대로 (공고일이 없는 공고는 맨 뒤)
+    const byNewest = (a, b) => (b.noticeDate ?? "").localeCompare(a.noticeDate ?? "") || (b.firstSeenAt ?? "").localeCompare(a.firstSeenAt ?? "");
+    const bySort = { price: byPrice, priceAsc: byPriceAsc, deadline: byDeadline, newest: byNewest };
     // 관심공고 보기: 다음 일정(신청 마감·투찰 마감·개찰)이 가까운 순. 일정이 다 지난 공고는 아래로, 최근에 끝난 것부터
     if (filters.favoritesOnly) {
       const st = new Map(list.map((n) => [n.id, trackStage(n)]));
@@ -321,7 +354,7 @@ export default function Dashboard() {
       <section className="dash-main" aria-labelledby="list-title">
         {/* 이 표시가 화면 위로 사라지면 = 제목~필터 영역이 상단에 고정된 상태 */}
         <div ref={sentinelRef} className="sticky-sentinel" aria-hidden="true" />
-        <div ref={stickyRef} className={`dash-sticky${stuck ? " is-stuck" : ""}`}>
+        <div ref={stickyRef} className={`dash-sticky${stuck && !scrollPanel ? " is-stuck" : ""}${scrollPanel ? " panel-scroll" : ""}`}>
         <div className="dash-head" data-reveal>
           <div>
             <h1 id="list-title" className="page-title">{personal ? "맞춤 입찰 공고" : "한전 SRM 입찰 공고"}</h1>
@@ -384,6 +417,7 @@ export default function Dashboard() {
                   onChange={(v) => update({ sort: v })}
                   options={[
                     { value: "deadline", label: "마감 임박순" },
+                    { value: "newest", label: "공고일 최신순" },
                     { value: "price", label: "금액 높은순" },
                     { value: "priceAsc", label: "금액 낮은순" },
                   ]}
@@ -391,7 +425,7 @@ export default function Dashboard() {
               </div>
             </div>
 
-            {panelOpen && <FilterPanel filters={filters} update={update} onClose={() => setPanelOpen(false)} personal={personal} signedIn={Boolean(user)} />}
+            {panelOpen && <FilterPanel filters={filters} update={update} onClose={() => setPanelOpen(false)} personal={personal} signedIn={Boolean(user)} dated={dated} />}
 
             {!panelOpen && chips.length > 0 && (
               <div className="filter-chips" aria-label="적용된 상세 필터">
@@ -400,7 +434,7 @@ export default function Dashboard() {
                     {c.label} <span aria-hidden="true">✕</span>
                   </button>
                 ))}
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => update({ ...activeChips(filters).reduce((o, c) => ({ ...o, ...c.reset }), {}) })}>모두 해제</button>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => update({ ...activeChips(filters, dated).reduce((o, c) => ({ ...o, ...c.reset }), {}) })}>모두 해제</button>
               </div>
             )}
           </div>
@@ -548,8 +582,16 @@ function PersonalHint({ signedIn, blocked = false }) {
   );
 }
 
+/** 오늘에서 n일 전 (한국 날짜 YYYY-MM-DD) */
+function daysAgo(n) {
+  const d = new Date(Date.now() + 9 * 3600 * 1000 - n * 86400000);
+  return d.toISOString().slice(0, 10);
+}
+/** 시작이 끝보다 뒤면 서로 바꾼다 */
+const orderDates = (from, to) => (from && to && from > to ? { dateFrom: to, dateTo: from } : { dateFrom: from || "", dateTo: to || "" });
+
 /** 상세 필터 패널: 보기 범위 · 지역 · 면허·제한 조건 · 금액. personal(업체 있음)이 아니면 우리 업체 기준 항목은 뺀다 */
-function FilterPanel({ filters, update, onClose, personal, signedIn }) {
+function FilterPanel({ filters, update, onClose, personal, signedIn, dated }) {
   const [min, setMin] = useState(filters.priceMin != null ? String(filters.priceMin / EOK) : "");
   const [max, setMax] = useState(filters.priceMax != null ? String(filters.priceMax / EOK) : "");
   useEffect(() => {
@@ -557,7 +599,11 @@ function FilterPanel({ filters, update, onClose, personal, signedIn }) {
     setMax(filters.priceMax != null ? String(filters.priceMax / EOK) : "");
   }, [filters.priceMin, filters.priceMax]);
   const applyRange = () => {
-    const toWon = (t) => (t.trim() === "" || Number.isNaN(Number(t)) ? null : Math.round(Number(t) * EOK));
+    // 비었거나 숫자가 아니거나 0 이하면 그 쪽은 제한 없음 (음수를 넣으면 목록이 통째로 비던 것)
+    const toWon = (t) => {
+      const v = Number(String(t).replace(/,/g, "").trim());
+      return String(t).trim() === "" || !Number.isFinite(v) || v <= 0 ? null : Math.round(v * EOK);
+    };
     let a = toWon(min);
     let b = toWon(max);
     if (a != null && b != null && a > b) [a, b] = [b, a];
@@ -611,6 +657,7 @@ function FilterPanel({ filters, update, onClose, personal, signedIn }) {
         <div className="fp-items">
           {personal && check("myLicense", "우리 면허가 요구되는 공고만", "면허 제한에 우리 업체 보유 면허가 들어간 공고")}
           {check("noRestriction", "제한 조건이 하나도 없는 공고만", "면허·자격·지역·주력분야 제한이 모두 없는 공고")}
+          {check("includeUnchecked", "조건 미확인 공고도 포함", filters.noRestriction ? "SRM 조건을 아직 수집하지 못해 제한 여부를 모르는 공고도 함께 (확인된 제한이 있는 공고는 빠짐)" : "'제한 조건이 하나도 없는 공고만'을 켜면 쓸 수 있어요", !filters.noRestriction)}
         </div>
       </div>
       <div className="fp-row">
@@ -628,11 +675,27 @@ function FilterPanel({ filters, update, onClose, personal, signedIn }) {
           </span>
         </div>
       </div>
+      <div className="fp-row">
+        <span className="fp-label">공고일</span>
+        <div className="fp-items">
+          {[["", "전체"], [1, "오늘"], [3, "최근 3일"], [7, "최근 7일"]].map(([d, label]) => {
+            const from = d ? daysAgo(d - 1) : "";
+            const on = dated && (d ? filters.dateFrom === from && !filters.dateTo : !filters.dateFrom && !filters.dateTo);
+            return <button key={label} type="button" disabled={!dated} className={`fp-preset${on ? " on" : ""}`} onClick={() => update({ dateFrom: from, dateTo: "" })}>{label}</button>;
+          })}
+          <span className="fp-range fp-dates">
+            <input className="input num" type="date" disabled={!dated} value={dated ? filters.dateFrom : ""} max={filters.dateTo || undefined} onChange={(e) => update(orderDates(e.target.value, filters.dateTo))} aria-label="공고일 시작" />
+            <span className="muted small">~</span>
+            <input className="input num" type="date" disabled={!dated} value={dated ? filters.dateTo : ""} min={filters.dateFrom || undefined} onChange={(e) => update(orderDates(filters.dateFrom, e.target.value))} aria-label="공고일 끝" />
+          </span>
+          {!dated && <span className="muted small">아직 공고일 정보가 없어 쓸 수 없어요</span>}
+        </div>
+      </div>
       <div className="fp-foot">
         <button
           type="button"
           className="btn btn-ghost btn-sm"
-          onClick={() => update({ favoritesOnly: false, showInactive: false, showMismatch: false, region: "ALL", area: "", myLicense: false, noRestriction: false, priceMin: null, priceMax: null })}
+          onClick={() => update({ favoritesOnly: false, showInactive: false, showMismatch: false, region: "ALL", area: "", myLicense: false, noRestriction: false, includeUnchecked: false, priceMin: null, priceMax: null, dateFrom: "", dateTo: "" })}
         >
           상세 필터 초기화
         </button>
