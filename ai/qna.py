@@ -368,9 +368,11 @@ def document_answer(db, user, no, question, evidence, caller):
                 or not result["answer"].strip() or not isinstance(result.get("source_ids"), list)
                 or not result["source_ids"] or not all(isinstance(s, str) and s in refs for s in result["source_ids"])):
             raise ValueError("Invalid Q&A sources")
-        ids = list(dict.fromkeys(result["source_ids"]))
-        if not set(re.findall(r"\[(S\d+)\]", result["answer"])).issubset(ids):
+        cited_ids = re.findall(r"\[(S\d+)\]", result["answer"])
+        if not set(cited_ids).issubset(result["source_ids"]):
             raise ValueError("Answer cites missing source IDs")
+        # The chat panel numbers citations by their first appearance in the answer.
+        ids = dict.fromkeys(cited_ids + result["source_ids"])
         answer = with_ids(response(result["answer"], [refs[s] for s in ids]))
     except (ValueError, RuntimeError, OSError, TypeError, AttributeError, KeyError):
         event("llm_validation_failed", "notice_qna", notice_no=no, response=raw)

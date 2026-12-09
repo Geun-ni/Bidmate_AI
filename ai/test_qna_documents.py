@@ -1,5 +1,8 @@
 import sqlite3
 import unittest
+from collections import OrderedDict
+from contextlib import closing
+from unittest.mock import Mock, patch
 
 from ai import qna
 from backend.db.init_db import init_db
@@ -37,6 +40,24 @@ class VerifiedDocumentAnswerTest(unittest.TestCase):
         rows = self.rows_for("USER")
         answer = qna.verified_document_answer("N1", "실적증명서 제출해야 해?", rows)
         self.assertEqual(answer["answer"].splitlines()[0], "실적증명서: 필수 제출")
+
+
+class DocumentAnswerCallsTest(unittest.TestCase):
+    def test_sources_follow_citation_ids_in_answer_order(self):
+        first = qna.source("N1", "첫 번째 조항", "document", excerpt="근거 A")
+        second = qna.source("N1", "두 번째 조항", "document", excerpt="근거 B")
+        evidence = [(ref, ref["excerpt"]) for ref in (first, second)]
+        raw = {"status": "completed", "output": [{"content": [{
+            "type": "output_text",
+            "text": '{"answer":"두 번째 조항 [S2]. 첫 번째 조항 [S1]. 다시 두 번째 조항 [S2].","source_ids":["S1","S2"]}',
+        }]}]}
+        with (closing(sqlite3.connect(":memory:")) as db,
+              patch.dict("os.environ", {"OPENAI_API_KEY": "fixture-key", "QNA_DAILY_LLM_LIMIT": "1"}),
+              patch.object(qna, "load_env"), patch.object(qna, "event"),
+              patch.object(qna, "CACHE", OrderedDict())):
+            answer = qna.document_answer(db, {"user_id": "test-user"}, "N1", "제출 조건 해석",
+                                         evidence, Mock(return_value=raw))
+        self.assertEqual(answer["sources"], [second, first])
 
 
 if __name__ == "__main__":
