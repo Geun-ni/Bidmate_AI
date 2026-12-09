@@ -9,6 +9,7 @@ import NoticeDetail from "./pages/NoticeDetail.jsx";
 import Login from "./pages/Login.jsx";
 import PasswordReset from "./pages/PasswordReset.jsx";
 import Survey from "./pages/Survey.jsx";
+import Connect from "./pages/Connect.jsx";
 import AdminFeedback from "./pages/AdminFeedback.jsx";
 import AdminReview from "./pages/AdminReview.jsx";
 import AdminLlm from "./pages/AdminLlm.jsx";
@@ -26,6 +27,7 @@ createRoot(document.getElementById("root")).render(
             <Route path="login" element={<Login />} />
             <Route path="password-reset" element={<PasswordReset />} />
             <Route path="feedback" element={<Survey />} />
+            <Route path="connect" element={<Connect />} />
             <Route path="admin/feedback" element={<AdminFeedback />} />
             <Route path="admin/reviews" element={<AdminReview />} />
             <Route path="admin/llm" element={<AdminLlm />} />

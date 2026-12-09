@@ -90,3 +90,5 @@
 .qna-msg.bot .qna-note { border-color: var(--warn-soft); }
 .qna-note-original .qna-note-badge { background: var(--soft); color: var(--text-2); }
 .qna-msg.bot .qna-note-original { border-color: var(--border); }
+.qna-connect { justify-self: start; margin-top: 6px; color: var(--brand); font-weight: 650; text-decoration: none; }
+.qna-connect:hover { text-decoration: underline; }

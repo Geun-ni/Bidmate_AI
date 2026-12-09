@@ -172,3 +172,5 @@ mark.hl { background: color-mix(in srgb, var(--accent) 28%, transparent); color:
 .company-card-actions { display: grid; gap: 8px; }
 /* 휴대폰에서 상세 필터를 연 동안은 고정을 풀어 패널 아래쪽까지 스크롤할 수 있게 */
 @media (max-width: 560px) { .dash-sticky.panel-scroll { position: static; } }
+.dash-connect { margin-left: 8px; font-weight: 650; color: var(--brand); text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
+.dash-connect-arrow { display: inline-block; margin-left: 4px; } /* inline-block: 링크 밑줄이 화살표에는 안 그어진다 */

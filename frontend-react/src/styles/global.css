@@ -326,3 +326,4 @@ html.lenis, html.lenis body { height: auto; }
 .session-notice > span:first-child { flex: 1 1 320px; }
 .session-notice-actions { display: inline-flex; align-items: center; gap: 4px; }
 .flash-notice { position: sticky; top: calc(var(--header-h, 64px) + 8px); z-index: 90; background: var(--danger-soft); box-shadow: 0 8px 24px rgb(0 0 0 / .08); }
+.footer-connect { display: inline-block; margin-left: 8px; color: var(--text-2); font-weight: 650; }

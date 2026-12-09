@@ -263,6 +263,7 @@ export default function QnaPanel() {
                         <button key={s} type="button" className="qna-suggest-btn" onClick={() => send(s)}>{s}</button>
                       ))}
                     </div>
+                    <Link to="/connect" className="qna-connect small" onClick={() => setOpen(false)}>내 Claude·ChatGPT에서도 입찰메이트 쓰기 →</Link>
                   </div>
                 )}
                 {messages.map((m) =>

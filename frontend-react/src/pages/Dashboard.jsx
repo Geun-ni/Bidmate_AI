@@ -362,6 +362,7 @@ export default function Dashboard() {
             <p className="page-sub">
               {personal ? "우리 업체의 면허·자격·지역과 한전 SRM 공고 조건을 비교한 결과입니다." : "진행 중인 한전 SRM 공고 전체입니다."}
               {lastRun?.finished_at && <span className="muted"> 마지막 수집 {fullDateTime(lastRun.finished_at)}</span>}
+              <Link to="/connect" className="dash-connect small">내가 쓰는 AI에 연결<span className="dash-connect-arrow" aria-hidden="true">→</span></Link>
             </p>
           </div>
         </div>
