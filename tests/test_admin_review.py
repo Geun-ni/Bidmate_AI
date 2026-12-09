@@ -69,7 +69,7 @@ class AdminReviewTest(unittest.TestCase):
 
     def test_documents_skip_not_collected(self):
         """원문(첨부)을 아직 못 받은 공고는 서류 0개여도 검토 목록에 안 올린다"""
-        no = self.db.execute("""SELECT notice_no FROM bid_notice n WHERE NOT EXISTS (SELECT 1 FROM bid_attachment a
+        no = self.db.execute("""SELECT notice_no FROM bid_notice n WHERE instr(n.title, 'PQ') = 0 AND NOT EXISTS (SELECT 1 FROM bid_attachment a
             WHERE a.notice_no = n.notice_no) LIMIT 1""").fetchone()[0]
         with self.db:
             self.db.execute("""INSERT OR REPLACE INTO notice_analysis_cache (notice_no, analysis_status, analyzed_at)
@@ -77,6 +77,9 @@ class AdminReviewTest(unittest.TestCase):
         listed = [r["notice_no"] for r in admin_review.list_reviews(self.db, self.admin, "documents")["reviews"]]
         self.assertIn(self.doc_no, listed)
         self.assertNotIn(no, listed)
+        # 상세 화면도 "관리자 검토 중"이라고 하지 않는다 (검토 목록과 같은 기준)
+        self.assertFalse(notices_api._required_documents(self.db, no)["under_review"])
+        self.assertTrue(notices_api._required_documents(self.db, self.doc_no)["under_review"])
 
     def test_closed_notices_skipped(self):
         """참가신청 마감이 지난 공고는 검토 전(TODO) 목록에서 빠지고, 이미 초안을 쓴 공고는 마감 뒤에도 남는다.

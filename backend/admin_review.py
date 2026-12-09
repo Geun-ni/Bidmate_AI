@@ -49,14 +49,16 @@ def _kind(kind):
 # 기준 시각 :now 는 한국 시간 'YYYY-MM-DD HH:MM:SS' (자동 초안은 실행 시작 시각을 넘긴다)
 KST = timezone(timedelta(hours=9))
 _OPEN = "(n.attend_req_close_at IS NULL OR n.attend_req_close_at >= :now)"
+# 원문(첨부 본문)을 읽은 공고만. 못 받은 공고는 서류 0개여도 검토 대상·"검토 중"이 아니다
+_READ = """EXISTS (SELECT 1 FROM bid_attachment a JOIN bid_document_content d ON d.attachment_id = a.id
+                   WHERE a.notice_no = n.notice_no AND d.read_status = 'SUCCESS')"""
 _NOT_PQ = "instr(coalesce(n.title, ''), 'PQ') = 0"  # PQ 공고는 배점·서류 요약을 안 해서 검토·AI 초안 대상이 아니다
 TARGETS = {
     "documents": f"""SELECT n.notice_no FROM bid_notice n JOIN notice_analysis_cache c ON c.notice_no = n.notice_no
                     WHERE c.analysis_status = 'DONE'
                       AND NOT EXISTS (SELECT 1 FROM required_document_item i WHERE i.notice_no = n.notice_no)
                       -- 원문을 아직 못 받은 공고(SRM 수집 전·첨부 없음)는 빼고, 받아서 읽었는데도 규칙이 못 채운 것만
-                      AND EXISTS (SELECT 1 FROM bid_attachment a JOIN bid_document_content d ON d.attachment_id = a.id
-                                  WHERE a.notice_no = n.notice_no AND d.read_status = 'SUCCESS')
+                      AND {_READ}
                       AND {_OPEN} AND {_NOT_PQ}""",
     "rules": f"""SELECT n.notice_no FROM bid_notice n
                 WHERE EXISTS (SELECT 1 FROM bid_attachment a WHERE a.notice_no = n.notice_no AND a.doc_kind = 'CRITERIA')
@@ -291,8 +293,11 @@ def publish(db, user, kind, notice_no):
 
 
 def documents_under_review(db, notice_no, items, status):
-    """공고 상세 required_documents.under_review: 규칙으로 목록을 못 만들었고 아직 관리자가 반영 안 함"""
+    """공고 상세 required_documents.under_review: 원문을 읽었는데 규칙으로 목록을 못 만들었고 아직 관리자가 반영 안 함.
+    원문을 못 받은 공고(수집 전·다운로드 실패)는 검토 목록(TARGETS)에도 없으니 검토 중이 아니다"""
     if items or status != "DONE":
+        return False
+    if not db.execute(f"SELECT 1 FROM bid_notice n WHERE n.notice_no=? AND {_READ}", (notice_no,)).fetchone():
         return False
     return not db.execute("SELECT 1 FROM admin_review WHERE notice_no=? AND kind='documents' AND status='PUBLISHED'",
                           (notice_no,)).fetchone()
