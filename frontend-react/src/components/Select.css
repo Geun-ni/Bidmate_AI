@@ -1,10 +1,10 @@
 .sel { position: relative; width: 100%; }
-.sel-trigger { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; height: 44px; padding: 0 14px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); cursor: pointer; text-align: left; }
-.sel-sm .sel-trigger { height: 34px; font-size: .85rem; }
+.sel-trigger { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 44px; padding: 4px 14px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); cursor: pointer; text-align: left; }
+.sel-sm .sel-trigger { min-height: 34px; font-size: .85rem; }
 .sel-trigger:focus-visible, .sel-trigger[aria-expanded="true"] { outline: none; border-color: var(--text); box-shadow: var(--focus); }
 .sel-trigger[aria-invalid="true"] { border-color: var(--danger); }
 .sel-trigger:disabled { background: var(--surface-2); color: var(--text-3); cursor: not-allowed; }
-.sel-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sel-value { min-width: 0; overflow-wrap: anywhere; }
 .sel-placeholder { color: var(--text-3); }
 .sel-caret { flex: none; color: var(--text-3); font-size: .8rem; transition: transform .15s; }
 .sel-trigger[aria-expanded="true"] .sel-caret { transform: rotate(180deg); }
@@ -16,5 +16,5 @@
 .sel-option.active { background: var(--brand-soft); }
 .sel-option[aria-selected="true"] { color: var(--brand); font-weight: 650; }
 .sel-check { text-align: center; font-size: .8rem; }
-.sel-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sel-label { overflow-wrap: anywhere; }
 .sel-hint { font-size: .75rem; color: var(--text-3); font-variant-numeric: tabular-nums; font-weight: 500; }

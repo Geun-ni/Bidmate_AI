@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { scrollToTop, useScrollReveal, useSmoothScroll } from "../lib/motion.js";
 import { useAppState } from "../state/AppState.jsx";
@@ -38,9 +38,23 @@ function Header() {
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
+  // 헤더가 두 줄이 되면(메뉴가 많거나 글자를 키웠을 때) 실제 높이를 --header-h 로 알려 준다
+  // (그 아래에 고정되는 필터·점수 요약·알림 패널 등이 헤더에 가려지지 않게)
+  const headerRef = useRef(null);
+  useEffect(() => {
+    const el = headerRef.current;
+    if (!el) return undefined;
+    const root = document.documentElement;
+    const ro = new ResizeObserver(() => root.style.setProperty("--header-h", `${Math.round(el.offsetHeight)}px`));
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      root.style.removeProperty("--header-h");
+    };
+  }, []);
 
   return (
-    <header className={`topbar${scrolled ? " scrolled" : ""}`}>
+    <header ref={headerRef} className={`topbar${scrolled ? " scrolled" : ""}`}>
       <div className={`wrap topbar-inner${user?.is_admin ? " many-menus" : ""}`}>
         <NavLink to="/" className="brand">
           <img className="brand-logo" src="/favicon.svg" alt="" aria-hidden="true" width="30" height="30" />

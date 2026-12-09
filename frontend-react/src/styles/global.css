@@ -102,7 +102,7 @@ a { color: var(--text); text-underline-offset: 3px; }
 /* ═════════ 헤더: 흰 톤 + 검은 원형 메뉴 ═════════ */
 .topbar { position: sticky; top: 0; z-index: 30; background: color-mix(in srgb, var(--surface) 86%, transparent); backdrop-filter: saturate(1.6) blur(12px); -webkit-backdrop-filter: saturate(1.6) blur(12px); border-bottom: 1px solid transparent; transition: border-color .3s, background .3s; }
 .topbar.scrolled { border-bottom-color: var(--border); }
-.topbar-inner { display: flex; align-items: center; gap: 14px; min-height: var(--header-h); }
+.topbar-inner { display: flex; align-items: center; gap: 14px; min-height: 64px; }
 .brand { display: flex; align-items: center; gap: 9px; color: var(--text); text-decoration: none; font-weight: 800; font-size: 1.08rem; letter-spacing: -.03em; }
 /* 로고 (public/favicon.svg — 브라우저 탭 아이콘과 같은 그림) */
 .brand-logo { display: block; width: 30px; height: 30px; flex: none; }
@@ -118,7 +118,7 @@ a { color: var(--text); text-underline-offset: 3px; }
 .topbar-nav a.active { background: var(--ink); color: var(--ink-text); }
 .topbar-tools { margin-left: auto; display: flex; align-items: center; gap: 6px; }
 .user-menu { display: inline-flex; align-items: center; gap: 6px; margin-right: 4px; }
-.user-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user-name { max-width: 180px; overflow-wrap: anywhere; }
 .tool-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 38px; min-width: 80px; padding: 0 14px; border-radius: var(--pill); border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); cursor: pointer; font-size: .85rem; font-weight: 650; transition: transform .2s var(--ease); }
 .tool-btn:hover { transform: translateY(-1px); }
 .seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--pill); background: var(--soft); }
@@ -126,11 +126,13 @@ a { color: var(--text); text-underline-offset: 3px; }
 .seg button[aria-pressed="true"] { background: var(--ink); color: var(--ink-text); }
 
 .brand, .topbar-nav a, .tool-btn { white-space: nowrap; }
-/* 관리자는 메뉴가 5개라 1280px 안팎에서 헤더가 넘쳤다: 간격을 줄이고, 그래도 모자라면 메뉴 줄만 가로로 밀린다 (페이지 전체가 넘치지 않게) */
-.topbar-nav { min-width: 0; overflow-x: auto; scrollbar-width: none; }
-.topbar-nav::-webkit-scrollbar { display: none; }
+/* 관리자는 메뉴가 5개라 1280px 안팎에서 헤더가 넘쳤다: 간격을 줄인다.
+   그래도 자리가 모자라면(글자를 키웠을 때 등) 잘라 내지 않고 두 줄로 내린다. 높이는 Layout 이 --header-h 로 알려 준다 */
+.topbar-inner { flex-wrap: wrap; row-gap: 6px; padding-block: 6px; }
+.topbar-nav { flex-wrap: wrap; }
 .topbar-nav a { flex: none; }
-.brand, .topbar-tools { flex: none; }
+.brand { flex: none; }
+.topbar-tools { flex-wrap: wrap; justify-content: flex-end; row-gap: 6px; }
 @media (max-width: 1320px) {
   .topbar-inner { gap: 10px; }
   .topbar-nav a { padding: 0 12px; }
@@ -143,6 +145,11 @@ a { color: var(--text); text-underline-offset: 3px; }
 }
 @media (max-width: 900px) {
   .many-menus .brand { font-size: 0; gap: 0; }
+}
+/* 글자 크기(가+·가++)를 키우면 같은 폭에서도 메뉴가 넓어지므로 더 일찍 줄인다 */
+:root[data-font] .many-menus .fb-open-label, :root[data-font] .many-menus .user-name { display: none; } /* 헤더 안쪽 폭은 넓은 화면에서도 1240px */
+@media (max-width: 1200px) {
+  :root[data-font] .many-menus .brand { font-size: 0; gap: 0; }
 }
 @media (max-width: 760px) {
   .demo-chip, .theme-label, .user-name { display: none; }

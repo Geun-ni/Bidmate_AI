@@ -178,12 +178,13 @@ export default function Dashboard() {
   }, []);
   const [stuck, setStuck] = useState(false);
   useEffect(() => {
-    // 표시가 상단 헤더(64px) 위로 올라가면 고정 상태로 본다
+    // 표시가 상단 헤더 위로 올라가면 고정 상태로 본다 (헤더는 두 줄이 되면 높아진다)
     // (값이 같으면 React가 다시 그리지 않으므로 스크롤마다 호출해도 가볍다)
     const check = () => {
       const el = sentinelRef.current;
       if (el) {
-        stuckRef.current = el.getBoundingClientRect().top < 65;
+        const header = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--header-h")) || 64;
+        stuckRef.current = el.getBoundingClientRect().top < header + 1;
         setStuck(stuckRef.current);
       }
     };

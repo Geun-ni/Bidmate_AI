@@ -9,7 +9,7 @@
 .arv-row:hover, .arv-row:focus-visible { background: var(--surface-2); }
 .arv-row .badge { justify-self: start; }
 .arv-title { display: grid; gap: 2px; min-width: 0; }
-.arv-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.arv-title strong { overflow-wrap: anywhere; }
 .arv-meta { text-align: right; line-height: 1.5; }
 
 /* 상세 */
@@ -56,7 +56,7 @@ select.input-sm { padding-right: 4px; }
 .arv-import li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 6px; border-bottom: 1px solid var(--border); }
 .arv-import li:last-child { border-bottom: 0; }
 .arv-import-title { display: grid; gap: 2px; min-width: 0; }
-.arv-import-title strong { font-size: .86rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.arv-import-title strong { font-size: .86rem; overflow-wrap: anywhere; }
 
 @media (max-width: 860px) {
   .arv-actions { padding-right: 0; padding-bottom: 76px; }

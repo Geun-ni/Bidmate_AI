@@ -21,7 +21,7 @@
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px; border-radius: var(--pill); }
 .toolbar .chip-check { padding: 0 12px; white-space: nowrap; flex: none; }
 .toolbar .seg-light { flex: none; }
-.toolbar .sort { margin-left: auto; width: 128px; flex: none; }
+.toolbar .sort { margin-left: auto; width: 8.75rem; flex: none; } /* rem: 글자 크기(가+·가++)를 키우면 칸도 같이 커진다 */
 .toolbar .sel-trigger { border-radius: var(--pill); }
 .seg-light { display: inline-flex; gap: 2px; border-radius: var(--pill); padding: 3px; background: var(--soft); }
 .seg-light button { font-weight: 650; border: 0; background: transparent; height: 28px; padding: 0 14px; border-radius: var(--pill); cursor: pointer; font-size: .84rem; color: var(--text-2); transition: background .25s var(--ease), color .2s; }
@@ -34,7 +34,7 @@
   .toolbar { gap: 5px; padding: 6px; }
   .toolbar .chip-check { padding: 0 8px; gap: 4px; font-size: .78rem; height: 32px; }
   .toolbar .seg-light button { padding: 0 8px; font-size: .78rem; }
-  .toolbar .sort { width: 118px; }
+  .toolbar .sort { width: 8.25rem; }
 }
 
 @media (max-width: 960px) {
@@ -74,7 +74,7 @@
 .dash-sticky .stat-row { transition: gap var(--shrink); }
 .dash-sticky .stat-row li { transition: padding var(--shrink); }
 .dash-sticky .stat-num { transition: font-size var(--shrink); }
-.dash-sticky .stat-label { transition: font-size var(--shrink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dash-sticky .stat-label { transition: font-size var(--shrink); overflow-wrap: anywhere; }
 .dash-sticky .toolbar { transition: padding var(--shrink); }
 .dash-search { transition: height var(--shrink); }
 
@@ -100,7 +100,7 @@
   .toolbar { gap: 6px; padding: 8px; }
   .toolbar .chip-check { padding: 5px 9px; font-size: .8rem; }
   .toolbar .seg-light button { padding: 4px 9px; font-size: .8rem; }
-  .toolbar .sort { margin-left: auto; width: 108px; flex: none; }
+  .toolbar .sort { margin-left: auto; width: 8.75rem; flex: none; }
 }
 
 /* ───────── 검색 ───────── */
@@ -118,7 +118,7 @@ mark.hl { background: color-mix(in srgb, var(--accent) 28%, transparent); color:
 .closed-results h2 { font-size: .95rem; font-weight: 750; margin-bottom: 4px; }
 .closed-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px 14px; align-items: center; padding: 10px 12px; border-radius: 10px; color: inherit; text-decoration: none; }
 .closed-row:hover { background: var(--surface-2); }
-.closed-row .ct { font-weight: 650; font-size: .9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.closed-row .ct { font-weight: 650; font-size: .9rem; overflow-wrap: anywhere; }
 @media (max-width: 560px) { .closed-row { grid-template-columns: minmax(0, 1fr); } }
 
 /* 업체 카드: 면허·자격이 많을 때 펼치기 */

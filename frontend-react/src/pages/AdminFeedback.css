@@ -24,7 +24,7 @@
 @keyframes afb-late { from { visibility: hidden; } to { visibility: visible; } }
 .afb-table { width: 100%; border-collapse: collapse; font-size: .86rem; table-layout: fixed; }
 .afb-table th { text-align: left; font-size: .76rem; font-weight: 700; color: var(--text-3); padding: 10px 12px; border-bottom: 1px solid var(--border); background: var(--surface-2); white-space: nowrap; }
-.afb-table td { padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.afb-table td { padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; overflow-wrap: anywhere; }
 .afb-table th:nth-child(1) { width: 146px; }
 .afb-table th:nth-child(2) { width: 92px; }
 .afb-table th:nth-child(3) { width: 150px; }
@@ -41,7 +41,7 @@
 .afb-msg-btn { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .afb-msg-btn:hover .afb-msg { text-decoration: underline; text-underline-offset: 3px; }
 .afb-caret { flex: none; color: var(--text-3); font-size: .8rem; }
-.afb-msg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.afb-msg { min-width: 0; overflow-wrap: anywhere; }
 .afb-more { display: flex; justify-content: center; }
 /* 처리 상태를 바꿔 지금 필터에서 빠지는 줄 */
 .afb-row.leaving, .afb-detail-row.leaving { opacity: .3; transition: opacity .4s; pointer-events: none; }
