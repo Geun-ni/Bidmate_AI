@@ -250,7 +250,9 @@ export default function Dashboard() {
 
   // 요약 칸으로 고른 보기 (active | review | week | favorites). 여러 개를 함께 고를 수 있고, 판정·상세 필터와 같이 걸린다. 저장하지 않는다
   const [picked, setQuick] = useState([]);
-  const quick = personal ? picked : []; // 요약 칸은 업체가 있을 때만 보인다
+  // 업체가 없으면 '확인 필요'(업체 조건 비교) 칸이 없고, 로그인 전에는 '관심공고' 칸도 없다
+  const statKeys = personal ? ["active", "review", "week", "favorites"] : user ? ["active", "week", "favorites"] : ["active", "week"];
+  const quick = picked.filter((k) => statKeys.includes(k));
   const toggleQuick = (key) => setQuick((ks) => (ks.includes(key) ? ks.filter((k) => k !== key) : [...ks, key]));
 
   const update = (patch) => {
@@ -367,11 +369,11 @@ export default function Dashboard() {
     [matched, quick, quickTests, filterOut, filters.favoritesOnly], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const STAT_ITEMS = [
-    ["active", "진행 중 추천"],
+    ["active", personal ? "진행 중 추천" : "진행 중"],
     ["review", "확인 필요", "warn"],
     ["week", "7일 내 마감", "hot"],
     ["favorites", "관심공고"],
-  ];
+  ].filter(([key]) => statKeys.includes(key));
 
 
   return (
@@ -397,16 +399,16 @@ export default function Dashboard() {
             </p>
           </div>
           {/* 숫자 박스 위 따로 있던 줄을 없애고 제목 영역 오른쪽 끝(설명 마지막 줄과 같은 선)에 둔다. 스크롤 고정 중에도 보인다 */}
-          {company && !error && (
+          {!error && (
             <button type="button" className="stat-reset" onClick={resetAll} title="요약 칸·판정·공사/용역·상세 필터·검색어를 모두 지웁니다 (정렬은 유지)">
               ↺ 초기화
             </button>
           )}
         </div>
 
-        {company && !error && (
+        {!error && (
           <div className="stat-box" data-reveal style={{ "--i": 1 }}>
-            <ul className="stat-row" aria-label="요약 (누르면 그 공고만 보기)">
+            <ul className="stat-row" data-cols={STAT_ITEMS.length} aria-label="요약 (누르면 그 공고만 보기)">
               {STAT_ITEMS.map(([key, label, tone]) => (
                 <Stat
                   key={key}
