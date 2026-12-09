@@ -9,6 +9,7 @@
 .search-results { position: absolute; top: 100%; left: 0; right: 0; z-index: 10; margin-top: 4px; max-height: 280px; overflow: auto; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: 0 10px 30px rgb(0 0 0 / .14); padding: 4px; }
 .search-item { display: flex; width: 100%; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 0; border-radius: 6px; background: transparent; cursor: pointer; text-align: left; }
 .search-item:hover, .search-item:focus-visible { background: var(--brand-soft); }
+.search-code { display: inline-block; min-width: 3.2em; font-weight: 600; }
 
 .license-rows { display: grid; gap: 10px; }
 .license-row { display: grid; grid-template-columns: 1.2fr 1fr 1fr auto; gap: 12px; align-items: start; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }

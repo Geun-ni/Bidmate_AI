@@ -56,6 +56,24 @@ export default function CompanyForm() {
     setDup(null);
   }, [company]);
 
+  // 사업자번호 10자리를 입력하면 이미 등록된 업체인지 바로 확인한다 (저장 전에 합류 안내)
+  const [brnDup, setBrnDup] = useState(null);
+  const brnDigits = digits(form.bizNo);
+  useEffect(() => {
+    setBrnDup(null);
+    if (testMode || brnDigits.length !== 10 || brnDigits === digits(company?.bizNo)) return undefined;
+    let alive = true;
+    const t = setTimeout(() => {
+      api.lookupCompany(brnDigits)
+        .then((r) => alive && setBrnDup(r.companies.find((c) => c.company_id !== company?.id) ?? null))
+        .catch(() => {}); // 확인 실패는 저장할 때 서버가 다시 막는다
+    }, 300);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [brnDigits, company, testMode]);
+
   useEffect(() => preloadPostcode(), []); // 주소 검색 스크립트 미리 불러오기
   useEffect(() => {
     api.fetchQualifications().then((r) => setQualOptions(r.qualifications)).catch(() => setQualOptions([]));
@@ -71,7 +89,7 @@ export default function CompanyForm() {
     let alive = true;
     const t = setTimeout(() => {
       api
-        .searchLicenses(q)
+        .searchLicenses(q.toUpperCase()) // 서버는 코드를 대문자로만 찾는다 (a04 → A04)
         .then((r) => alive && setResults(r.licenses.filter((l) => !form.licenses.some((x) => x.code === l.license_code)).slice(0, 12)))
         .catch(() => alive && setResults([]));
     }, 250);
@@ -211,8 +229,13 @@ export default function CompanyForm() {
     );
   }
 
+  // 입력칸에서 Enter로 바로 저장되지 않게 한다 (저장 버튼으로만 저장)
+  const blockEnter = (e) => {
+    if (e.key === "Enter" && e.target.tagName === "INPUT") e.preventDefault();
+  };
+
   return (
-    <form className="company-form" onSubmit={submit} noValidate>
+    <form className="company-form" onSubmit={submit} onKeyDown={blockEnter} noValidate>
       <div>
         <h1 className="page-title">업체정보</h1>
         <p className="page-sub">입력한 면허·자격·지역으로 참가할 수 있는 공고를 찾아 드립니다.</p>
@@ -249,15 +272,15 @@ export default function CompanyForm() {
         <h2 id="sec-basic" className="card-title">기본 정보</h2>
         <div className="form-grid">
           <label className="field">
-            <span className="field-label">업체명<span className="req">*</span></span>
-            <input className="input" value={form.name} onChange={(e) => set({ name: e.target.value })} {...inv("name")} />
-            {err("name")}
-          </label>
-          <label className="field">
             <span className="field-label">사업자등록번호<span className="req">*</span></span>
             <input className="input num" inputMode="numeric" placeholder="숫자 10자리" value={form.bizNo} onChange={(e) => set({ bizNo: e.target.value })} {...inv("bizNo")} />
             <span className="field-hint">동료가 이 번호로 업체를 찾아 합류를 요청합니다.</span>
             {err("bizNo")}
+          </label>
+          <label className="field">
+            <span className="field-label">업체명<span className="req">*</span></span>
+            <input className="input" value={form.name} onChange={(e) => set({ name: e.target.value })} {...inv("name")} />
+            {err("name")}
           </label>
           <label className="field">
             <span className="field-label">대표자명</span>
@@ -271,6 +294,7 @@ export default function CompanyForm() {
             {err("openingDate")}
           </label>
         </div>
+        {brnDup && <DuplicateNotice company={brnDup} onRequested={() => refreshCompany()} />}
       </section>
 
       <section className="card card-pad form-section" aria-labelledby="sec-region" data-reveal>
@@ -321,8 +345,9 @@ export default function CompanyForm() {
                 results.map((l) => (
                   <li key={l.license_code}>
                     <button type="button" className="search-item" onClick={() => addLicense(l)}>
-                      <span>{l.license_name}</span>
-                      <span className="muted xsmall num">{l.license_code}</span>
+                      <span>
+                        <span className="num search-code">{l.license_code}</span> {l.license_name}
+                      </span>
                     </button>
                   </li>
                 ))
@@ -388,7 +413,7 @@ export default function CompanyForm() {
         {isNew && !testMode && <button type="button" className="btn btn-ghost" onClick={() => setStart(null)}>← 처음으로</button>}
         <span className="spacer" />
         <Link to="/" className="btn">{canEdit ? "취소" : "추천 공고로"}</Link>
-        {canEdit && <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? "저장 중…" : "저장하고 추천 공고 보기"}</button>}
+        {canEdit && <button type="submit" className="btn btn-primary" disabled={saving || Boolean(brnDup)}>{saving ? "저장 중…" : "저장하고 추천 공고 보기"}</button>}
       </div>
 
       {company && !testMode && (myRole === "OWNER" || myRole === "MEMBER") && (
