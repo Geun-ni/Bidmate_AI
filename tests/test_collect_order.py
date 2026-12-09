@@ -9,6 +9,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from backend.collector import collect
 from backend.db.init_db import init_db
@@ -40,6 +41,40 @@ class CollectOrderTest(unittest.TestCase):
         args = argparse.Namespace(notice=None, include_closed=True, refresh=False)
         order = [r["no"] for r in collect.detail_targets(self.db, args)]
         self.assertEqual(order, ["FLAGGED", "NEW_SOON", "NEW_LATE", "FAIL_OLD", "FAIL_NEW"])
+
+
+    def test_partial_failure_counts_as_tried(self):
+        """투찰제한 조회 일부가 실패(PARTIAL)해 last_collected_at 이 비어도 '시도한 공고'로 뒤로 간다 (#127)"""
+        self.add("E1", "2026-12-15 18:00:00")
+        self.add("E2", "2026-12-20 18:00:00")
+        self.db.commit()
+        with mock.patch.object(collect, "ROOT", Path(self.tmp)):
+            collect.process_notice(self.db, PartialSrm(), {"no": "E1", "noticeDate": "20261201"})
+        status, = self.db.execute("SELECT fetch_status FROM bid_restriction_snapshot WHERE notice_no='E1'").fetchone()
+        self.assertEqual(status, "PARTIAL")
+        self.assertIsNone(self.db.execute("SELECT last_collected_at FROM bid_notice WHERE notice_no='E1'").fetchone()[0])
+        args = argparse.Namespace(notice=None, include_closed=True, refresh=False)
+        self.assertEqual([r["no"] for r in collect.detail_targets(self.db, args)], ["E2", "E1"])
+
+
+class PartialSrm:
+    """투찰제한 4개 중 지역 조회만 실패하는 가짜 SRM (첨부 없음)"""
+    def find_bid(self, notice_no):
+        return {"id": "B1"}
+
+    def basic_info(self, bid_id):
+        return {"attachFileGroupId": None}
+
+    def restriction(self, bid_id, cat):
+        if cat == "REGION":
+            raise RuntimeError("SRM 응답 오류")
+        return []
+
+    def attachments(self, group_id):
+        return []
+
+    def download(self, att_id):
+        raise AssertionError("첨부 없음")
 
 
 if __name__ == "__main__":

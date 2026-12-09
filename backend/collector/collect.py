@@ -562,7 +562,10 @@ def detail_targets(db, args):
     # 새 공고가 매일 먼저 차지해 밀린 공고가 마감될 때까지 못 받는다 (2026-12-03: 밀린 75건 대신 신규 10건)
     # 받으려다 못 끝낸 공고(첨부가 HTML 로 오는 등)는 한 번도 안 받은 공고 뒤로, 그중 오래전에 시도한 것부터.
     # 앞에 두면 매 실행 같은 공고만 다시 시도하느라 밀린 공고를 못 받는다 (2026-12-09 #125: 실패 13건이 매번 앞자리)
-    tried = dict(db.execute("SELECT notice_no, last_collected_at FROM bid_notice WHERE last_collected_at IS NOT NULL"))
+    # 시도 시각: 투찰제한 스냅샷은 성공·부분 실패·실패 모두 시도마다 찍힌다 (last_collected_at 은 SUCCESS 때만, #127)
+    tried = dict(db.execute("""SELECT n.notice_no, max(coalesce(n.last_collected_at, ''), coalesce(s.fetched_at, ''))
+        FROM bid_notice n LEFT JOIN bid_restriction_snapshot s ON s.notice_no = n.notice_no
+        WHERE n.last_collected_at IS NOT NULL OR s.fetched_at IS NOT NULL"""))
     targets.sort(key=lambda r: (not is_flagged(db, r["no"]), r["no"] in tried, tried.get(r["no"], "")))
     return targets
 
