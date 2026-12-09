@@ -396,15 +396,16 @@ export default function Dashboard() {
               <Link to="/connect" className="dash-connect small">내가 쓰는 AI에 연결<span className="dash-connect-arrow" aria-hidden="true">→</span></Link>
             </p>
           </div>
+          {/* 숫자 박스 위 따로 있던 줄을 없애고 제목 영역 오른쪽 끝(설명 마지막 줄과 같은 선)에 둔다. 스크롤 고정 중에도 보인다 */}
+          {company && !error && (
+            <button type="button" className="stat-reset" onClick={resetAll} title="요약 칸·판정·공사/용역·상세 필터·검색어를 모두 지웁니다 (정렬은 유지)">
+              ↺ 초기화
+            </button>
+          )}
         </div>
 
         {company && !error && (
           <div className="stat-box" data-reveal style={{ "--i": 1 }}>
-            <div className="stat-head">
-              <button type="button" className="stat-reset" onClick={resetAll} title="요약 칸·판정·공사/용역·상세 필터·검색어를 모두 지웁니다 (정렬은 유지)">
-                ↺ 초기화
-              </button>
-            </div>
             <ul className="stat-row" aria-label="요약 (누르면 그 공고만 보기)">
               {STAT_ITEMS.map(([key, label, tone]) => (
                 <Stat
