@@ -274,8 +274,6 @@ def draft_evaluation(db, notice_no):
     payload = payload_for(notice_no, mode, sources, existing, model, llm_documents.DRAFT_MAX_OUTPUT_TOKENS,
                           presumed_price=presumed_price)
     result = llm_documents.request_draft(payload)
-    if result is None:
-        return None
     validate(result, mode, sources, existing, presumed_price)
     return result
 

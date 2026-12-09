@@ -1,4 +1,4 @@
-"""Public notice Q&A with SQL and source-grounded, budgeted LLM answers."""
+"""Public notice Q&A with SQL and source-grounded LLM answers."""
 
 import hashlib
 import json
@@ -8,7 +8,6 @@ import re
 import sqlite3
 import uuid
 from collections import OrderedDict
-from datetime import datetime, timedelta, timezone
 from threading import Lock
 
 from ai import rag_index
@@ -19,8 +18,6 @@ from backend import notices_api, schedule
 
 
 LOG = logging.getLogger(__name__)
-KST = timezone(timedelta(hours=9))
-MAX_DAILY_LLM_CALLS = 10
 OUTPUT_SCHEMA = {
     "type": "object", "additionalProperties": False, "required": ["answer", "source_ids"],
     "properties": {"answer": {"type": "string"},
@@ -381,14 +378,6 @@ def structured_evidence(db, no, question, notice, terms, documents):
     return evidence
 
 
-def reserve_call(db, limit):
-    day = datetime.now(KST).date().isoformat()
-    with db:
-        cur = db.execute("""INSERT INTO qna_llm_daily(day,attempts) VALUES (?,1)
-            ON CONFLICT(day) DO UPDATE SET attempts=attempts+1 WHERE attempts<?""", (day, limit))
-        return cur.rowcount == 1
-
-
 def make_payload(question, notice, evidence):
     entries = []
     for number, (ref, data) in enumerate(evidence, 1):
@@ -446,7 +435,7 @@ def interpretation_evidence(question, context, evidence):
     return []
 
 
-def document_answer(db, user, no, question, evidence, caller):
+def document_answer(user, no, question, evidence, caller):
     load_env()
     key = os.environ.get("OPENAI_API_KEY", "").strip()
     if not user:
@@ -472,15 +461,12 @@ def document_answer(db, user, no, question, evidence, caller):
             CACHE.move_to_end(cache_key)
             return cached
     try:
-        configured_limit = int(os.environ.get("QNA_DAILY_LLM_LIMIT", str(MAX_DAILY_LLM_CALLS)))
-        limit = max(0, min(MAX_DAILY_LLM_CALLS, configured_limit))
+        # Keep the existing 0 setting for search-only mode.
+        enabled = int(os.environ.get("QNA_DAILY_LLM_LIMIT", "1")) > 0
     except ValueError:
-        limit = 0
-    if not limit:
+        enabled = False
+    if not enabled:
         return excerpts(selected, "AI 해석이 비활성화되어 관련 자료를 표시합니다.")
-    rag_index.prepare_budget(db)
-    if not reserve_call(db, limit):
-        return excerpts(selected, "오늘의 AI 답변 한도에 도달해 관련 자료를 표시합니다.")
     try:
         raw = caller(payload, key, attempts=1, timeout=20)
     except (RuntimeError, OSError, ValueError):
@@ -593,7 +579,7 @@ def answer(db, body, user=None, *, caller=call_openai):
         return excerpts(evidence, "저장된 제출서류 목록을 확인하지 못해 관련 원문을 표시합니다.")
     relevant = interpretation_evidence(question, context, evidence)
     if relevant:
-        return document_answer(db, user, no, context, relevant, caller)
+        return document_answer(user, no, context, relevant, caller)
     if evidence:
         return excerpts(evidence, "질문에 답할 조건을 근거에서 확인하지 못했습니다. 관련 자료를 표시합니다.")
     return response("이 공고에서 질문에 답할 근거를 찾지 못했습니다. 공고문과 적격심사기준을 확인해 주세요.",

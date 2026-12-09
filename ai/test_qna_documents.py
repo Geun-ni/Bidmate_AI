@@ -1,7 +1,6 @@
 import sqlite3
 import unittest
 from collections import OrderedDict
-from contextlib import closing
 from unittest.mock import Mock, patch
 
 from ai import qna
@@ -145,13 +144,35 @@ class DocumentAnswerCallsTest(unittest.TestCase):
             "type": "output_text",
             "text": '{"answer":"두 번째 조항 [S2]. 첫 번째 조항 [S1]. 다시 두 번째 조항 [S2].","source_ids":["S1","S2"]}',
         }]}]}
-        with (closing(sqlite3.connect(":memory:")) as db,
-              patch.dict("os.environ", {"OPENAI_API_KEY": "fixture-key", "QNA_DAILY_LLM_LIMIT": "1"}),
+        with (patch.dict("os.environ", {"OPENAI_API_KEY": "fixture-key", "QNA_DAILY_LLM_LIMIT": "1"}),
               patch.object(qna, "load_env"), patch.object(qna, "event"),
               patch.object(qna, "CACHE", OrderedDict())):
-            answer = qna.document_answer(db, {"user_id": "test-user"}, "N1", "제출 조건 해석",
+            answer = qna.document_answer({"user_id": "test-user"}, "N1", "제출 조건 해석",
                                          evidence, Mock(return_value=raw))
         self.assertEqual(answer["sources"], [second, first])
+
+    def test_new_questions_can_exceed_previous_daily_limit(self):
+        raw = {"status": "completed", "output": [{"content": [{
+            "type": "output_text", "text": '{"answer":"근거에 따른 답변 [S1]","source_ids":["S1"]}',
+        }]}]}
+        caller = Mock(return_value=raw)
+        ref = qna.source("N1", "적격심사기준", "document", excerpt="실적증명서를 제출한다.")
+        evidence = [(ref, ref["excerpt"])]
+        user = {"user_id": "test-user"}
+
+        with (patch.dict("os.environ", {"OPENAI_API_KEY": "fixture-key", "QNA_DAILY_LLM_LIMIT": "10"}),
+              patch.object(qna, "load_env"), patch.object(qna, "event"),
+              patch.object(qna, "CACHE", OrderedDict())):
+            for number in range(12):
+                answer = qna.document_answer(user, "N1", f"실적증명서 적용 조건 {number}", evidence, caller)
+                self.assertEqual(answer["answer"], "근거에 따른 답변 [S1]")
+            self.assertEqual(caller.call_count, 12)
+            qna.document_answer(user, "N1", "실적증명서 적용 조건 11", evidence, caller)
+            self.assertEqual(caller.call_count, 12)
+            with patch.dict("os.environ", {"QNA_DAILY_LLM_LIMIT": "0"}):
+                answer = qna.document_answer(user, "N1", "실적증명서 적용 조건 13", evidence, caller)
+                self.assertIn("비활성화", answer["answer"])
+            self.assertEqual(caller.call_count, 12)
 
 
 if __name__ == "__main__":
