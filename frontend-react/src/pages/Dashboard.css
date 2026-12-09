@@ -184,3 +184,4 @@ mark.hl { background: color-mix(in srgb, var(--accent) 28%, transparent); color:
 @media (max-width: 560px) { .dash-sticky.panel-scroll { position: static; } }
 .dash-connect { margin-left: 8px; font-weight: 650; color: var(--brand); text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
 .dash-connect-arrow { display: inline-block; margin-left: 4px; } /* inline-block: 링크 밑줄이 화살표에는 안 그어진다 */
+.list-count { margin: 0 2px 8px; }

@@ -253,7 +253,8 @@ export default function Dashboard() {
   // 업체가 없으면 '확인 필요'(업체 조건 비교) 칸이 없고, 로그인 전에는 '관심공고' 칸도 없다
   const statKeys = personal ? ["active", "review", "week", "favorites"] : user ? ["active", "week", "favorites"] : ["active", "week"];
   const quick = picked.filter((k) => statKeys.includes(k));
-  const toggleQuick = (key) => setQuick((ks) => (ks.includes(key) ? ks.filter((k) => k !== key) : [...ks, key]));
+  // 요약 칸은 탭처럼 하나만 고른다 (다른 칸을 누르면 바뀌고, 같은 칸을 다시 누르면 풀린다)
+  const toggleQuick = (key) => setQuick((ks) => (ks.includes(key) ? [] : [key]));
 
   const update = (patch) => {
     setFilters((f) => {
@@ -363,11 +364,13 @@ export default function Dashboard() {
     });
   }, [matched, filters, filterOut, quick, quickTests, track]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 칸 숫자 = 그 칸을 (지금 고른 칸·필터에 더해) 눌렀을 때 보일 건수. 고른 칸은 지금 목록 건수와 같다
+  // 칸 숫자 = 전체 현황 (고른 칸·판정·상세 필터·검색과 상관없이 고정). 칸을 눌러도 숫자는 그대로, 아래 목록만 걸러진다
   const stats = useMemo(
-    () => Object.fromEntries(Object.keys(quickTests).map((k) => [k, matched.filter((n) => pass(n, quick.includes(k) ? quick : [...quick, k])).length])),
-    [matched, quick, quickTests, filterOut, filters.favoritesOnly], // eslint-disable-line react-hooks/exhaustive-deps
+    () => Object.fromEntries(Object.entries(quickTests).map(([k, test]) => [k, notices.filter(test).length])),
+    [notices, quickTests],
   );
+  // 칸·필터로 목록을 좁혔을 때는 칸 숫자와 목록 건수가 다를 수 있어 실제 표시 건수를 따로 보여 준다
+  const narrowed = quick.length > 0 || filters.judgment !== "ALL" || filters.type !== "ALL" || chips.length > 0;
   const STAT_ITEMS = [
     ["active", personal ? "진행 중 추천" : "진행 중"],
     ["review", "확인 필요", "warn"],
@@ -474,7 +477,7 @@ export default function Dashboard() {
               </div>
             </div>
 
-            {panelOpen && <FilterPanel filters={filters} update={update} onClose={() => setPanelOpen(false)} personal={personal} signedIn={Boolean(user)} dated={dated} />}
+            {panelOpen && <FilterPanel filters={filters} update={update} onReset={resetAll} onClose={() => setPanelOpen(false)} personal={personal} signedIn={Boolean(user)} dated={dated} />}
 
             {!panelOpen && chips.length > 0 && (
               <div className="filter-chips" aria-label="적용된 상세 필터">
@@ -565,6 +568,11 @@ export default function Dashboard() {
           <>
             {!personal && <PersonalHint signedIn={Boolean(user)} />}
             {personal && visible.length > 0 && <div data-reveal><Disclaimer /></div>}
+            {narrowed && !searching && (
+              <p className="list-count small muted" aria-live="polite">
+                <span className="num">{visible.length}</span>건 표시 중 (고른 칸·필터 적용)
+              </p>
+            )}
             <ul className="notice-list">
               {visible.map((n, i) => (
                 <li key={n.id} data-reveal style={{ "--i": Math.min(i, 4) }}>
@@ -640,7 +648,7 @@ function daysAgo(n) {
 const orderDates = (from, to) => (from && to && from > to ? { dateFrom: to, dateTo: from } : { dateFrom: from || "", dateTo: to || "" });
 
 /** 상세 필터 패널: 보기 범위 · 지역 · 면허·제한 조건 · 금액. personal(업체 있음)이 아니면 우리 업체 기준 항목은 뺀다 */
-function FilterPanel({ filters, update, onClose, personal, signedIn, dated }) {
+function FilterPanel({ filters, update, onReset, onClose, personal, signedIn, dated }) {
   const [min, setMin] = useState(filters.priceMin != null ? String(filters.priceMin / EOK) : "");
   const [max, setMax] = useState(filters.priceMax != null ? String(filters.priceMax / EOK) : "");
   useEffect(() => {
@@ -741,12 +749,9 @@ function FilterPanel({ filters, update, onClose, personal, signedIn, dated }) {
         </div>
       </div>
       <div className="fp-foot">
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm"
-          onClick={() => update({ favoritesOnly: false, showInactive: false, showMismatch: false, region: "ALL", area: "", myLicense: false, noRestriction: false, includeUnchecked: false, priceMin: null, priceMax: null, dateFrom: "", dateTo: "" })}
-        >
-          상세 필터 초기화
+        {/* 상단 [↺ 초기화]와 같은 동작: 요약 칸·판정·공사/용역·상세 필터·검색어를 모두 지운다 (정렬은 유지) */}
+        <button type="button" className="btn btn-ghost btn-sm" onClick={onReset} title="요약 칸·판정·공사/용역·상세 필터·검색어를 모두 지웁니다 (정렬은 유지)">
+          ↺ 초기화
         </button>
         <button type="button" className="btn btn-primary btn-sm" onClick={onClose}>닫기</button>
       </div>
