@@ -25,7 +25,7 @@ class RequiredDocumentsTest(unittest.TestCase):
         # 공고문·기준서 본문이 다 있는 공고 하나
         self.no = self.db.execute("""
             SELECT a.notice_no FROM bid_attachment a JOIN bid_document_content c ON c.attachment_id = a.id
-            WHERE c.read_status = 'SUCCESS' GROUP BY a.notice_no
+            WHERE c.read_status = 'SUCCESS' AND a.notice_no NOT IN (SELECT notice_no FROM bid_notice WHERE instr(title, 'PQ') > 0) GROUP BY a.notice_no
             HAVING sum(a.doc_kind = 'NOTICE') > 0 AND sum(a.doc_kind = 'CRITERIA') > 0 LIMIT 1""").fetchone()[0]
         self.db.execute("DELETE FROM required_document_item WHERE notice_no=?", (self.no,))
         self.db.execute("DELETE FROM notice_analysis_cache WHERE notice_no=?", (self.no,))

@@ -15,7 +15,7 @@ import re
 
 from backend import participation
 
-RULES_VERSION = "2026-12-10"  # 목록·판정 규칙을 바꾸면 올린다 → 저장된 공고를 다시 분석한다
+RULES_VERSION = "2026-12-10.2"  # 목록·판정 규칙을 바꾸면 올린다 → 저장된 공고를 다시 분석한다
 
 GUIDE = "그 밖에 필요한 서류는 공고의 적격심사기준과 입찰공고문을 직접 확인하세요."
 
@@ -171,6 +171,38 @@ TYPE_LISTS = {
         doc(QUALIFY, "그외 적격심사기준에서 요구하는 서류"),
     ],
 }
+
+# 공고명 VLF·광학 진단 용역 (12-10 받은 목록). 받은 문장 그대로, '기술삿사무소' 오타만 고침
+DIAGNOSIS_BASIC = [common(BASIC, k) for k in ("사업자등록증", "등기부", "인감")]
+DIAGNOSIS_QUALIFY = [
+    doc(QUALIFY, "적격심사신청서(적격심사기준 서식)"),
+    doc(QUALIFY, "적격심사 자기평가 및 심사표(적격심사기준 서식)"),
+    doc(QUALIFY, "용역이행 실적증명서(적격심사기준 양식)"),
+    doc(QUALIFY, "용역 실적 집계표(적격심사기준 양식)"),
+    common(QUALIFY, "경영상태"),
+]
+DIAGNOSIS_TAIL = [doc(QUALIFY, "부정당제재 사실여부 확인서"), common(QUALIFY, "신인도", "가점 필요시"), common(QUALIFY, "그외")]
+ENGINEER_COUNT = "기술자보유증명서 2부(공고일 기준, 개찰일 기준)"
+TYPE_LISTS["VLF진단"] = DIAGNOSIS_BASIC + [
+    doc(BASIC, "엔지니어링사업자 또는 기술사사무소 신고증"),
+    common(BASIC, "중소기업", "필요시"),
+    doc(BASIC, "국민연금 가입자 가입증명 또는 국민건강보험 피보험자 자격확인서"),
+    doc(BASIC, "엔지니어링 기술자 경력확인서 또는 기술자격수첩"),
+    doc(BASIC, "VLF진단 자격증 사본"),
+    doc(BASIC, "진단장비 구매계약서 또는 임대계약서 사본(원본 확인) 및 사진"),
+    doc(BASIC, "공인기관 또는 장비 제조사에서 발행한 2년 이내의 장비 교정확인서"),
+    doc(BASIC, "참여진단원 현황(서식)"),
+    doc(BASIC, "참여 진단장비 현황"),
+    doc(BASIC, "장비(공구) 확보기준에 따른 장비(공구)보유 증빙"),
+] + DIAGNOSIS_QUALIFY + [doc(QUALIFY, ENGINEER_COUNT)] + DIAGNOSIS_TAIL
+TYPE_LISTS["광학진단"] = DIAGNOSIS_BASIC + [
+    doc(BASIC, "엔지니어링사업자 신고증"),
+    common(BASIC, "중소기업", "필요시"),
+    doc(BASIC, ENGINEER_COUNT),
+    doc(BASIC, "입찰신청마감일 이전 구매한 구매계약서(또는 임대계약서) 사본(원본확인) 및 사진"),
+    doc(BASIC, "국민연금 가입자 가입증명"),
+    doc(BASIC, "엔지니어링 기술자 경력확인서 또는 기술자격수첩"),
+] + DIAGNOSIS_QUALIFY + DIAGNOSIS_TAIL
 
 TYPE_NOTES = {
     "정보통신": "적격심사기준 숙지 후 공문제출",
@@ -407,6 +439,10 @@ def classify(db, notice_no, sources=None):
         return {"name": "배전감리", "basis": "공고면허제한", "matched": ", ".join(licenses)}
     if item_type == "Service" and licenses and set(licenses) <= TELECOM_SUPERVISION_LICENSES:
         return {"name": "통신공사감리", "basis": "공고면허제한", "matched": ", ".join(licenses)}
+    if item_type == "Service" and "진단" in title and "감리" not in title:  # VLF 진단 불량 … 감리용역은 감리 목록
+        for kind, word in (("VLF진단", "VLF"), ("광학진단", "광학")):
+            if word in title.upper():
+                return {"name": kind, "basis": "공고명", "matched": f"{word}, 진단"}
     if "폐기물" in title:
         return {"name": "폐기물", "basis": "공고명", "matched": "폐기물"}
     if "설계" in title and "측량" in title and licenses and all(x.startswith(("설계업", "측량업")) for x in licenses):

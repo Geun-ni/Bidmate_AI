@@ -16,6 +16,16 @@ SCOPE = """company_id_src = 'COM01' AND purchase_type = 'ConstructionService' AN
 OPEN = """is_open = 1 AND (attend_req_close_at IS NULL OR attend_req_close_at >= :now)"""
 LIST_COLUMNS = ("notice_no", "title", "notice_date", "first_seen_at", "attend_req_begin_at", "attend_req_close_at",
                 "bid_begin_at", "bid_end_at", "presumed_price")
+# PQ(사전심사) 공고: 서류 심사 통과 업체만 가격을 내서 적격심사 배점·점수·서류 요약이 맞지 않는다.
+# 참가자격 조건·원문은 그대로 주고, 배점·필요서류는 저장된 값이 있어도 안내만 준다 (공고명의 'PQ'로 판별)
+PQ_MESSAGE = "PQ 공고건 요약은 아직 준비 중입니다. 공고문과 적격심사기준 원문을 확인해주세요"
+
+
+def is_pq(db, notice_no):
+    row = db.execute("SELECT title FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone()
+    return bool(row and "PQ" in (row[0] or ""))
+
+
 CONDITION_CATEGORIES = {"LICENSE": "license", "QUALIFIED": "qualification"}
 
 
@@ -94,6 +104,7 @@ def get_notice(db, notice_no):
     notice["revision"] = int(revision) if revision and str(revision).isdigit() else None
     notice["corrected"] = notice["revision"] > 1 if notice["revision"] is not None else None
     notice["detail_status"] = _detail_status(db, notice_no)
+    notice["is_pq"] = "PQ" in (notice["title"] or "")
     snap = db.execute("SELECT license_auto_eval_method, qualified_auto_eval_method FROM bid_restriction_snapshot "
                       "WHERE notice_no=?", (notice_no,)).fetchone()
     for category, key in CONDITION_CATEGORIES.items():
@@ -119,6 +130,10 @@ def _required_documents(db, notice_no):
     under_review: 규칙으로 목록을 못 만들어 관리자가 검토 중 (반영되면 false + 검토된 목록)"""
     cache = db.execute("SELECT analysis_status, analyzed_at, document_band, document_note FROM notice_analysis_cache "
                        "WHERE notice_no=?", (notice_no,)).fetchone()
+    if is_pq(db, notice_no):
+        return {"status": cache["analysis_status"] if cache else None,
+                "analyzed_at": cache["analyzed_at"] if cache else None,
+                "band": None, "note": PQ_MESSAGE, "items": [], "under_review": False, "pq": True}
     items = [dict(r) for r in db.execute("""
         SELECT stage, submit_to, position, name, requirement_type, alternative_group, condition_note, validity_note,
                source_attachment_id, source_location, source_quote, verification_status, updated_by
@@ -169,6 +184,9 @@ def get_evaluation(db, notice_no):
                         (notice_no,)).fetchone()
     if notice is None:
         return None
+    if is_pq(db, notice_no):
+        return {"notice_no": notice_no, "status": "확인 필요", "reason": PQ_MESSAGE, "summary": None, "rules": [],
+                "pq": True}
     rows = db.execute("""SELECT e.*, a.filename FROM evaluation_rule e LEFT JOIN bid_attachment a ON a.id = e.attachment_id
                          WHERE e.notice_no=? ORDER BY e.position""", (notice_no,)).fetchall()
     if not rows:

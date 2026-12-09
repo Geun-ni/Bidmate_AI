@@ -71,7 +71,7 @@ def evidence(db, notice_no):
         FROM required_document_item WHERE notice_no=? ORDER BY stage, position""", (notice_no,))]
     cache = db.execute("SELECT analysis_status FROM notice_analysis_cache WHERE notice_no=?", (notice_no,)).fetchone()
     under_review = admin_review.documents_under_review(db, notice_no, docs, cache["analysis_status"] if cache else None)
-    if not under_review:
+    if not under_review and not notices_api.is_pq(db, notice_no):  # PQ 는 서류 요약을 안 준다
         for d in docs:
             found.append({"id": f"D{d['id']}", "kind": "document", "label": d["name"],
                           "text": _cut(d["source_quote"] or d["name"]), "requirement_type": d["requirement_type"],

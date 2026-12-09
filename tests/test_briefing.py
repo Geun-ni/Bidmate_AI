@@ -44,7 +44,7 @@ class BriefingTest(unittest.TestCase):
             p.start()
         self.db = companies_api.connect(self.path)
         self.no = self.db.execute(f"""SELECT e.notice_no FROM evaluation_rule e JOIN bid_notice n USING (notice_no)
-            WHERE {notices_api.SCOPE} GROUP BY e.notice_no ORDER BY e.notice_no LIMIT 1""").fetchone()[0]
+            WHERE {notices_api.SCOPE} AND instr(n.title, 'PQ') = 0 GROUP BY e.notice_no ORDER BY e.notice_no LIMIT 1""").fetchone()[0]
 
     def tearDown(self):
         self.db.close()
@@ -108,7 +108,7 @@ class BriefingTest(unittest.TestCase):
         """BRIEFING_DAILY_LLM_LIMIT=0: 새로 만들기만 막고 저장된 요약은 그대로 보인다"""
         briefing.generate(self.db, self.no, fake([]))
         other = self.db.execute(f"""SELECT e.notice_no FROM evaluation_rule e JOIN bid_notice n USING (notice_no)
-            WHERE {notices_api.SCOPE} AND e.notice_no != ? GROUP BY e.notice_no LIMIT 1""", (self.no,)).fetchone()[0]
+            WHERE {notices_api.SCOPE} AND instr(n.title, 'PQ') = 0 AND e.notice_no != ? GROUP BY e.notice_no LIMIT 1""", (self.no,)).fetchone()[0]
         calls = []
         with mock.patch.dict(os.environ, {"BRIEFING_DAILY_LLM_LIMIT": "0"}):
             self.assertEqual(briefing.get_briefing(self.db, self.no)["status"], "ready")
