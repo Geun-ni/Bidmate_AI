@@ -102,6 +102,9 @@ def request_payload(notice, sources, model, max_output_tokens, rule_candidates=N
 def call_openai(payload, api_key, attempts=3, timeout=180):
     from ai.llm_usage import event
 
+    if payload.get("model") == "gpt-6-luna" and "reasoning" not in payload:
+        payload = {**payload, "reasoning": {"effort": "low"}}
+
     task = payload.get("text", {}).get("format", {}).get("name", "openai")
     request = Request(
         "https://api.openai.com/v1/responses",

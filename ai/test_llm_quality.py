@@ -13,12 +13,16 @@ class UsageAndEvidenceTest(unittest.TestCase):
     def test_usage_reports_each_http_attempt_and_only_returned_tokens(self):
         busy = HTTPError("https://api.openai.com/v1/responses", 429, "busy", None, None)
         raw = {"id": "mock-id", "status": "completed", "usage": {"input_tokens": 7, "output_tokens": 3}}
-        payload = {"model": "mock-model", "text": {"format": {"name": "required_documents"}},
+        payload = {"model": "gpt-6-luna", "text": {"format": {"name": "required_documents"}},
                    "input": "not for logs"}
         log = io.StringIO()
-        with patch("ai.llm_documents.urlopen", side_effect=[busy, io.BytesIO(json.dumps(raw).encode())]), \
+        with patch("ai.llm_documents.urlopen", side_effect=[busy, io.BytesIO(json.dumps(raw).encode())]) as send, \
+                patch("backend.llm_usage_store.record_event"), \
                 patch("ai.llm_documents.time.sleep"), redirect_stderr(log):
             self.assertEqual(call_openai(payload, "fixture-key"), raw)
+        for request in send.call_args_list:
+            self.assertEqual(json.loads(request.args[0].data)["reasoning"], {"effort": "low"})
+        self.assertNotIn("reasoning", payload)
         events = [json.loads(line) for line in log.getvalue().splitlines()]
         self.assertEqual([e["event"] for e in events],
                          ["llm_api_attempt", "llm_api_error", "llm_api_attempt", "llm_api_response"])
