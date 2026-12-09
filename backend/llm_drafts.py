@@ -34,7 +34,7 @@ def readable(db, kind, notice_no):
 
 
 def targets(db, kind, now):
-    rows = [r for r in admin_review.list_reviews(db, SYSTEM, kind)["reviews"]
+    rows = [r for r in admin_review.list_reviews(db, SYSTEM, kind, now)["reviews"]
             if r["status"] == "TODO" and (r["attend_req_close_at"] or "") > now]
     return sorted(rows, key=lambda r: r["attend_req_close_at"])
 
@@ -42,7 +42,7 @@ def targets(db, kind, now):
 def run(db, drafters=None, now=None, log=print):
     """→ {kind: {"saved": [...], "skipped": [...], "failed": [(공고번호, 이유)], "waiting": n}}"""
     drafters = drafters or _drafters()
-    now = now or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    now = now or datetime.now(admin_review.KST).strftime("%Y-%m-%d %H:%M:%S")  # 검토 목록과 같은 기준 시각
     out = {}
     for kind, (draft, key) in drafters.items():
         res = out[kind] = {"saved": [], "skipped": [], "failed": [], "waiting": 0}

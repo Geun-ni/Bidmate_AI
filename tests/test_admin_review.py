@@ -79,17 +79,20 @@ class AdminReviewTest(unittest.TestCase):
         self.assertNotIn(no, listed)
 
     def test_closed_notices_skipped(self):
-        """참가신청 마감이 지난 공고는 검토 전(TODO) 목록에 안 올린다"""
+        """참가신청 마감이 지난 공고는 검토 전(TODO) 목록에서 빠지고, 이미 초안을 쓴 공고는 마감 뒤에도 남는다.
+        기준 시각을 고정해 시스템 날짜와 상관없이 같은 결과 (#120)"""
         with self.db:
-            self.db.execute("UPDATE bid_notice SET attend_req_close_at='2099-01-01 18:00:00' WHERE notice_no IN (?, ?)",
+            self.db.execute("UPDATE bid_notice SET attend_req_close_at='2030-06-01 18:00:00' WHERE notice_no IN (?, ?)",
                             (self.doc_no, self.rule_no))
-        self.assertIn(self.doc_no, [r["notice_no"] for r in admin_review.list_reviews(self.db, self.admin, "documents")["reviews"]])
-        self.assertIn(self.rule_no, [r["notice_no"] for r in admin_review.list_reviews(self.db, self.admin, "rules")["reviews"]])
-        with self.db:
-            self.db.execute("UPDATE bid_notice SET attend_req_close_at='2020-01-01 18:00:00' WHERE notice_no IN (?, ?)",
-                            (self.doc_no, self.rule_no))
-        self.assertNotIn(self.doc_no, [r["notice_no"] for r in admin_review.list_reviews(self.db, self.admin, "documents")["reviews"]])
-        self.assertNotIn(self.rule_no, [r["notice_no"] for r in admin_review.list_reviews(self.db, self.admin, "rules")["reviews"]])
+
+        def listed(kind, now):
+            return [r["notice_no"] for r in admin_review.list_reviews(self.db, self.admin, kind, now)["reviews"]]
+        self.assertIn(self.doc_no, listed("documents", "2030-06-01 17:59:59"))
+        self.assertIn(self.rule_no, listed("rules", "2030-06-01 17:59:59"))
+        self.assertNotIn(self.doc_no, listed("documents", "2030-06-01 18:00:01"))
+        self.assertNotIn(self.rule_no, listed("rules", "2030-06-01 18:00:01"))
+        admin_review.save_draft(self.db, self.admin, "documents", self.doc_no, {"items": [DOC]})
+        self.assertIn(self.doc_no, listed("documents", "2030-06-01 18:00:01"))  # DRAFT 는 마감 뒤에도 보임
 
     def test_documents_flow(self):
         listed = {r["notice_no"]: r for r in admin_review.list_reviews(self.db, self.admin, "documents")["reviews"]}
