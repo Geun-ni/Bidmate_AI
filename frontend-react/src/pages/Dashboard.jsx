@@ -16,13 +16,15 @@ import TestLoginButton from "../components/TestLoginButton.jsx";
 import { surveyDone } from "../lib/feedback.js";
 import "./Dashboard.css";
 
-/** 요약 숫자: 화면에 들어오면 0부터 올라간다 */
-function Stat({ value, label, tone }) {
+/** 요약 숫자: 화면에 들어오면 0부터 올라간다. 누르면 그 공고만 보고, 다시 누르면 푼다 */
+function Stat({ value, label, tone, active, onClick }) {
   const [ref, shown] = useCountUp(value);
   return (
     <li className={tone ? `stat-${tone}` : undefined}>
-      <span ref={ref} className="stat-num num">{shown}</span>
-      <span className="stat-label">{label}</span>
+      <button type="button" className="stat-btn" aria-pressed={active} onClick={onClick} title={active ? "다시 누르면 전체 보기" : `${label} 공고만 보기`}>
+        <span ref={ref} className="stat-num num">{shown}</span>
+        <span className="stat-label">{label}</span>
+      </button>
     </li>
   );
 }
@@ -246,22 +248,35 @@ export default function Dashboard() {
     if (filters.showInactive && !noticesLoading) loadClosedNotices();
   }, [filters.showInactive, noticesLoading, loadClosedNotices]);
 
-  const update = (patch) =>
+  // 요약 칸으로 고른 보기 (active | review | week | favorites). 여러 개를 함께 고를 수 있고, 판정·상세 필터와 같이 걸린다. 저장하지 않는다
+  const [picked, setQuick] = useState([]);
+  const quick = personal ? picked : []; // 요약 칸은 업체가 있을 때만 보인다
+  const toggleQuick = (key) => setQuick((ks) => (ks.includes(key) ? ks.filter((k) => k !== key) : [...ks, key]));
+
+  const update = (patch) => {
     setFilters((f) => {
       const next = { ...f, ...patch };
       save("filters", next);
       return next;
     });
+  };
+  // 걸러내는 것을 모두 푼다: 요약 칸·판정·공사/용역·상세 필터·검색어. 정렬은 거르는 게 아니라 둔다
+  const resetAll = () => {
+    setQuick([]);
+    update({ ...DEFAULT_FILTERS, sort: filters.sort });
+    setText("");
+    setParams({}, { replace: true });
+  };
 
   // 서버가 공고일을 아직 안 주면(공고일 값이 하나도 없으면) 공고일 필터는 쓰지 않는다. 걸면 목록이 통째로 비기 때문
   const dated = useMemo(() => notices.some((n) => n.noticeDate), [notices]);
 
-  /** 이 공고를 지금 필터가 숨기는지 (모든 필터를 한곳에서 판단) */
+  /** 이 공고를 지금 필터가 숨기는지 (모든 필터를 한곳에서 판단).
+   * track: 관심공고 보기(상세 필터 '관심공고만' 또는 관심공고 칸). 사용자가 직접 고른 공고라 마감·조건불일치여도 숨기지 않는다
+   * (참가한 공고의 투찰·개찰 일정을 따라가기 위해) */
   const filterOut = useMemo(() => {
     const held = new Set((company?.licenses ?? []).map((l) => l.code));
-    // 관심공고만: 사용자가 직접 고른 공고라 마감·조건불일치여도 숨기지 않는다 (참가한 공고의 투찰·개찰 일정을 따라가기 위해)
-    const track = filters.favoritesOnly;
-    return (n) => {
+    return (n, track) => {
       if (track && !favorites.includes(n.id)) return true;
       if (!track && !filters.showMismatch && n.judgment.overall === "MISMATCH") return true;
       // "참가 가능"/"확인 필요" 필터에는 마감된 공고를 넣지 않는다 (참가할 수 없으므로). 관심공고 보기에서는 판정만 본다
@@ -302,8 +317,23 @@ export default function Dashboard() {
     return search.closed.filter((r) => !known.has(r.notice_no));
   }, [search.closed, notices]);
 
+  // 요약 칸의 기준. 숫자와 눌렀을 때 보이는 목록이 같은 기준을 쓴다
+  const quickTests = useMemo(() => {
+    const weekLater = Date.now() + 7 * 86400000;
+    const active = (n) => !isInactive(n) && n.judgment.overall !== "MISMATCH";
+    return {
+      active,
+      review: (n) => active(n) && n.judgment.overall === "REVIEW",
+      week: (n) => active(n) && new Date(nextDeadline(n).iso).getTime() <= weekLater,
+      favorites: (n) => favorites.includes(n.id), // 목록에 실제로 있는 관심공고만
+    };
+  }, [favorites]);
+  // 판정·상세 필터·검색어에 고른 요약 칸 기준을 모두 겹쳐 건다. 관심공고 칸도 관심공고 보기처럼 다음 일정 순으로 정렬한다
+  const pass = (n, keys) => !filterOut(n, filters.favoritesOnly || keys.includes("favorites")) && keys.every((k) => quickTests[k](n));
+  const track = filters.favoritesOnly || quick.includes("favorites");
+
   const visible = useMemo(() => {
-    const list = matched.filter((n) => !filterOut(n));
+    const list = matched.filter((n) => pass(n, quick));
     const byDeadline = (a, b) => new Date(nextDeadline(a).iso) - new Date(nextDeadline(b).iso);
     const byPrice = (a, b) => (b.estimatedPrice ?? 0) - (a.estimatedPrice ?? 0);
     // 금액 낮은순: 금액이 없는 공고는 맨 뒤로
@@ -312,7 +342,7 @@ export default function Dashboard() {
     const byNewest = (a, b) => (b.noticeDate ?? "").localeCompare(a.noticeDate ?? "") || (b.firstSeenAt ?? "").localeCompare(a.firstSeenAt ?? "");
     const bySort = { price: byPrice, priceAsc: byPriceAsc, deadline: byDeadline, newest: byNewest };
     // 관심공고 보기: 다음 일정(신청 마감·투찰 마감·개찰)이 가까운 순. 일정이 다 지난 공고는 아래로, 최근에 끝난 것부터
-    if (filters.favoritesOnly) {
+    if (track) {
       const st = new Map(list.map((n) => [n.id, trackStage(n)]));
       const t = (n) => new Date(st.get(n.id).iso ?? 0).getTime();
       return list.sort((a, b) => {
@@ -329,18 +359,19 @@ export default function Dashboard() {
       if (ia && (filters.sort ?? "deadline") === "deadline") return byDeadline(b, a);
       return (bySort[filters.sort] ?? byDeadline)(a, b);
     });
-  }, [matched, filters, filterOut]);
+  }, [matched, filters, filterOut, quick, quickTests, track]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const stats = useMemo(() => {
-    const active = notices.filter((n) => !isInactive(n) && n.judgment.overall !== "MISMATCH");
-    const weekLater = Date.now() + 7 * 86400000;
-    return {
-      active: active.length,
-      review: active.filter((n) => n.judgment.overall === "REVIEW").length,
-      thisWeek: active.filter((n) => new Date(nextDeadline(n).iso).getTime() <= weekLater).length,
-      favorites: notices.filter((n) => favorites.includes(n.id)).length, // 목록에 실제로 있는 관심공고만
-    };
-  }, [notices, favorites]);
+  // 칸 숫자 = 그 칸을 (지금 고른 칸·필터에 더해) 눌렀을 때 보일 건수. 고른 칸은 지금 목록 건수와 같다
+  const stats = useMemo(
+    () => Object.fromEntries(Object.keys(quickTests).map((k) => [k, matched.filter((n) => pass(n, quick.includes(k) ? quick : [...quick, k])).length])),
+    [matched, quick, quickTests, filterOut, filters.favoritesOnly], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const STAT_ITEMS = [
+    ["active", "진행 중 추천"],
+    ["review", "확인 필요", "warn"],
+    ["week", "7일 내 마감", "hot"],
+    ["favorites", "관심공고"],
+  ];
 
 
   return (
@@ -368,12 +399,25 @@ export default function Dashboard() {
         </div>
 
         {company && !error && (
-          <ul className="stat-row" aria-label="요약" data-reveal style={{ "--i": 1 }}>
-            <Stat value={loading ? null : stats.active} label="진행 중 추천" />
-            <Stat value={loading ? null : stats.review} label="확인 필요" tone="warn" />
-            <Stat value={loading ? null : stats.thisWeek} label="7일 내 마감" tone="hot" />
-            <Stat value={stats.favorites} label="관심공고" />
-          </ul>
+          <div className="stat-box" data-reveal style={{ "--i": 1 }}>
+            <div className="stat-head">
+              <button type="button" className="stat-reset" onClick={resetAll} title="요약 칸·판정·공사/용역·상세 필터·검색어를 모두 지웁니다 (정렬은 유지)">
+                ↺ 초기화
+              </button>
+            </div>
+            <ul className="stat-row" aria-label="요약 (누르면 그 공고만 보기)">
+              {STAT_ITEMS.map(([key, label, tone]) => (
+                <Stat
+                  key={key}
+                  value={loading && key !== "favorites" ? null : stats[key]}
+                  label={label}
+                  tone={tone}
+                  active={quick.includes(key)}
+                  onClick={() => toggleQuick(key)}
+                />
+              ))}
+            </ul>
+          </div>
         )}
 
         {!error && (
@@ -511,7 +555,7 @@ export default function Dashboard() {
             ) : notices.length === 0 ? (
               <EmptyState title="지금은 진행 중인 공고가 없습니다">새 공고가 올라오면 이곳에 표시됩니다.</EmptyState>
             ) : (
-              <EmptyState title="필터 조건에 맞는 공고가 없습니다" action={<button type="button" className="btn" onClick={() => update(DEFAULT_FILTERS)}>필터 초기화</button>} />
+              <EmptyState title="필터 조건에 맞는 공고가 없습니다" action={<button type="button" className="btn" onClick={resetAll}>필터 초기화</button>} />
             )}
           </div>
         ) : (
@@ -521,7 +565,7 @@ export default function Dashboard() {
             <ul className="notice-list">
               {visible.map((n, i) => (
                 <li key={n.id} data-reveal style={{ "--i": Math.min(i, 4) }}>
-                  <NoticeCard notice={n} highlight={searching ? q : undefined} track={filters.favoritesOnly} />
+                  <NoticeCard notice={n} highlight={searching ? q : undefined} track={track} />
                 </li>
               ))}
             </ul>
