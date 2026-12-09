@@ -26,10 +26,13 @@ function fileSize(bytes) {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-/** 공고문·적격심사기준 확보 상태: 받은 파일이 있으면 OK, 수집 전이면 PENDING, 못 찾았으면 MISSING */
+/** 공고문·적격심사기준 확보 상태: 받은 파일이 있으면 OK, 파일은 찾았는데 아직 못 받았으면 RETRY(수집기가 다시 받는다, #125),
+ *  수집 전이면 PENDING, 못 찾았으면 MISSING */
 function docState(found, attachments, kind) {
   const file = attachments.find((a) => a.doc_kind === kind && a.download_status === "SUCCESS");
   if (file) return { status: "OK", fileName: file.filename };
+  const tried = attachments.find((a) => a.doc_kind === kind);
+  if (tried) return { status: "RETRY", fileName: tried.filename };
   return { status: found === null || found === undefined ? "PENDING" : "MISSING", fileName: null };
 }
 
@@ -97,7 +100,9 @@ export function toNotice(row, detail, now = new Date()) {
     opening: isoOf(d.open_bid_at),
     qualifyDue: null, // 통보일 이후 정해져 날짜가 없다 (상세 화면에서 원문 문구로 안내)
   };
-  const lastDate = schedule.bidEnd ?? schedule.applyEnd;
+  // 마감 = 참가신청 마감이 지남 (새로 참가할 수 없으므로). 서버 진행 중 목록·관심공고 closed 와 같은 기준 (#124).
+  // 참가신청 마감일이 없으면 투찰 마감으로. 신청한 공고의 투찰·개찰 일정은 관심공고 보기에서 따라간다
+  const lastDate = schedule.applyEnd ?? schedule.bidEnd;
   const closed = row.closed === true || (lastDate && new Date(lastDate) < now);
   const corrected = d.corrected === true;
   const kind = noticeType(row, d);

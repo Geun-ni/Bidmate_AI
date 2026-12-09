@@ -10,7 +10,8 @@ const SRM_URL = "https://srm.kepco.net";
  * 서버가 아직 파일 받기를 지원하지 않으면(404) 그 줄에 안내와 SRM 바로가기를 보여 준다.
  */
 export default function Attachments({ notice }) {
-  const missing = Object.entries(notice.documents).filter(([, d]) => d.status !== "OK");
+  // 못 받은 파일(RETRY)은 위 파일 줄에 이미 보이므로 여기서는 파일 자체가 없는 경우만
+  const missing = Object.entries(notice.documents).filter(([, d]) => d.status === "PENDING" || d.status === "MISSING");
   const [state, setState] = useState({}); // 첨부 id → { busy, error }
 
   const download = async (f) => {
@@ -40,7 +41,7 @@ export default function Attachments({ notice }) {
                 <span className="att-name">{f.name}</span>
               )}
               <span className="xsmall muted">
-                {f.ok ? `${f.ext?.toUpperCase() ?? ""} · ${f.size} · 출처: ${f.origin}` : `수집 실패 · 출처: ${f.origin}`}
+                {f.ok ? `${f.ext?.toUpperCase() ?? ""} · ${f.size} · 출처: ${f.origin}` : `아직 받지 못함 (SRM에 파일이 열리면 자동으로 다시 받습니다) · 출처: ${f.origin}`}
               </span>
               {state[f.id]?.error && <span className="xsmall att-error" role="status">{state[f.id].error}</span>}
             </div>
