@@ -49,6 +49,7 @@ def _kind(kind):
 # 기준 시각 :now 는 한국 시간 'YYYY-MM-DD HH:MM:SS' (자동 초안은 실행 시작 시각을 넘긴다)
 KST = timezone(timedelta(hours=9))
 _OPEN = "(n.attend_req_close_at IS NULL OR n.attend_req_close_at >= :now)"
+_NOT_PQ = "instr(coalesce(n.title, ''), 'PQ') = 0"  # PQ 공고는 배점·서류 요약을 안 해서 검토·AI 초안 대상이 아니다
 TARGETS = {
     "documents": f"""SELECT n.notice_no FROM bid_notice n JOIN notice_analysis_cache c ON c.notice_no = n.notice_no
                     WHERE c.analysis_status = 'DONE'
@@ -56,11 +57,11 @@ TARGETS = {
                       -- 원문을 아직 못 받은 공고(SRM 수집 전·첨부 없음)는 빼고, 받아서 읽었는데도 규칙이 못 채운 것만
                       AND EXISTS (SELECT 1 FROM bid_attachment a JOIN bid_document_content d ON d.attachment_id = a.id
                                   WHERE a.notice_no = n.notice_no AND d.read_status = 'SUCCESS')
-                      AND {_OPEN}""",
+                      AND {_OPEN} AND {_NOT_PQ}""",
     "rules": f"""SELECT n.notice_no FROM bid_notice n
                 WHERE EXISTS (SELECT 1 FROM bid_attachment a WHERE a.notice_no = n.notice_no AND a.doc_kind = 'CRITERIA')
                   AND NOT EXISTS (SELECT 1 FROM evaluation_rule e WHERE e.notice_no = n.notice_no)
-                  AND {_OPEN}""",
+                  AND {_OPEN} AND {_NOT_PQ}""",
 }
 LIVE_COUNT = {"documents": "SELECT count(*) FROM required_document_item WHERE notice_no=?",
               "rules": "SELECT count(*) FROM evaluation_rule WHERE notice_no=?"}
@@ -78,7 +79,8 @@ def list_reviews(db, user, kind, now=None):
     kind = _kind(kind)
     now = now or datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S")
     nos = {r[0] for r in db.execute(TARGETS[kind], {"now": now})}
-    nos |= {r[0] for r in db.execute("SELECT notice_no FROM admin_review WHERE kind=?", (kind,))}
+    nos |= {r[0] for r in db.execute(f"SELECT r.notice_no FROM admin_review r JOIN bid_notice n USING(notice_no) "
+                                     f"WHERE r.kind=? AND {_NOT_PQ}", (kind,))}
     out = []
     for no in sorted(nos):
         n = db.execute("SELECT title, attend_req_close_at FROM bid_notice WHERE notice_no=?", (no,)).fetchone()

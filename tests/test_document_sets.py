@@ -100,6 +100,26 @@ class DocumentSetsTest(unittest.TestCase):
         self.assertIsNone(self.notice("G2", "Service", ["일반소방공사감리업(기계)"])["type"])
         self.assertIsNone(self.notice("G3", "Service", ["전문소방시설설계업"])["type"])
 
+    def test_vlf_and_optical_diagnosis_by_title(self):
+        eng = ["엔지니어링사업(전기설비)", "기술사사무소(전기전자응용)"]
+        r = self.notice("V1", "Service", eng, title="경주 화랑로 지중화공사 VLF 진단용역")
+        self.assertEqual((r["mode"], r["type"]["name"], r["type"]["basis"]), ("LIST", "VLF진단", "공고명"))
+        self.assertEqual(len(r["items"]), 22)
+        self.assertIn("엔지니어링사업자 또는 기술사사무소 신고증", self.names(r))  # 오타(기술삿) 고침
+        self.assertEqual(self.notice("V2", "Service", eng, title="26년도 부안지사 VLF진단 단가용역")["type"]["name"],
+                         "VLF진단")
+        r = self.notice("O1", "Service", eng, title="2027년 영월지사 광학진단용역")
+        self.assertEqual((r["type"]["name"], len(r["items"])), ("광학진단", 17))
+        self.assertEqual(self.notice("O2", "Service", eng, title="2026년 군산지사 배전설비 광학카메라 진단용역")
+                         ["type"]["name"], "광학진단")
+        item = next(i for i in r["items"] if i["name"] == "중·소기업 확인서(필요시)")
+        self.assertEqual(item["condition"], "필요시")
+        # 감리용역은 제목에 VLF 진단이 있어도 이 목록이 아니다
+        r = self.notice("S1", "Service", ["감리업(전력전문감리)"],
+                        title="VLF 진단 불량 지중케이블 교체 및 직매해소 감리용역(강서양천지사)")
+        self.assertEqual(r["type"]["name"], "배전감리")
+        self.assertIsNone(self.notice("S2", "Service", [], title="VLF진단 불량케이블 교체공사 감리")["type"])
+
     def test_supervision_split_by_title(self):
         illegal = "불법하도급 방지 협약서(입찰공고내 붙임파일 양식 참조)"
         both = ["감리업(전력종합감리)", "감리업(전력전문감리)"]

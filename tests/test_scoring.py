@@ -129,9 +129,15 @@ class PqScoringTest(unittest.TestCase):
         db.close()
         cls.db = notices_api.connect(path)
 
+        # 화면에서는 PQ 배점을 숨기지만(test_pq) 세부 표 추출·환산 계산은 나중 PQ 요약용으로 계속 검사한다
+        from unittest import mock
+        cls.no_pq = mock.patch.object(notices_api, "is_pq", return_value=False)
+        cls.no_pq.start()
+
     @classmethod
     def tearDownClass(cls):
         import shutil
+        cls.no_pq.stop()
         cls.db.close()
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
