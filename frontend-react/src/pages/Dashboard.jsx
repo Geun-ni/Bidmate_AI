@@ -708,17 +708,22 @@ function FilterPanel({ filters, update, onClose, personal, signedIn, dated }) {
 
 /**
  * 베타 설문 안내 띠 (추천 공고 화면 맨 위). 닫기 버튼 없이 늘 보인다.
- * 설문을 제출한 브라우저에서만 보이지 않는다.
+ * 제출 여부는 브라우저마다 따로 저장된다(계정 단위가 아님). 한 계정을 여러 명이 쓰기도 해서
+ * 제출한 뒤에도 숨기지 않고 "추가로 제출하기"로 바꿔 보여 준다.
  */
 function SurveyBanner() {
-  if (surveyDone()) return null;
+  const done = surveyDone();
   return (
     <div className="survey-banner" role="region" aria-label="베타 설문 안내">
       <span className="survey-banner-icon" aria-hidden="true">🧪</span>
       <p>
-        <strong>베타테스트 중입니다.</strong> 써 보신 소감을 알려 주시면 정식 서비스에 반영할게요.
+        {done ? (
+          <><strong>설문에 참여해 주셔서 고맙습니다.</strong> 같은 계정을 쓰는 다른 분도 각자 의견을 보낼 수 있어요.</>
+        ) : (
+          <><strong>베타테스트 중입니다.</strong> 써 보신 소감을 알려 주시면 정식 서비스에 반영할게요.</>
+        )}
       </p>
-      <Link to="/feedback" className="btn btn-sm btn-primary">설문 참여 (약 3분)</Link>
+      <Link to="/feedback" className={`btn btn-sm${done ? "" : " btn-primary"}`}>{done ? "추가로 제출하기" : "설문 참여 (약 3분)"}</Link>
     </div>
   );
 }

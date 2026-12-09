@@ -65,9 +65,10 @@ export default function Survey() {
         <div className="card card-pad fb-done">
           <p className="fb-done-title">설문에 참여해 주셔서 고맙습니다!</p>
           <p className="small muted">보내 주신 의견은 정식 서비스 준비에 반영하겠습니다. 사용하다 불편한 점이 생기면 언제든 「의견 보내기」로 알려 주세요.</p>
+          <p className="small muted">같은 계정을 여러 분이 함께 쓰신다면, 다른 분도 각자 추가로 제출해 주세요.</p>
           <div className="form-actions" style={{ justifyContent: "center" }}>
             <Link to="/" className="btn btn-primary">추천 공고로 돌아가기</Link>
-            <button type="button" className="btn btn-ghost" onClick={() => setState({ busy: false, done: false, error: "" })}>다시 작성하기</button>
+            <button type="button" className="btn btn-ghost" onClick={() => setState({ busy: false, done: false, error: "" })}>추가로 제출하기</button>
           </div>
         </div>
       </div>
