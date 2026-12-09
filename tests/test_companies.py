@@ -206,6 +206,8 @@ class CompanyTest(unittest.TestCase):
         self.assertEqual(name(companies_api.match_region(self.db, "충청북도", "충주시")), "충주시")
         self.assertEqual(name(companies_api.match_region(self.db, "광주광역시", "광산구")), "광산구")  # 전남광주
         self.assertEqual(companies_api.match_region(self.db, "광주광역시", "광산구")[0], "I")
+        self.assertEqual(name(companies_api.match_region(self.db, "전남광주통합특별시", "나주시")), "나주시")  # 2026 통합 시도명
+        self.assertEqual(name(companies_api.match_region(self.db, "전남광주통합특별시", "광산구")), "광산구")
         self.assertEqual(name(companies_api.match_region(self.db, "전북특별자치도", "전주시 덕진구")), "전주시 덕진구")
         self.assertEqual(name(companies_api.match_region(self.db, "세종특별자치시", "")), "세종시")
         self.assertEqual(name(companies_api.match_region(self.db, "경기도", "화성시 동탄구")), "화성시")  # SRM 에 구 없음
