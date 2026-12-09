@@ -11,7 +11,7 @@
 import argparse
 import json
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from backend.db.init_db import DEFAULT_DB_PATH, init_db
@@ -45,13 +45,22 @@ def _kind(kind):
 
 
 # ------------------------------------------------------------------ 대상
+# 참가신청 마감이 지난 공고는 새로 검토할 필요가 없어 뺀다 (이미 검토를 시작한 공고는 list_reviews 에서 계속 보임).
+# 기준 시각 :now 는 한국 시간 'YYYY-MM-DD HH:MM:SS' (자동 초안은 실행 시작 시각을 넘긴다)
+KST = timezone(timedelta(hours=9))
+_OPEN = "(n.attend_req_close_at IS NULL OR n.attend_req_close_at >= :now)"
 TARGETS = {
-    "documents": """SELECT n.notice_no FROM bid_notice n JOIN notice_analysis_cache c ON c.notice_no = n.notice_no
+    "documents": f"""SELECT n.notice_no FROM bid_notice n JOIN notice_analysis_cache c ON c.notice_no = n.notice_no
                     WHERE c.analysis_status = 'DONE'
-                      AND NOT EXISTS (SELECT 1 FROM required_document_item i WHERE i.notice_no = n.notice_no)""",
-    "rules": """SELECT n.notice_no FROM bid_notice n
+                      AND NOT EXISTS (SELECT 1 FROM required_document_item i WHERE i.notice_no = n.notice_no)
+                      -- 원문을 아직 못 받은 공고(SRM 수집 전·첨부 없음)는 빼고, 받아서 읽었는데도 규칙이 못 채운 것만
+                      AND EXISTS (SELECT 1 FROM bid_attachment a JOIN bid_document_content d ON d.attachment_id = a.id
+                                  WHERE a.notice_no = n.notice_no AND d.read_status = 'SUCCESS')
+                      AND {_OPEN}""",
+    "rules": f"""SELECT n.notice_no FROM bid_notice n
                 WHERE EXISTS (SELECT 1 FROM bid_attachment a WHERE a.notice_no = n.notice_no AND a.doc_kind = 'CRITERIA')
-                  AND NOT EXISTS (SELECT 1 FROM evaluation_rule e WHERE e.notice_no = n.notice_no)""",
+                  AND NOT EXISTS (SELECT 1 FROM evaluation_rule e WHERE e.notice_no = n.notice_no)
+                  AND {_OPEN}""",
 }
 LIVE_COUNT = {"documents": "SELECT count(*) FROM required_document_item WHERE notice_no=?",
               "rules": "SELECT count(*) FROM evaluation_rule WHERE notice_no=?"}
@@ -62,11 +71,13 @@ def _state(row):
     return row["status"] if row else "TODO"
 
 
-def list_reviews(db, user, kind):
-    """GET /api/admin/reviews?kind= — 검토 대상 공고 (규칙 실패 공고 + 이미 검토를 시작한 공고)"""
+def list_reviews(db, user, kind, now=None):
+    """GET /api/admin/reviews?kind= — 검토 대상 공고 (규칙 실패 공고 + 이미 검토를 시작한 공고).
+    now: 마감 판단 기준 시각 (한국 시간 문자열, 없으면 지금)"""
     _require_admin(user)
     kind = _kind(kind)
-    nos = {r[0] for r in db.execute(TARGETS[kind])}
+    now = now or datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S")
+    nos = {r[0] for r in db.execute(TARGETS[kind], {"now": now})}
     nos |= {r[0] for r in db.execute("SELECT notice_no FROM admin_review WHERE kind=?", (kind,))}
     out = []
     for no in sorted(nos):

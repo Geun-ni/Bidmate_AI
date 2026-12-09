@@ -183,7 +183,7 @@ CREATE TABLE IF NOT EXISTS notice_briefing (
     briefing    TEXT,                                -- JSON {checks, document_ids, sources}
     updated_at  TEXT NOT NULL
 );
--- 브리핑 LLM 하루 시도 횟수 (챗봇 qna_llm_daily 와 따로). 한도: .env BRIEFING_DAILY_LLM_LIMIT (기본 10)
+-- 브리핑 LLM 하루 시도 횟수 (챗봇 qna_llm_daily 와 따로). #115 로 하루 한도를 없애 지금은 안 쓴다 (예전 기록 보존)
 CREATE TABLE IF NOT EXISTS briefing_llm_daily (
     day       TEXT PRIMARY KEY,                      -- 한국 날짜 YYYY-MM-DD
     attempts  INTEGER NOT NULL

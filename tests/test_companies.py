@@ -85,6 +85,22 @@ class CompanyTest(unittest.TestCase):
         c = companies_api.create_company(self.db, self.body, self.user)
         admin = {**self.other, "is_admin": True}
         self.assertIsNotNone(companies_api.get_company(self.db, c["company_id"], admin))
+        self.assertEqual(companies_api.list_companies(self.db, admin)["companies"], [])  # 목록에는 소속 업체만
+
+    def test_admin_company_list(self):
+        c = companies_api.create_company(self.db, self.body, self.user)
+        admin = {**self.other, "is_admin": True}
+        with self.assertRaises(PermissionError):
+            companies_api.admin_companies(self.db, self.user)
+        got = companies_api.admin_companies(self.db, admin, limit=200)
+        row = next(r for r in got["companies"] if r["company_id"] == c["company_id"])
+        self.assertEqual((row["owner_email"], row["member_count"], row["pending_count"]), (self.user["email"], 1, 0))
+        self.assertTrue(row["area_limit_name"] and row["region_name"])
+        found = companies_api.admin_companies(self.db, admin, q="123-45-67890")  # 사업자번호 검색 (하이픈 무시)
+        self.assertEqual([r["company_id"] for r in found["companies"]], [c["company_id"]])
+        self.assertEqual(found["total"], 1)
+        with self.assertRaises(ValueError):
+            companies_api.admin_companies(self.db, admin, limit=500)
 
 
     def test_join_requires_owner_approval(self):
@@ -206,6 +222,8 @@ class CompanyTest(unittest.TestCase):
         self.assertEqual(name(companies_api.match_region(self.db, "충청북도", "충주시")), "충주시")
         self.assertEqual(name(companies_api.match_region(self.db, "광주광역시", "광산구")), "광산구")  # 전남광주
         self.assertEqual(companies_api.match_region(self.db, "광주광역시", "광산구")[0], "I")
+        self.assertEqual(name(companies_api.match_region(self.db, "전남광주통합특별시", "나주시")), "나주시")  # 2026 통합 시도명
+        self.assertEqual(name(companies_api.match_region(self.db, "전남광주통합특별시", "광산구")), "광산구")
         self.assertEqual(name(companies_api.match_region(self.db, "전북특별자치도", "전주시 덕진구")), "전주시 덕진구")
         self.assertEqual(name(companies_api.match_region(self.db, "세종특별자치시", "")), "세종시")
         self.assertEqual(name(companies_api.match_region(self.db, "경기도", "화성시 동탄구")), "화성시")  # SRM 에 구 없음

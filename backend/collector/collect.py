@@ -25,11 +25,12 @@ import argparse
 import hashlib
 import json
 import re
+import sqlite3
 import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from backend.collector import clients
+from backend.collector import analyze_documents, clients
 from backend.collector.doc_reader import PARSER_VERSION, document_problem, detect_ext, read_document
 from backend.db.extract_evaluation_rules import refresh_notice as refresh_evaluation_rules, top_tables
 from backend.schedule import refresh as refresh_schedule
@@ -451,7 +452,22 @@ def process_notice(db, srm, row):
         except Exception as exc:
             db.rollback()
             print(f"    배점·일정 갱신 실패: {type(exc).__name__}: {exc}"[:300])
+        analyze_now(db, notice_no)
     return found
+
+
+def analyze_now(db, notice_no):
+    """받은 공고의 제출서류 규칙 분석을 바로 돌린다 (DB 원문만 읽음, SRM 요청 없음).
+    실행 끝의 analyze_documents 까지 기다리지 않게. 실패해도 수집은 계속하고, 실행 끝 일괄 분석이 다시 잡는다"""
+    factory, db.row_factory = db.row_factory, sqlite3.Row  # analyze_documents 는 이름으로 열을 읽는다
+    try:
+        result = analyze_documents.analyze_notice(db, notice_no)
+        print(f"    제출서류 {result['status']} {result.get('mode', '')} {result.get('saved', '')}".rstrip())
+    except Exception as exc:
+        db.rollback()
+        print(f"    제출서류 분석 실패: {type(exc).__name__}: {exc}"[:300])
+    finally:
+        db.row_factory = factory
 
 
 # ---------------------------------------------------------------- 실행 모드
@@ -544,7 +560,10 @@ def detail_targets(db, args):
             targets.append(row)
     # 정정·첨부변경 → 마감 임박 순 (DB 정렬 그대로). 신규를 앞에 두면 하루 한도(--limit)에서
     # 새 공고가 매일 먼저 차지해 밀린 공고가 마감될 때까지 못 받는다 (2026-12-03: 밀린 75건 대신 신규 10건)
-    targets.sort(key=lambda r: not is_flagged(db, r["no"]))
+    # 받으려다 못 끝낸 공고(첨부가 HTML 로 오는 등)는 한 번도 안 받은 공고 뒤로, 그중 오래전에 시도한 것부터.
+    # 앞에 두면 매 실행 같은 공고만 다시 시도하느라 밀린 공고를 못 받는다 (2026-12-09 #125: 실패 13건이 매번 앞자리)
+    tried = dict(db.execute("SELECT notice_no, last_collected_at FROM bid_notice WHERE last_collected_at IS NOT NULL"))
+    targets.sort(key=lambda r: (not is_flagged(db, r["no"]), r["no"] in tried, tried.get(r["no"], "")))
     return targets
 
 

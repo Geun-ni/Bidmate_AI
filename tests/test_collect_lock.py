@@ -82,6 +82,13 @@ class CollectLockTest(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT count(*) FROM bid_restriction_category WHERE notice_no='E1'")
                          .fetchone()[0], len(collect.CATEGORIES))
 
+    def test_documents_analyzed_right_after_notice(self):
+        """제출서류 분석을 실행 끝까지 기다리지 않고 공고 1건 받자마자 돌린다"""
+        collect.process_notice(self.db, FakeSrm(self.path), {"no": "E1", "noticeDate": "20261201"})
+        status = self.db.execute("SELECT analysis_status FROM notice_analysis_cache WHERE notice_no='E1'").fetchone()
+        self.assertEqual(status[0], "DONE")
+        self.assertIsNone(self.db.row_factory)  # 수집기 연결 설정은 원래대로
+
 
 if __name__ == "__main__":
     unittest.main()
