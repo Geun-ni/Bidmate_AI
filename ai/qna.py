@@ -47,7 +47,20 @@ AMOUNTS = (
     (re.compile(r"기초\s*(?:금액|가격)"), "estimated_price_basic_amount", "기초금액"),
 )
 DOC_QUESTION = re.compile(r"서류|증명|특허|재제출|기제출|이미\s*(?:낸|제출)|다시\s*내|또\s*내|가점|감점|확인서|보고서|등록증|자격증|허가증|신청서|등본|등록원부|증서|계약서")
-RULE_QUESTION = re.compile(r"산식|배점|점수|평점|소수점|반올림|숙지도")
+DOC_LIST = re.compile(r"(?:제출|필요(?:한)?|기본|증빙|전체|어떤|무슨|준비할)\s*서류|서류\s*(?:목록|리스트|뭐)")
+DOC_STAGES = (
+    ("BASIC", "기본서류", re.compile(r"기본\s*(?:제출\s*)?서류|입찰\s*참가\s*신청")),
+    ("ELIGIBILITY", "참가자격 증명", re.compile(r"참가\s*자격\s*(?:증명|증빙|서류|제출\s*서류)")),
+    ("QUALIFICATION", "적격심사", re.compile(r"적격\s*심사(?!\s*공고)")),
+    ("SUPERVISOR", "감독부서 제출", re.compile(r"감독\s*부서")),
+)
+REQUIREMENT_LABELS = {"REQUIRED": "필수 제출", "CONDITIONAL": "조건부 제출", "OPTIONAL": "선택 제출"}
+RULE_QUESTION = re.compile(r"산식|공식|배점|점수|평점|소수점|반올림|절사|올림|버림|숙지도")
+ROUNDING_LABELS = {"ROUND": "반올림", "FLOOR": "절사", "CEIL": "올림"}
+GENERIC_RULE_LOOKUP = re.compile(
+    r"(?:이\s*공고(?:의)?\s*)?(?:적격\s*심사\s*)?(?:평가\s*)?(?:산식|공식|반올림)"
+    r"(?:\s*(?:기준|규칙|은|는))?(?:\s*(?:알려|보여)\s*(?:줘|주세요))?[.?!\s]*"
+)
 COMPANY_QUESTION = re.compile(r"우리\s*(?:업체|회사)|저희\s*(?:업체|회사)|참가\s*가능|참가할\s*수")
 CONDITIONS = (
     ("license", "면허", "license_auto_eval_type", re.compile(r"면허(?!증)")),
@@ -56,6 +69,7 @@ CONDITIONS = (
     ("license_main", "주력분야", "license_main_auto_eval_type", re.compile(r"주력\s*분야")),
 )
 ALL_CONDITIONS = re.compile(r"(?:투찰|입찰)\s*제한|자동\s*심사\s*조건")
+PARTICIPATION_QUESTION = re.compile(r"(?:입찰\s*)?(?:참가|참여)\s*(?:자격|요건)|추가\s*참가\s*조건")
 RESUBMIT = re.compile(r"재\s*제출|기\s*제출|(?:이미|전에|이전[에의])\s*(?:낸|제출)|다시\s*내|또\s*내")
 SUBSTITUTE = re.compile(r"대신|대체|갈음|택\s*1")
 INTERPRET = re.compile(r"왜|이유|비교|차이|해석|경우|해당|인정|충족|어떻게|설명|대상인지|(?:있으|되|라)면|없어도|있어도")
@@ -113,8 +127,10 @@ def original_request(question):
 def direct_answer(db, question, no, notice):
     if DOC_QUESTION.search(question):
         return None
-    fields = condition_fields(question)
-    if fields and not (INTERPRET.search(question) or RULE_QUESTION.search(question)
+    wants_participation = bool(PARTICIPATION_QUESTION.search(question))
+    fields = CONDITIONS if wants_participation else condition_fields(question)
+    interpretation = INTERPRET.search(question.replace("설명", "") if wants_participation else question)
+    if fields and not (interpretation or RULE_QUESTION.search(question) or original_request(question)
                        or re.search(r"추천|대체|대신|가능|마감|일정|금액", question)):
         snap = db.execute("""SELECT license_auto_eval_type,qualified_auto_eval_type,
             region_limit_auto_eval_type,license_main_auto_eval_type
@@ -127,8 +143,13 @@ def direct_answer(db, question, no, notice):
             mode = str(snap[field] or "").upper() if snap and len(names) > 1 else ""
             suffix = {"AND": " (모두 충족)", "OR": " (하나 이상 충족)"}.get(mode, "")
             lines.append(f"• {label}: {', '.join(names) + suffix if names else data['status']}")
-        return response("수집된 투찰제한 조건입니다.\n" + "\n".join(lines),
-                        [source(no, "공고 상세 · 투찰제한 조건", "bid_restriction", excerpt="\n".join(lines))])
+        refs = [source(no, "공고 상세 · 투찰제한 조건", "bid_restriction", excerpt="\n".join(lines))]
+        if not wants_participation:
+            return response("수집된 투찰제한 조건입니다.\n" + "\n".join(lines), refs)
+        return participation_answer(no, notice, lines, refs)
+    stored_rule = stored_evaluation_answer(db, question, no)
+    if stored_rule:
+        return stored_rule
     if re.search(r"얼마|금액|가격|몇\s*원", question) and not re.search(r"산식|계산|차이|비교|점수", question):
         fields = [(field, label) for pattern, field, label in AMOUNTS if pattern.search(question)]
         if fields:
@@ -160,6 +181,70 @@ def direct_answer(db, question, no, notice):
     return None
 
 
+def participation_answer(no, notice, restrictions, refs):
+    part = notice["participation"]
+    lines = ["SRM 투찰제한 조건", *restrictions, "", "공고문 추가 참가 조건"]
+    if part["status"] != "추출됨":
+        lines.append("공고문에서 참가자격 조항을 확인하지 못했습니다. 공고 상세에서 원문을 확인해 주세요.")
+        return response("\n".join(lines), refs)
+
+    clauses = [(part["heading"], part["intro"])] if part["intro"] else []
+    clauses.extend((item["source"], f"{item['label']}. {item['text']}") for item in part["items"] if item["text"])
+    if not clauses:
+        lines.append("참가자격 조항의 본문을 확인하지 못했습니다. 공고 상세에서 원문을 확인해 주세요.")
+    for label, quote in clauses:
+        lines.append(quote)
+        refs.append(source(no, f"{part['filename']} · {label}", "document",
+                           attachment_id=part["attachment_id"], excerpt=quote))
+    return response("\n".join(lines), refs)
+
+
+def evaluation_rows(db, no, pass_only=False):
+    return db.execute("""SELECT e.item_name,e.category,e.max_score,e.formula,e.parameters,
+        e.rounding_digits,e.rounding_mode,e.verification_status,e.source_location,e.source_quote,a.filename
+        FROM evaluation_rule e LEFT JOIN bid_attachment a
+        ON a.id=e.attachment_id AND a.notice_no=e.notice_no
+        WHERE e.notice_no=? AND (e.source_sha256 IS NULL OR e.source_sha256=a.sha256)
+          AND (?=0 OR e.category='PASS_SCORE') ORDER BY e.position""", (no, pass_only))
+
+
+def evaluation_source(no, row):
+    return source(no, f"{row['filename'] or '평가기준'} · {row['source_location'] or row['item_name']}",
+                  "evaluation_rule", excerpt=row["source_quote"])
+
+
+def stored_evaluation_answer(db, question, no):
+    formula_requested = re.search(r"산식|공식", question)
+    rounding_requested = re.search(r"반올림|소수점|절사|올림|버림", question)
+    if (not (formula_requested or rounding_requested) or original_request(question)
+            or re.search(r"왜|이유|비교|차이|경우|구간|계산\s*(?:해|해주)|얼마|몇\s*점", question)):
+        return None
+    compact_question = compact(question)
+    subjects = [compact(term) for term in RULE_SUBJECTS.findall(question)]
+    rows = [row for row in evaluation_rows(db, no) if row["category"] != "PASS_SCORE"
+            and (row["formula"] or row["rounding_mode"])]
+    if subjects:
+        rows = [row for row in rows if all(term in compact(row["item_name"]) for term in subjects)]
+    else:
+        matches = [row for row in rows if compact(row["item_name"]) in compact_question]
+        if matches or not GENERIC_RULE_LOOKUP.fullmatch(question):
+            rows = matches
+    if len(rows) != 1 or rows[0]["verification_status"] != "VERIFIED":
+        return None
+    row = rows[0]
+    mode = ROUNDING_LABELS.get(row["rounding_mode"])
+    digits = row["rounding_digits"]
+    rounding = f"소수점 {digits}자리까지 {mode}" if mode and type(digits) is int and digits >= 0 else None
+    if not ((formula_requested and row["formula"]) or (rounding_requested and rounding)):
+        return None
+    lines = [f"{row['item_name']} 평가 기준"]
+    if formula_requested:
+        lines.append(f"산식: {row['formula'] or '저장된 값 확인 필요'}")
+    if rounding_requested:
+        lines.append(f"반올림·절사 규칙: {rounding or '저장된 값 확인 필요'}")
+    return response("\n".join(lines), [evaluation_source(no, row)])
+
+
 def matching_rows(rows, terms, required, limit):
     matches = []
     for row in rows:
@@ -177,11 +262,11 @@ def document_rows(db, no):
     quote = "i.source_quote" if "source_quote" in columns else "NULL"
     freshness = ("AND (i.source_sha256 IS NULL OR i.source_sha256=a.sha256)"
                  if "source_sha256" in columns else "")
-    return db.execute(f"""SELECT i.id,i.updated_by,i.name,i.requirement_type,i.condition_note,i.validity_note,
+    return db.execute(f"""SELECT i.id,i.stage,i.updated_by,i.name,i.requirement_type,i.condition_note,i.validity_note,
             i.alternative_group,i.verification_status,i.source_location,{quote} AS source_quote,a.filename
             FROM required_document_item i LEFT JOIN bid_attachment a
             ON a.id=i.source_attachment_id AND a.notice_no=i.notice_no
-            WHERE i.notice_no=? AND i.stage='QUALIFICATION' {freshness} ORDER BY i.position""", (no,)).fetchall()
+            WHERE i.notice_no=? {freshness} ORDER BY i.stage,i.position""", (no,)).fetchall()
 
 
 def document_source(no, row):
@@ -213,7 +298,7 @@ def verified_document_answer(no, question, rows):
     if (row["verification_status"] != "VERIFIED" or row["alternative_group"]
             or (kind == "CONDITIONAL" and not row["condition_note"])):
         return None
-    label = {"REQUIRED": "필수 제출", "CONDITIONAL": "조건부 제출", "OPTIONAL": "선택 제출"}.get(kind)
+    label = REQUIREMENT_LABELS.get(kind)
     if not label:
         return None
     lines = [f"{row['name']}: {label}"]
@@ -225,6 +310,51 @@ def verified_document_answer(no, question, rows):
     return with_ids(response("\n".join(lines), [document_source(no, row)]))
 
 
+def document_list_request(question):
+    return bool(DOC_LIST.search(question) and not (
+        named_documents(question) or RESUBMIT.search(question) or SUBSTITUTE.search(question)
+        or re.search(r"언제|기한|마감|유효기간|제출처|왜|경우|담당", question)))
+
+
+def requested_document_rows(question, rows):
+    stages = {stage for stage, _, pattern in DOC_STAGES if pattern.search(question)}
+    if not stages or SUBSTITUTE.search(question) or RESUBMIT.search(question):
+        return rows
+    return [row for row in rows if row["stage"] in stages]
+
+
+def document_list_answer(no, rows):
+    lines = [f"저장된 제출서류 목록입니다. (총 {len(rows)}개)"]
+    if any(row["alternative_group"] for row in rows):
+        lines.append("같은 단계의 같은 택1 묶음에서는 하나를 선택합니다.")
+    refs = []
+    for stage, label, _ in DOC_STAGES:
+        group_numbers = {}
+        section = []
+        for row in rows:
+            if row["stage"] != stage:
+                continue
+            status = REQUIREMENT_LABELS.get(row["requirement_type"], "제출 구분 확인 필요")
+            group = row["alternative_group"]
+            if group:
+                number = group_numbers.setdefault(group, len(group_numbers) + 1)
+                status = f"택1 묶음 {number} · {status}"
+            details = [status]
+            if row["condition_note"]:
+                details.append(f"조건: {row['condition_note']}")
+            if row["validity_note"]:
+                details.append(f"유효기간: {row['validity_note']}")
+            if row["verification_status"] != "VERIFIED":
+                details.append("검수 전 · 원문 대조 필요")
+            elif row["updated_by"] != "USER":
+                details.append("자동 목록 · 원문 대조 필요")
+            section.append(f"• {row['name']} ({' / '.join(details)})")
+            refs.append(document_source(no, row))
+        if section:
+            lines.extend(["", label, *section])
+    return with_ids(response("\n".join(lines), refs))
+
+
 def structured_evidence(db, no, question, notice, terms, documents):
     evidence = []
     if DOC_QUESTION.search(question):
@@ -233,17 +363,11 @@ def structured_evidence(db, no, question, notice, terms, documents):
             evidence.append((document_source(no, row), row))
     if RULE_QUESTION.search(question):
         pass_only = bool(re.search(r"통과|커트|기준\s*점수", question))
-        rows = db.execute("""SELECT e.item_name,e.category,e.max_score,e.formula,e.parameters,
-            e.rounding_digits,e.rounding_mode,e.verification_status,e.source_location,e.source_quote,a.filename
-            FROM evaluation_rule e LEFT JOIN bid_attachment a
-            ON a.id=e.attachment_id AND a.notice_no=e.notice_no
-            WHERE e.notice_no=? AND (e.source_sha256 IS NULL OR e.source_sha256=a.sha256)
-              AND (?=0 OR e.category='PASS_SCORE') ORDER BY e.position""", (no, pass_only))
+        rows = evaluation_rows(db, no, pass_only)
         for row in matching_rows(rows, terms, pass_only or bool(re.search(r"배점|산식", question)), 4):
             if row["parameters"] and len(row["parameters"]) > 650:
                 row["parameters"] = None  # 큰 구간표는 원문 검색 근거로 전달한다.
-            evidence.append((source(no, f"{row['filename'] or '평가기준'} · {row['source_location'] or row['item_name']}",
-                                    "evaluation_rule"), row))
+            evidence.append((evaluation_source(no, row), row))
     fields = condition_fields(question)
     if fields:
         snap = db.execute("""SELECT license_auto_eval_type,qualified_auto_eval_type,
@@ -430,11 +554,17 @@ def answer(db, body, user=None, *, caller=call_openai):
     topic = bool(DOC_QUESTION.search(context) or RULE_QUESTION.search(context) or condition_fields(context))
     if not topic and not wants_original:
         return {"delegate": "local"}
-    documents = document_rows(db, no) if DOC_QUESTION.search(context) else []
+    documents = requested_document_rows(context, document_rows(db, no)) if DOC_QUESTION.search(context) else []
+    wants_document_list = not wants_original and document_list_request(question)
     if not wants_original:
         verified = verified_document_answer(no, question, documents)
         if verified:
             return verified
+        if wants_document_list and documents:
+            return document_list_answer(no, documents)
+    if wants_document_list and notice["required_documents"]["under_review"]:
+        return response("저장된 제출서류 목록은 관리자 검토 중입니다. 필요서류 탭에서 진행 상태를 확인해 주세요.",
+                        [source(no, "공고 상세 · 필요서류", "required_document_item")])
     evidence = []
     try:
         for row in rag_index.search(db, no, terms):
@@ -459,6 +589,8 @@ def answer(db, body, user=None, *, caller=call_openai):
         return response("해당 원문을 찾지 못했습니다. 찾을 서류명이나 조항을 알려주세요.",
                         [source(no, "공고 상세", "notice")])
     evidence.extend(checked)
+    if wants_document_list and evidence:
+        return excerpts(evidence, "저장된 제출서류 목록을 확인하지 못해 관련 원문을 표시합니다.")
     relevant = interpretation_evidence(question, context, evidence)
     if relevant:
         return document_answer(db, user, no, context, relevant, caller)
