@@ -1,9 +1,9 @@
 """규칙으로 못 만든 제출서류·배점 → AI 초안 함수 호출 → 관리자 검토 임시 저장(DRAFT, 출처 LLM).
 
-매일 수집 끝에 한 번 돈다 (deploy/bidmate-daily.service).
+수집 실행이 끝날 때마다 돈다 (서버 수집 반복 /root/collect_loop.sh, deploy/bidmate-daily.service).
 - 대상: 관리자 검토에서 아직 손대지 않은(TODO) 공고, 마감 안 지난 것만, 마감 빠른 순.
 - 본문이 안 읽힌 공고는 건너뛴다 (LLM 을 불러도 실패만 하고 그날 한도를 써 버림).
-- 하루 몇 건 돌릴지는 AI 함수가 정한다 (안 돌리면 None). 실패·None 은 다음 날 다시 대상.
+- 대상마다 AI 를 한 번씩 부른다 (#121 로 실행당 1건 제한 없앰). 실패하면 다음 실행에서 다시 대상.
 - 실제 표(required_document_item·evaluation_rule)에는 안 넣는다. 관리자가 반영해야 사용자에게 보인다.
 
     python -m backend.llm_drafts
