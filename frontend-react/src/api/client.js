@@ -1,0 +1,258 @@
+import { toNotice } from "../lib/adapt.js";
+
+/**
+ * 백엔드 API (backend/server.py) 호출.
+ * 같은 주소(/api)로 부른다: 배포에서는 nginx가, 개발에서는 vite 프록시(vite.config.js)가 백엔드로 넘긴다.
+ * 로그인은 백엔드가 주는 HttpOnly 세션 쿠키라서 화면에서는 따로 저장하지 않는다.
+ */
+export class ApiError extends Error {
+  /** data: 서버가 보낸 본문 (예: 409 이미 등록된 업체 → data.company) */
+  constructor(status, message, data = null) {
+    super(message);
+    this.status = status;
+    this.data = data;
+  }
+}
+
+/** 서버가 '로그인 필요'(401)로 답하면 이 이벤트를 보낸다. AppState가 받아 로그아웃 상태로 바꾸고 로그인 화면으로 보낸다.
+ *  로그인·회원가입·내 정보(/api/auth/*)는 401이 정상 응답(비밀번호 틀림 등)이라 빼고 알린다. */
+export const UNAUTHORIZED_EVENT = "bidmate:unauthorized";
+function notifyUnauthorized(status, path) {
+  if (status === 401 && !path.startsWith("/api/auth/")) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+}
+
+async function request(method, path, body, { raw = false } = {}) {
+  const init = { method, credentials: "same-origin", headers: {} };
+  if (raw) {
+    init.body = body;
+  } else if (body !== undefined) {
+    init.headers["Content-Type"] = "application/json";
+    init.body = JSON.stringify(body);
+  }
+  let res;
+  try {
+    res = await fetch(path, init);
+  } catch {
+    throw new ApiError(0, "서버에 연결하지 못했습니다. 네트워크를 확인해 주세요.");
+  }
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    /* 본문이 JSON이 아니면 아래에서 상태 코드로만 알린다 */
+  }
+  if (!res.ok) {
+    notifyUnauthorized(res.status, path);
+    throw new ApiError(res.status, data?.error ?? `서버 오류 (HTTP ${res.status})`, data);
+  }
+  return data;
+}
+
+const get = (path) => request("GET", path);
+const enc = encodeURIComponent;
+
+/** 404를 '없음'(null)으로 바꾼다 (저장된 계산 결과·업로드 기준서 조회용) */
+const orNull = (promise) => promise.catch((e) => (e.status === 404 ? null : Promise.reject(e)));
+
+/** 동시에 limit개씩만 요청한다 (공고 상세를 한꺼번에 받을 때 서버 부담을 줄인다) */
+async function mapPool(items, limit, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      try {
+        out[i] = await fn(items[i]);
+      } catch {
+        out[i] = null; // 상세를 못 받은 공고는 조건을 '확인 필요'로 보여 준다
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
+/* ───────── 공고 ───────── */
+const detailCache = new Map();
+
+export async function fetchNoticeDetail(no, { fresh = false } = {}) {
+  if (!fresh && detailCache.has(no)) return detailCache.get(no);
+  const detail = await get(`/api/notices/${enc(no)}`);
+  detailCache.set(no, detail);
+  return detail;
+}
+
+/** 진행 중 공고 목록 + 공고별 상세(조건·첨부·A값). 목록에는 조건이 없어 상세를 함께 받는다. */
+export async function fetchNotices() {
+  const list = await get("/api/notices");
+  const details = await mapPool(list.notices, 8, (row) => fetchNoticeDetail(row.notice_no, { fresh: true }));
+  return { notices: list.notices.map((row, i) => toNotice(row, details[i])), lastRun: list.last_run };
+}
+
+/** 마감 공고 중 상세(조건·첨부)를 수집한 것만. 상세 없이 기본정보만 있는 공고는 판정할 수 없어 뺀다 (검색으로는 찾을 수 있음).
+ *  except: 이미 가진 공고번호(진행 중 목록) */
+export async function fetchClosedNotices(except = new Set()) {
+  const list = await get("/api/notices?include_closed=1");
+  const rows = list.notices.filter((r) => !except.has(r.notice_no) && r.detail_status === "완료");
+  const details = await mapPool(rows, 8, (row) => fetchNoticeDetail(row.notice_no).catch(() => null));
+  return rows.map((row, i) => (details[i] ? toNotice(row, details[i]) : null)).filter(Boolean);
+}
+
+/** 목록에 없는 공고(마감된 관심공고, 주소로 바로 들어온 공고) 1건 */
+export async function fetchNotice(no) {
+  const detail = await fetchNoticeDetail(no);
+  return toNotice(detail, detail);
+}
+
+/** 공고 검색 (공고명·공고번호). includeClosed면 마감 공고까지 → { notices: 목록 행, count } */
+export const searchNotices = (q, includeClosed = false) =>
+  get(`/api/notices?q=${enc(q)}${includeClosed ? "&include_closed=1" : ""}`);
+
+export const fetchEvaluation = (no) => get(`/api/notices/${enc(no)}/evaluation`);
+/** AI 브리핑: 저장된 요약만 (LLM 안 부름) → {status: ready|missing|generating|unavailable, briefing} */
+export const fetchBriefing = (no) => get(`/api/notices/${enc(no)}/briefing`);
+/** AI 브리핑 만들기 (로그인 필요). 만드는 중이면 202 generating, 하루 한도 429 */
+export const createBriefing = (no) => request("POST", `/api/notices/${enc(no)}/briefing`);
+export const fetchNoticeSchedule = (no) => get(`/api/notices/${enc(no)}/schedule`);
+export const calculateScore = (no, inputs, companyId) =>
+  request("POST", `/api/notices/${enc(no)}/score`, { inputs, company_id: companyId || undefined });
+
+/* ───────── 로그인 ───────── */
+export const fetchMe = () => get("/api/auth/me");
+/** remember: 로그인 유지 (true면 7일, 아니면 브라우저를 닫거나 12시간 지나면 로그아웃) */
+export const login = (email, password, remember) => request("POST", "/api/auth/login", { email, password, remember });
+export const signup = (body) => request("POST", "/api/auth/signup", body);
+/** 인증번호 메일 (purpose: signup | reset) → { message, expires_in } */
+export const requestEmailCode = (email, purpose) => request("POST", "/api/auth/email-code", { email, purpose });
+export const resetPassword = (email, code, password) => request("POST", "/api/auth/password/reset", { email, code, password });
+export const logout = () => request("POST", "/api/auth/logout");
+
+/* ───────── 관심공고 ───────── */
+export const fetchFavorites = () => get("/api/favorites");
+export const addFavorite = (no) => request("PUT", `/api/favorites/${enc(no)}`);
+export const removeFavorite = (no) => request("DELETE", `/api/favorites/${enc(no)}`);
+
+/* ───────── 업체 ───────── */
+export const fetchCompanies = () => get("/api/companies");
+export const fetchCompany = (id) => get(`/api/companies/${enc(id)}`);
+export const createCompany = (body) => request("POST", "/api/companies", body);
+export const updateCompany = (id, body) => request("PUT", `/api/companies/${enc(id)}`, body);
+export const lookupCompany = (brn) => get(`/api/companies/lookup?brn=${enc(brn)}`);
+/** 가입 후 기존 업체 합류 요청 (소유자 승인 전까지 대기) */
+export const requestJoin = (id) => request("POST", `/api/companies/${enc(id)}/join-requests`);
+/** 업체 삭제 (소유자, 다른 승인된 구성원이 없을 때만). 업체 데이터가 모두 지워진다 */
+export const deleteCompany = (id) => request("DELETE", `/api/companies/${enc(id)}`);
+/** 업체 나가기 (구성원) · 합류 요청 취소 (승인 대기 중) */
+export const leaveCompany = (id) => request("DELETE", `/api/companies/${enc(id)}/members/me`);
+/** 소유자 넘기기 (승인된 구성원에게). 넘긴 사람은 구성원으로 남는다 */
+export const transferOwner = (id, userId) => request("PUT", `/api/companies/${enc(id)}/owner`, { user_id: userId });
+export const fetchMembers = (id) => get(`/api/companies/${enc(id)}/members`);
+export const setMemberStatus = (id, userId, status) =>
+  request("PUT", `/api/companies/${enc(id)}/members/${enc(userId)}`, { status });
+
+export const fetchDraft = (cid, no) => orNull(get(`/api/companies/${enc(cid)}/evaluation-drafts/${enc(no)}`));
+export const saveDraft = (cid, no, inputs) =>
+  request("PUT", `/api/companies/${enc(cid)}/evaluation-drafts/${enc(no)}`, { inputs });
+
+export const fetchUploadedCriteria = (cid, no) => orNull(get(`/api/companies/${enc(cid)}/uploaded-criteria/${enc(no)}`));
+export const uploadCriteria = (cid, no, file) =>
+  request("PUT", `/api/companies/${enc(cid)}/uploaded-criteria/${enc(no)}?filename=${enc(file.name)}`, file, { raw: true });
+export const deleteUploadedCriteria = (cid, no) => request("DELETE", `/api/companies/${enc(cid)}/uploaded-criteria/${enc(no)}`);
+
+/* ───────── 기준정보 ───────── */
+export const searchLicenses = (q) => get(`/api/reference/licenses?q=${enc(q)}`);
+export const fetchQualifications = () => get("/api/reference/qualifications");
+export const fetchRegions = () => get("/api/reference/regions");
+export const matchRegion = (si, sgg) => get(`/api/reference/region-match?si=${enc(si)}&sgg=${enc(sgg ?? "")}`);
+
+/* ───────── 첨부파일 다운로드 ─────────
+ * 서버에 저장된 원본(공고문·적격심사기준)을 받는다: GET /api/attachments/<첨부 id>
+ * (백엔드에 이 경로가 아직 없으면 404 → 화면에서 SRM 안내로 대신한다)
+ */
+export const downloadAttachment = (id, filename) => downloadFile(`/api/attachments/${enc(id)}`, filename);
+
+/** 파일 받아서 저장. 실패하면 서버가 준 이유(error)로 ApiError를 던진다.
+ *  이름은 fallbackName이 없으면 서버의 Content-Disposition(filename*=UTF-8'')을 쓴다 */
+async function downloadFile(path, fallbackName) {
+  let res;
+  try {
+    res = await fetch(path, { credentials: "same-origin" });
+  } catch {
+    throw new ApiError(0, "서버에 연결하지 못했습니다.");
+  }
+  const type = res.headers.get("Content-Type") ?? "";
+  notifyUnauthorized(res.status, path);
+  if (!res.ok || type.includes("application/json")) {
+    let message = `HTTP ${res.status}`;
+    try {
+      message = (await res.json()).error ?? message;
+    } catch {
+      /* 본문 없음 */
+    }
+    throw new ApiError(res.ok ? 404 : res.status, message);
+  }
+  const disp = res.headers.get("Content-Disposition") ?? "";
+  const fromServer = disp.match(/filename\*=UTF-8''([^;]+)/i)?.[1] ?? disp.match(/filename="?([^";]+)"?/i)?.[1];
+  const filename = fallbackName || (fromServer ? decodeURIComponent(fromServer) : "download");
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/* ───────── AI 질문 (Q&A) ─────────
+ * POST /api/qna  { question, notice_no?, company_id?, history? }
+ *   → { answer, sources?: [{ label, notice_no?, field?, excerpt? }] }   백엔드가 답한 경우
+ *   → { delegate: "local" }                                            화면 데이터로 답하라는 뜻 (QnaPanel이 규칙 기반 답변 실행)
+ * 백엔드가 질문을 받아 DB 표 설명과 함께 LLM에 넘기고, 조회한 데이터로 답을 만든다 (백엔드 담당).
+ * 아직 경로가 없으면 404 → 화면에서 '준비 중'으로 안내한다.
+ */
+export const askQna = (body) => request("POST", "/api/qna", body);
+
+/* ───────── 베타 의견 ───────── */
+export const sendFeedback = (body) => request("POST", "/api/feedback", body);
+
+/* ───────── 의견 관리 (관리자만. 관리자가 아니면 403, 로그인 안 했으면 401) ───────── */
+const feedbackQuery = (filters = {}) => {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(filters)) if (v !== undefined && v !== null && v !== "") q.set(k, v);
+  return q.toString();
+};
+/** → { items, count, summary }. filters: kind·category·target·value·status·limit·offset */
+export const fetchAdminFeedback = (filters) => get(`/api/admin/feedback?${feedbackQuery(filters)}`);
+/** → 1건 + attachment (이미지 data URL) */
+export const fetchAdminFeedbackItem = (id) => get(`/api/admin/feedback/${enc(id)}`);
+/** status: NEW(미확인) · CHECKED(확인함) · DONE(반영함) → 바뀐 1건 */
+export const setAdminFeedbackStatus = (id, status) => request("PUT", `/api/admin/feedback/${enc(id)}`, { status });
+/** CSV 내려받기 (목록과 같은 필터). 파일 이름은 서버가 준다 (bidmate_feedback_YYYYMMDD.csv) */
+/* ───────── 알림 (#102, #105) ───────── */
+/** 내 알림 목록(새것부터) + 안 읽은 개수 → {items: [{id, kind, title, body, link, created_at, read_at}], unread} */
+export const fetchNotifications = () => get("/api/notifications?limit=50");
+/** 읽음 처리: id 를 주면 1건, 안 주면 전부. 응답은 목록과 같은 모양 */
+export const readNotifications = (id) => request("POST", "/api/notifications/read", id == null ? {} : { id });
+/** 메일로 받을 알림 종류 → {email_prefs: [...], options: [{kind, label}]} (화면 알림은 항상) */
+export const fetchEmailPrefs = () => get("/api/notifications/email-prefs");
+export const saveEmailPrefs = (prefs) => request("PUT", "/api/notifications/email-prefs", { email_prefs: prefs });
+
+/* ───────── 관리자 LLM 사용량·실패 사례 (#101) ───────── */
+/** 날짜·기능별 호출 수·토큰·예상 비용 + 합계 (days: 최근 며칠, 한국 날짜) */
+export const fetchLlmUsage = (days) => get(`/api/llm-usage?days=${enc(days)}`);
+/** 실패 사례 목록·유형별 건수 (task: evaluation_rules | required_documents | notice_qna | notice_briefing, 비우면 전체) */
+export const fetchLlmFailures = (days, task) => get(`/api/admin/llm-failures?days=${enc(days)}${task ? `&task=${enc(task)}` : ""}&limit=200`);
+/** 실패 1건 + AI 응답 본문 */
+export const fetchLlmFailure = (id) => get(`/api/admin/llm-failures/${enc(id)}`);
+
+/* ───────── 관리자 검토 (규칙으로 못 만든 제출서류·배점, kind: documents | rules) ───────── */
+export const fetchAdminReviews = (kind) => get(`/api/admin/reviews?kind=${enc(kind)}`);
+export const fetchAdminReview = (kind, no) => get(`/api/admin/reviews/${enc(kind)}/${enc(no)}`);
+/** 임시 저장 (사용자에게 안 보임) */
+export const saveAdminReview = (kind, no, items) => request("PUT", `/api/admin/reviews/${enc(kind)}/${enc(no)}`, { items });
+/** 서버 반영 (사용자 화면에 바로 나감) */
+export const publishAdminReview = (kind, no) => request("POST", `/api/admin/reviews/${enc(kind)}/${enc(no)}/publish`);
+
+export const downloadAdminFeedbackCsv = (filters) => downloadFile(`/api/admin/feedback/export?${feedbackQuery(filters)}`);

@@ -1,0 +1,30 @@
+# 매일 수집 (systemd). 서버 경로: /etc/systemd/system/bidmate-daily.service — bidmate-daily.timer 가 매일 12시에 실행
+# 1) 공고 수집: 공식 Open API 가 실패하면 자동으로 SRM 목록으로 대신 받는다 (LLM 호출 없음)
+# 2) 제출서류 분석: 분석 안 끝난 진행 중 공고에 규칙(backend/document_rules.py)만
+# 3) 규칙 실패 공고 AI 초안 (backend/llm_drafts.py) — 관리자 검토 임시 저장만
+# 끝나면(실패해도) 알림: 새 공고 → 업체 사용자, 수집 중단·실패 → 관리자 (backend/notifications.py)
+# 수동 실행: systemctl start bidmate-daily   /  로그: journalctl -u bidmate-daily
+[Unit]
+Description=BidMate daily collect + document analysis
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=bidmate
+Group=bidmate
+WorkingDirectory=/opt/bidmate/app
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONIOENCODING=utf-8
+# SRM 은 연속 요청하면 막힌다 (2026-12-02 106건 몰아 받다 서버 IP 403 차단) → 요청 간격 60초, 상세는 하루 10건까지
+# (공고 1건 상세 ≈ SRM 요청 8~9번 → 10건이면 1시간 반 정도)
+ExecStart=/opt/bidmate/venv/bin/python -m backend.collector.collect --interval 60 --limit 10
+ExecStart=/opt/bidmate/venv/bin/python -m backend.collector.analyze_documents
+# 3) 규칙으로 못 만든 제출서류·배점 → AI 초안 → 관리자 검토 임시 저장 (하루 건수는 AI 함수가 정함, #84)
+#    '-' : 실패해도 다음 단계는 계속
+ExecStart=-/opt/bidmate/venv/bin/python -m backend.llm_drafts
+# 4) LLM 실패 응답 본문 30일 지난 것 지우기 (이슈 #63)
+ExecStart=/opt/bidmate/venv/bin/python -m backend.llm_usage_store --purge
+# 5) 알림: 위 단계가 실패해도 실행 (ExecStopPost). systemd 가 SERVICE_RESULT 로 성공·실패를 넘겨 준다
+ExecStopPost=-/opt/bidmate/venv/bin/python -m backend.notifications daily
+TimeoutStartSec=3h

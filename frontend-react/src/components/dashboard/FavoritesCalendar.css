@@ -1,0 +1,58 @@
+.cal-nav { display: flex; align-items: center; gap: 2px; }
+.cal-month { font-weight: 700; min-width: 64px; text-align: center; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.cal-wd { text-align: center; font-size: .72rem; color: var(--text-3); padding-bottom: 4px; }
+.cal-wd.sun { color: var(--danger); }
+.cal-wd.sat { color: var(--brand); }
+.cal-day { aspect-ratio: 1 / 1; min-height: 34px; display: grid; grid-template-rows: 1fr auto; justify-items: center; align-items: center; padding: 2px 0 4px; border: 0; border-radius: 8px; background: transparent; cursor: pointer; font-size: .84rem; }
+.cal-day:hover { background: var(--surface-2); }
+.cal-day.out { color: var(--text-3); opacity: .5; }
+.cal-day.today > .num { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--brand); color: var(--brand-ink); font-weight: 700; }
+.cal-day.sel { background: var(--brand-soft); box-shadow: inset 0 0 0 1.5px var(--brand); }
+.cal-dots { display: flex; gap: 2px; height: 6px; }
+.cal-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; flex: none; }
+.tone-warn { background: var(--warn); }
+.tone-danger { background: var(--danger); }
+.tone-brand { background: var(--brand); }
+.cal-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 10px; }
+.cal-legend li { display: inline-flex; align-items: center; gap: 4px; }
+
+.cal-agenda { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); display: grid; gap: 6px; }
+.cal-agenda ul { display: grid; gap: 4px; }
+.agenda-item { display: flex; gap: 8px; align-items: flex-start; padding: 6px 8px; border-radius: 8px; text-decoration: none; color: var(--text); }
+.agenda-item:hover { background: var(--surface-2); }
+.agenda-item .cal-dot { margin-top: .5em; }
+.agenda-text { display: grid; min-width: 0; }
+.agenda-label { font-size: .78rem; color: var(--text-2); font-weight: 650; }
+.agenda-title { font-size: .88rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* FUNC-016: 미확정 일정은 속이 빈 점 */
+.tone-accent { background: var(--accent); }
+.cal-dot.unconfirmed { background: transparent !important; box-shadow: inset 0 0 0 1.5px currentColor; }
+.cal-dot.tone-warn.unconfirmed { color: var(--warn); }
+.cal-dot.tone-danger.unconfirmed { color: var(--danger); }
+.cal-dot.tone-brand.unconfirmed { color: var(--text); }
+.cal-dot.tone-accent.unconfirmed { color: var(--accent); }
+.agenda-src { font-size: .72rem; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 일정 5개씩 넘기기. 목록 높이를 5칸으로 고정해 페이지를 넘겨도 아래 버튼이 움직이지 않게 */
+.agenda-pager { display: flex; align-items: center; gap: 6px; }
+/* 한 칸 높이(--agenda-row)는 아래 측정값. 마지막 쪽에 일정이 적어도 ‹ › 위치가 그대로 */
+.cal-agenda { --agenda-row: 58px; }
+.cal-agenda .agenda-list:has(+ .agenda-pager) { min-height: calc(5 * var(--agenda-row) + 4 * 4px); align-content: start; }
+.agenda-pager .btn { min-width: 30px; padding: 0 8px; font-size: 1rem; }
+.agenda-pager .btn:disabled { opacity: .35; cursor: default; }
+.agenda-pager > span:last-child { margin-left: auto; }
+
+/* 직접 추가한 일정 */
+.tone-custom { background: var(--ok); }
+.cal-add { margin-top: 10px; width: 100%; }
+.cal-form { display: grid; gap: 6px; margin-top: 10px; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
+.cal-form .input { height: 36px; font-size: .86rem; }
+.cal-form-row { display: grid; grid-template-columns: 1fr 110px; gap: 6px; }
+.cal-form-actions { display: flex; align-items: center; gap: 6px; }
+.cal-form-actions .xsmall { margin-right: auto; }
+.agenda-custom { position: relative; }
+.agenda-custom .agenda-item { padding-right: 30px; }
+.agenda-remove { position: absolute; right: 4px; top: 8px; width: 24px; height: 24px; border: 0; border-radius: 50%; background: transparent; color: var(--text-3); cursor: pointer; font-size: .75rem; }
+.agenda-remove:hover { background: var(--soft); color: var(--text); }

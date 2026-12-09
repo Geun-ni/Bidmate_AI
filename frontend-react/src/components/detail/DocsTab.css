@@ -1,0 +1,60 @@
+.doc-list { display: grid; margin-top: 8px; }
+.doc-list li { padding: 10px 0; border-bottom: 1px solid var(--border); display: grid; gap: 4px; }
+.doc-list li:last-child { border-bottom: 0; }
+.doc-check { display: flex; gap: 10px; align-items: center; cursor: pointer; font-weight: 600; }
+.doc-check input { width: 18px; height: 18px; margin: 0; accent-color: var(--ok); flex: none; }
+.doc-list li.is-done .doc-name { color: var(--text-3); text-decoration: line-through; }
+.doc-meta { padding-left: 28px; display: grid; gap: 4px; justify-items: start; }
+
+.cond-list { display: grid; gap: 12px; margin-top: 12px; }
+.cond-list li { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 10px; align-items: start; font-size: .9rem; }
+.cond-list .badge { justify-self: start; }
+.pass-score { margin-top: 10px; font-size: .95rem; }
+.pass-score strong { font-size: 1.3rem; color: var(--brand); margin-left: 4px; }
+
+@media (max-width: 560px) {
+  .cond-list li { grid-template-columns: 1fr; gap: 4px; }
+}
+
+/* ── FUNC-024/025: 상태 4가지 + 서류 상세 ── */
+.doc-list li { gap: 8px; padding: 14px 0; }
+.doc-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.doc-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-weight: 700; }
+.doc-ready .doc-name { color: var(--text-3); text-decoration: line-through; }
+.doc-na .doc-name { color: var(--text-3); }
+.doc-status-pick { display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--pill); background: var(--soft); flex: none; }
+.dsp { height: 28px; padding: 0 11px; display: inline-flex; align-items: center; border-radius: var(--pill); font-size: .78rem; font-weight: 650; color: var(--text-2); cursor: pointer; transition: background .25s var(--ease), color .2s; }
+.dsp input { position: absolute; opacity: 0; pointer-events: none; }
+.dsp:has(input:focus-visible) { box-shadow: var(--focus); }
+.dsp.on { background: var(--ink); color: var(--ink-text); }
+.dsp-ok.on { background: var(--ok); color: #fff; }
+.dsp-warn.on { background: var(--warn); color: #fff; }
+.doc-info { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 6px 16px; margin: 0; font-size: .8rem; }
+.doc-info > div { display: grid; gap: 1px; }
+.doc-info dt { color: var(--text-3); font-size: .72rem; }
+.doc-info dd { color: var(--text-2); }
+@media print { .doc-status-pick .dsp:not(.on) { display: none; } }
+
+/* ── #61: 원문 확인 표시, 택1 묶음 ── */
+.doc-verify { font-size: .7rem; }
+.doc-alt { padding: 12px 14px !important; margin: 6px 0; border: 1px dashed var(--border-strong); border-radius: 12px; }
+.doc-alt-head { font-size: .78rem; font-weight: 700; color: var(--text-2); }
+.doc-alt > .doc-list { margin-top: 0; }
+
+/* 확인 필요 배지가 생겨도 줄 높이가 그대로이게 배지 높이만큼 미리 잡아 둔다 */
+.docs-count { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; min-height: 28px; margin-bottom: 8px; }
+
+/* ── #83·#67: 기준 목록 표시, 구간·참고 문구, 반응, 누락 신고 ── */
+.doc-from { font-size: .7rem; font-weight: 600; color: var(--text-3); padding: 1px 7px; border: 1px solid var(--border); border-radius: var(--pill); }
+.doc-from-raw { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, var(--border)); cursor: help; }
+.docs-band { margin-left: 8px; font-size: .72rem; vertical-align: middle; }
+.docs-note { color: var(--text-2); margin: 2px 0 8px; line-height: 1.6; }
+.doc-foot { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 4px 12px; }
+.doc-foot .source { flex: 1 1 240px; }
+.doc-foot .fb-react { margin-left: auto; }
+.missing-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.missing-form { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.4fr); gap: 10px 12px; margin-top: 12px; }
+.missing-form .missing-note { grid-column: 1 / -1; }
+.missing-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 6px; }
+@media (max-width: 560px) { .missing-form { grid-template-columns: 1fr; } }
+@media print { .doc-foot .fb-react { display: none; } }
