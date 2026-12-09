@@ -86,6 +86,20 @@ class DocumentSetsTest(unittest.TestCase):
         item = next(i for i in r["items"] if i["name"] == "소기업·소상공인 확인서")
         self.assertEqual(item["condition"], "1억 이상일 시 소기업소상공인확인서 중소기업으로 변경")
 
+    def test_fire_construction_by_license(self):
+        for n, licenses in enumerate((["전문소방시설공사업"], ["일반소방시설공사업(기계)", "일반소방시설공사업(전기)"],
+                                      ["전문소방시설공사업", "일반소방시설공사업"])):
+            r = self.notice(f"F{n}", "Construction", licenses)
+            self.assertEqual((r["mode"], r["type"]["name"], r["type"]["basis"]), ("LIST", "소방시설공사", "공고면허제한"))
+            self.assertEqual(len(r["items"]), 13)
+        self.assertEqual(self.names(r)[3], "소방시설공사업 면허증 사본")
+        item = next(i for i in r["items"] if i["name"] == "가점 필요시 신인도 서류")
+        self.assertEqual(item["condition"], "가점 필요시")
+        # 다른 면허가 같이 있거나, 소방 감리·설계 용역이면 이 목록이 아니다
+        self.assertIsNone(self.notice("G1", "Construction", ["전문소방시설공사업", "전기공사업"])["type"])
+        self.assertIsNone(self.notice("G2", "Service", ["일반소방공사감리업(기계)"])["type"])
+        self.assertIsNone(self.notice("G3", "Service", ["전문소방시설설계업"])["type"])
+
     def test_supervision_split_by_title(self):
         illegal = "불법하도급 방지 협약서(입찰공고내 붙임파일 양식 참조)"
         both = ["감리업(전력종합감리)", "감리업(전력전문감리)"]

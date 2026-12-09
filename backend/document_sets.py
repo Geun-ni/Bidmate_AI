@@ -15,7 +15,7 @@ import re
 
 from backend import participation
 
-RULES_VERSION = "2026-12-07"  # 목록·판정 규칙을 바꾸면 올린다 → 저장된 공고를 다시 분석한다
+RULES_VERSION = "2026-12-10"  # 목록·판정 규칙을 바꾸면 올린다 → 저장된 공고를 다시 분석한다
 
 GUIDE = "그 밖에 필요한 서류는 공고의 적격심사기준과 입찰공고문을 직접 확인하세요."
 
@@ -156,6 +156,19 @@ TYPE_LISTS = {
         doc(QUALIFY, "(필요 시)신인도 서류", "필요 시"),
         doc(QUALIFY, "행정처분 사실 확인서(입찰공고일 기준 최근 1년간)"),
         common(QUALIFY, "그외"),
+    ],
+    # 면허 전문소방시설공사업 또는 일반소방시설공사업 (12-10 받은 목록)
+    "소방시설공사": [common(BASIC, k) for k in ("사업자등록증", "등기부", "인감")] + [
+        doc(BASIC, "소방시설공사업 면허증 사본"),
+        doc(QUALIFY, "적격심사 신청서"),
+        doc(QUALIFY, "적격심사 종합득점 집계표"),
+        doc(QUALIFY, "관련협회 시공(공사)실적확인서"),
+        common(QUALIFY, "경영상태"),
+        doc(QUALIFY, "공사기술자보유 현황"),
+        doc(QUALIFY, "산재요양승인/반려여부확인서 및 사업개시사업장현황(근로복지공단 발행)"),
+        doc(QUALIFY, "부정당업자 제재처분 확인서"),
+        common(QUALIFY, "신인도", "가점 필요시"),
+        doc(QUALIFY, "그외 적격심사기준에서 요구하는 서류"),
     ],
 }
 
@@ -318,6 +331,7 @@ def _distribution_experience_line(db, notice_no):
 TRANSMISSION_TITLE = re.compile(r"책임|T\s*/\s*L|(?<!배전)철탑")
 EHV_TITLE = re.compile(r"(?:345|765)\s*kV")
 TELECOM_SUPERVISION_LICENSES = {"기술사사무소(정보통신)", "엔지니어링사업(정보통신)"}
+FIRE_LICENSES = ("전문소방시설공사업", "일반소방시설공사업")  # 일반소방시설공사업(기계)·(전기) 포함
 
 
 # 심사항목 → 증빙서류. 공고의 배점표에 그 심사항목이 있고, 그 공고 적격심사기준 원문에 증빙서류 문구(phrase)가 있을 때만 쓴다.
@@ -384,6 +398,8 @@ def classify(db, notice_no, sources=None):
                 return {"name": kind, "basis": "제한경쟁입찰자격", "matched": name}
     if item_type == "Construction" and licenses == ["정보통신공사업"]:
         return {"name": "정보통신", "basis": "공고면허제한", "matched": "정보통신공사업"}
+    if item_type == "Construction" and licenses and all(x.startswith(FIRE_LICENSES) for x in licenses):
+        return {"name": "소방시설공사", "basis": "공고면허제한", "matched": ", ".join(licenses)}
     if item_type == "Service" and licenses and all(x.startswith("감리업(전력") for x in licenses):
         hit = TRANSMISSION_TITLE.search(title) or ("감리" in title and EHV_TITLE.search(title))
         if hit:
