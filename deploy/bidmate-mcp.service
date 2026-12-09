@@ -11,7 +11,7 @@ User=bidmate
 Group=bidmate
 WorkingDirectory=/opt/bidmate/app
 Environment=PYTHONIOENCODING=utf-8
-Environment=MCP_ALLOWED_HOSTS=211-233-216-208.sslip.io
+Environment=MCP_ALLOWED_HOSTS=bidmate.kro.kr,211-233-216-208.sslip.io
 ExecStart=/opt/bidmate/venv/bin/python -m bidmate_mcp.server --http --port 8001
 Restart=on-failure
 RestartSec=5

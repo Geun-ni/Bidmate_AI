@@ -15,7 +15,7 @@ param([switch]$SkipFrontend)
 $ErrorActionPreference = "Stop"
 $Key = "$HOME\.ssh\bidmate_ed25519"
 $Server = "root@211.233.216.208"
-$Site = "https://211-233-216-208.sslip.io"
+$Site = "https://bidmate.kro.kr"
 $Root = Split-Path -Parent $PSScriptRoot
 
 function Invoke-Remote([string]$Command) {

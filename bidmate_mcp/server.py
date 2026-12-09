@@ -171,7 +171,7 @@ def main():
     if not args.http:
         server.run("stdio")
         return
-    hosts = [h.strip() for h in os.environ.get("MCP_ALLOWED_HOSTS", "211-233-216-208.sslip.io").split(",") if h.strip()]
+    hosts = [h.strip() for h in os.environ.get("MCP_ALLOWED_HOSTS", "bidmate.kro.kr,211-233-216-208.sslip.io").split(",") if h.strip()]
     server.run("streamable-http", host="127.0.0.1", port=args.port, streamable_http_path="/mcp",
                stateless_http=True, json_response=True,
                transport_security=TransportSecuritySettings(
