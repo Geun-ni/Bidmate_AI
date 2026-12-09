@@ -85,6 +85,7 @@ class CompanyTest(unittest.TestCase):
         c = companies_api.create_company(self.db, self.body, self.user)
         admin = {**self.other, "is_admin": True}
         self.assertIsNotNone(companies_api.get_company(self.db, c["company_id"], admin))
+        self.assertEqual(companies_api.list_companies(self.db, admin)["companies"], [])  # 목록에는 소속 업체만
 
 
     def test_join_requires_owner_approval(self):

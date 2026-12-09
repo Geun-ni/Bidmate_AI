@@ -2,7 +2,7 @@
 
 - 1차 자격 판정(company_bid_eligibility)은 AI 파트(LLM)가 한다. 여기서는 판정 없이 업체 정보만 저장·제공한다.
 - 업체는 가상 데이터만 쓴다 (스키마 02_company.sql 규칙).
-- 로그인 필요. 관리자는 모든 업체, 일반 사용자는 company_user ACTIVE 소속 업체만 (backend/auth.py).
+- 로그인 필요. 업체 목록은 누구나 company_user ACTIVE 소속 업체만. 관리자는 업체 ID 로 모든 업체를 조회·수정 (backend/auth.py).
   권한 없는 업체는 있는지 여부도 알리지 않게 '없음'(404)과 같게 처리한다.
 - 업체정보 수정은 소유자·관리자만 (구성원은 보기만).
 - 사업자등록번호 1개 = 업체 1개. 이미 등록된 번호면 409 (합류 안내). 새 번호는 국세청 상태조회로 계속사업자인지 확인 (backend/nts.py).
@@ -106,14 +106,12 @@ def qualifications(db):
 
 # ------------------------------------------------------------------ 업체
 def list_companies(db, user):
-    """내 업체 목록 (관리자는 전체)"""
-    if user["is_admin"]:
-        rows = db.execute("SELECT company_id, company_name, updated_at FROM company ORDER BY updated_at DESC")
-    else:
-        rows = db.execute("""SELECT c.company_id, c.company_name, c.updated_at, u.role FROM company c
-                             JOIN company_user u ON u.company_id = c.company_id
-                             WHERE u.user_id=? AND u.membership_status='ACTIVE' ORDER BY c.updated_at DESC""",
-                          (user["user_id"],))
+    """내 업체 목록 — 관리자도 자기가 소속된 업체만 (12-09: 관리자 홈·업체정보에 남의 업체가 떠서 헷갈림).
+    관리자는 업체 ID 로 여는 조회·수정 권한은 그대로다"""
+    rows = db.execute("""SELECT c.company_id, c.company_name, c.updated_at, u.role FROM company c
+                         JOIN company_user u ON u.company_id = c.company_id
+                         WHERE u.user_id=? AND u.membership_status='ACTIVE' ORDER BY c.updated_at DESC""",
+                      (user["user_id"],))
     requests = db.execute("""SELECT c.company_id, c.company_name, u.membership_status FROM company c
                              JOIN company_user u ON u.company_id = c.company_id
                              WHERE u.user_id=? AND u.membership_status IN ('PENDING', 'REJECTED')""",
