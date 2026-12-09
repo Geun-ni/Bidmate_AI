@@ -111,7 +111,7 @@
 2. 처음 이용할 때 안내를 확인한 뒤, “이 공고에 필요한 면허는 무엇인가요?” 또는 “적격심사 통과점수는 몇 점인가요?”처럼 질문합니다.
 3. 답변에 출처가 표시되면 열어서 공고문이나 기준서의 해당 내용을 확인합니다.
 
-[![공고별 AI 질문 시작 화면](docs/assets/readme/chat.webp)](docs/assets/readme/chat.webp)
+<a href="docs/assets/readme/chat.webp"><img src="docs/assets/readme/chat.webp" alt="AI 챗봇의 공고 참가자격 1차 판정 답변" width="420"></a>
 
 ### 7. 관심공고, 일정, 알림 관리하기
 
