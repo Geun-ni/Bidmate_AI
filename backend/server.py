@@ -342,7 +342,7 @@ window.close();</script>""")
             self.send_json(400, {"error": str(exc)})
         except (TypeError, ValueError, IndexError, KeyError) as exc:  # 입력값 형식 오류
             self.send_json(400, {"error": f"입력값을 확인하세요: {exc}"})
-        except briefing.LimitReached as exc:  # AI 브리핑 하루 한도
+        except briefing.LimitReached as exc:  # AI 브리핑 새로 만들기 꺼 둠 (BRIEFING_DAILY_LLM_LIMIT=0)
             self.send_json(429, {"error": str(exc)})
         except briefing.BriefingFailed as exc:  # AI 호출·검증 실패
             self.send_json(502, {"error": str(exc)})
