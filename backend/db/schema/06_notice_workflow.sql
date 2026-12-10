@@ -170,7 +170,53 @@ CREATE TABLE IF NOT EXISTS admin_review (
     updated_by    TEXT REFERENCES app_user(user_id) ON DELETE SET NULL,
     published_at  TEXT,
     published_by  TEXT REFERENCES app_user(user_id) ON DELETE SET NULL,
+    llm_run_id    INTEGER REFERENCES llm_draft_run(id) ON DELETE SET NULL,  -- 초안을 처음 만든 AI 실행 (#140)
     PRIMARY KEY (notice_no, kind)
+);
+
+-- AI 초안 실행 이력 (#140, backend/llm_drafts.py). 실행마다 1줄 추가, 고치거나 지우지 않는다.
+-- state: QUEUED(대상 선정) → RUNNING(AI 호출 중) → DONE(관리자 초안 저장됨) / FAILED(사유는 ai_status·reason)
+-- original_result 는 검증 전 AI 응답 그대로, items 는 검증 통과 목록 (JSON)
+CREATE TABLE IF NOT EXISTS llm_draft_run (
+    id                INTEGER PRIMARY KEY,
+    notice_no         TEXT NOT NULL REFERENCES bid_notice(notice_no) ON DELETE CASCADE,
+    kind              TEXT NOT NULL CHECK (kind IN ('documents', 'rules')),
+    state             TEXT NOT NULL CHECK (state IN ('QUEUED', 'RUNNING', 'DONE', 'FAILED')),
+    ai_status         TEXT,      -- AI 함수 결과: ready / needs_review / empty / api_failed / … / save_failed
+    reason            TEXT,
+    original_result   TEXT,
+    items             TEXT,
+    issues            TEXT,
+    validation_errors TEXT,
+    model             TEXT,
+    response_id       TEXT,
+    prompt_version    TEXT,
+    document_version  TEXT,
+    attachment_ids    TEXT,
+    presumed_price    INTEGER,
+    queued_at         TEXT NOT NULL,
+    started_at        TEXT,
+    finished_at       TEXT,
+    state_updated_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS llm_draft_run_notice ON llm_draft_run (notice_no, kind, id);
+
+-- 관리자 반영 기록 (#140): 서버에 반영할 때마다 1줄. 다시 반영해도 이전 기록은 남는다
+CREATE TABLE IF NOT EXISTS admin_review_publish (
+    id            INTEGER PRIMARY KEY,
+    notice_no     TEXT NOT NULL REFERENCES bid_notice(notice_no) ON DELETE CASCADE,
+    kind          TEXT NOT NULL CHECK (kind IN ('documents', 'rules')),
+    llm_run_id    INTEGER REFERENCES llm_draft_run(id) ON DELETE SET NULL,
+    items         TEXT NOT NULL,   -- 반영한 목록 (JSON)
+    published_at  TEXT NOT NULL,
+    published_by  TEXT REFERENCES app_user(user_id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS admin_review_publish_notice ON admin_review_publish (notice_no, kind, id);
+
+-- 전체 AI 초안 적용 시작 시각 (#140). 이 시각 이후 처음 본 공고만 자동 대상, 그 전 공고는 llm_drafts --all 로
+CREATE TABLE IF NOT EXISTS llm_draft_policy (
+    id                INTEGER PRIMARY KEY CHECK (id = 1),
+    full_draft_since  TEXT NOT NULL
 );
 
 -- 공고 상세 AI 브리핑 (backend/briefing.py, AI 함수 ai/notice_briefing.py). 공고마다 1줄.

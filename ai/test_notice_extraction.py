@@ -258,3 +258,77 @@ class NoticeExtractionTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Not all source documents were covered"):
                     llm_documents.draft_documents(self.db, "N1")
             self.assertEqual(caller.call_count, 4)
+
+    def test_full_drafts_use_parser_candidates_and_preserve_original_response(self):
+        self.db.execute("""INSERT INTO required_document_item
+            (notice_no,stage,position,submit_to,name,requirement_type,updated_by,verification_status)
+            VALUES ('N1','QUALIFICATION',1,'CONTRACT_DEPT','기존 후보','REQUIRED','PARSER','REVIEW')""")
+        self.db.execute("""INSERT INTO evaluation_rule
+            (notice_no,position,category,item_name,rule_type,verification_status,updated_by,extracted_at,updated_at)
+            VALUES ('N1',1,'PRICE','기존 배점','FIXED','REVIEW','PARSER','now','now')""")
+        self.db.execute("UPDATE bid_document_content SET text='가항 ③ 업체 참여시: 실적증명서' WHERE attachment_id=2")
+        self.db.commit()
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA query_only=ON")
+        item = dict(stage="ELIGIBILITY", submit_to="CONTRACT_DEPT", name="실적증명서",
+                    requirement_type="CONDITIONAL", alternative_group=None, validity_note=None,
+                    condition_note="가항 ③ 업체 참여시", source_attachment_id=2, source_location="입찰참가자격",
+                    source_quote="가항 ③ 업체 참여시: 실적증명서")
+        invented = {**item, "source_quote": "원문에 없는 문구"}
+        evaluation = {"rows": [row()], "issues": []}
+        response = {"id": "response-scores", "status": "completed", "output": [{"content": [
+            {"type": "output_text", "text": json.dumps(evaluation)},
+        ]}]}
+        with (patch.dict("os.environ", {"OPENAI_API_KEY": "mock-key", "OPENAI_MODEL": "mock-model"}),
+              patch.object(llm_documents, "call_openai", side_effect=[
+                  {**self.llm_response([item, invented]), "id": "response-docs"}, response]) as caller):
+            documents = llm_documents.draft_documents(self.db, "N1", full_draft=True)
+            scores = llm_evaluation.draft_evaluation(self.db, "N1", full_draft=True)
+
+        self.assertEqual(documents["status"], "needs_review")
+        self.assertEqual(documents["original_result"]["items"], [item, invented])
+        self.assertEqual(documents["items"], [item])
+        self.assertIn("Item 2: Source quote", documents["validation_errors"][0])
+        self.assertEqual(documents["response_id"], "response-docs")
+        self.assertEqual(documents["attachment_ids"], [1, 2])
+        self.assertEqual(scores["status"], "ready")
+        self.assertEqual(scores["original_result"], evaluation)
+        self.assertEqual(scores["rows"], evaluation["rows"])
+        self.assertEqual(scores["response_id"], "response-scores")
+        self.assertTrue(scores["document_version"] and scores["prompt_version"])
+        doc_input, score_input = [json.loads(call.args[0]["input"][0]["content"]) for call in caller.call_args_list]
+        self.assertEqual(doc_input["rule_candidates"][0]["name"], "기존 후보")
+        self.assertEqual(score_input["mode"], "FULL")
+        self.assertEqual(score_input["existing_rows"][0]["item_name"], "기존 배점")
+        self.assertEqual(score_input["review_rows"], [])
+        for call in caller.call_args_list:
+            self.assertEqual(call.kwargs, {"attempts": 1, "notice_no": "N1"})
+        self.assertEqual(self.document_rows()[0][0], "기존 후보")
+        self.assertEqual(self.db.execute("SELECT item_name FROM evaluation_rule").fetchone()[0], "기존 배점")
+
+    def test_full_draft_empty_and_failures_are_distinct(self):
+        self.db.row_factory = sqlite3.Row
+        bad_coverage = self.llm_response([])
+        bad_coverage["output"][0]["content"][0]["text"] = '{"covered_attachment_ids":[99],"issues":[],"items":[]}'
+        with (patch.dict("os.environ", {"OPENAI_API_KEY": "mock-key"}),
+              patch.object(llm_documents, "call_openai", side_effect=[self.llm_response([]), bad_coverage,
+                           RuntimeError("OpenAI HTTP 429")]) as caller):
+            empty, invalid, failed = [llm_documents.draft_documents(self.db, "N1", full_draft=True)
+                                      for _ in range(3)]
+            self.db.execute("UPDATE bid_document_content SET read_status='FAILED' WHERE attachment_id=1")
+            unavailable = llm_documents.draft_documents(self.db, "N1", full_draft=True)
+
+        self.assertEqual(caller.call_count, 3)
+        self.assertEqual((empty["status"], empty["original_result"]["items"]), ("empty", []))
+        self.assertEqual((invalid["status"], invalid["original_result"]["covered_attachment_ids"]),
+                         ("validation_failed", [99]))
+        self.assertEqual((failed["status"], failed["reason"]), ("api_failed", "OpenAI HTTP 429"))
+        self.assertEqual((unavailable["status"], unavailable["attachment_ids"]), ("source_unavailable", [2]))
+
+    def test_empty_legacy_document_draft_is_not_saved_as_success(self):
+        self.db.execute("INSERT INTO notice_analysis_cache (notice_no, analysis_status) VALUES ('N1','DONE')")
+        self.db.row_factory = sqlite3.Row
+        with (patch.dict("os.environ", {"OPENAI_API_KEY": "mock-key"}),
+              patch.object(llm_documents, "call_openai", return_value=self.llm_response([]))):
+            with self.assertRaisesRegex(ValueError, "Model returned no items"):
+                llm_documents.draft_documents(self.db, "N1")

@@ -15,6 +15,7 @@ backend/db/schema/ 의 SQL 파일을 파일명 순서(01 → 07)대로 적용한
 import argparse
 import os
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -96,6 +97,7 @@ COLUMN_MIGRATIONS = [
     ("app_user", "failed_logins", "INTEGER NOT NULL DEFAULT 0"),
     ("app_user", "locked_at", "TEXT"),
     ("app_user", "email_prefs", "TEXT"),  # 2026-12-07 메일 받을 알림 종류 (JSON 목록)
+    ("admin_review", "llm_run_id", "INTEGER REFERENCES llm_draft_run(id) ON DELETE SET NULL"),  # 2026-12-10 #140
 ]
 
 # 시군구 이름을 시/군/구 칸으로 나눈다. region_name 은 'X시', 'X군', 'X구', 'X시 Y구' 네 꼴뿐 (253건 확인)
@@ -147,6 +149,9 @@ def migrate(db):
     db.execute("UPDATE bid_notice SET last_collected_at = (SELECT fetched_at FROM bid_restriction_snapshot s "
                "WHERE s.notice_no = bid_notice.notice_no) WHERE last_collected_at IS NULL")
     db.execute(FILL_DISTRICT_PARTS)
+    # 전체 AI 초안(#140)은 이 표가 처음 생긴 때(배포 시각) 이후 수집한 공고부터 자동으로 돈다
+    db.execute("INSERT OR IGNORE INTO llm_draft_policy (id, full_draft_since) VALUES (1, ?)",
+               (datetime.now().astimezone().isoformat(timespec="seconds"),))
     db.commit()
     return added
 

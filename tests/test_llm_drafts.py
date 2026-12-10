@@ -2,10 +2,12 @@
 
     python -m unittest tests.test_llm_drafts -v
 """
+import json
 import shutil
 import sqlite3
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 from backend import admin_review, llm_drafts, notices_api
@@ -95,6 +97,140 @@ class LlmDraftsTest(unittest.TestCase):
     def test_closed_notices_are_not_targets(self):
         llm_drafts.run(self.db, self.drafters(lambda no: None, lambda no: None), now="9999-01-01", log=lambda s: None)
         self.assertEqual(self.calls, [])
+
+
+@unittest.skipUnless(DEFAULT_DB_PATH.exists(), "수집 DB 없음")
+class FullDraftTest(unittest.TestCase):
+    """#140: 규칙 행이 있어도 전체 초안, 실행 이력(최초 응답)·진행 상태, 반영 기록"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        path = Path(self.tmp) / "t.sqlite3"
+        shutil.copy(DEFAULT_DB_PATH, path)
+        init_db(path).close()
+        self.db = sqlite3.connect(path)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA foreign_keys = ON")
+        # 규칙으로 서류·배점을 이미 만든 공고 두 건 (예전 기준이면 AI 대상이 아님)
+        nos = [r[0] for r in self.db.execute(READABLE.replace("GROUP BY", """AND EXISTS (SELECT 1 FROM evaluation_rule e
+                   WHERE e.notice_no=a.notice_no) GROUP BY""") + " LIMIT 2")]
+        self.new, self.old = nos
+        with self.db:
+            for no in nos:  # 규칙이 만든 제출서류 1개
+                self.db.execute("DELETE FROM required_document_item WHERE notice_no=?", (no,))
+                self.db.execute("""INSERT INTO required_document_item (notice_no, stage, position, name, requirement_type,
+                                   updated_by) VALUES (?, 'BASIC', 1, '입찰참가신청서', 'REQUIRED', 'PARSER')""", (no,))
+            self.db.execute("DELETE FROM admin_review WHERE notice_no IN (?, ?)", nos)
+            self.db.execute("UPDATE llm_draft_policy SET full_draft_since='2026-12-10T15:00:00+09:00'")
+            self.db.execute("UPDATE bid_notice SET attend_req_close_at='2001-01-01 18:00:00', first_seen_at=? "
+                            "WHERE notice_no=?", ("2026-12-10T16:00:00+09:00", self.new))  # 적용 뒤 처음 본 공고
+            self.db.execute("UPDATE bid_notice SET attend_req_close_at='2001-01-01 18:00:00', first_seen_at=? "
+                            "WHERE notice_no=?", ("2026-12-01T09:00:00+09:00", self.old))  # 적용 전 공고
+        self.att = self.db.execute("SELECT id FROM bid_attachment WHERE notice_no=? AND doc_kind='NOTICE'",
+                                   (self.new,)).fetchone()[0]
+        self.parser_docs = notices_api._required_documents(self.db, self.new)["items"]
+        self.calls = []
+
+    def tearDown(self):
+        self.db.close()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def doc(self, name="사업자등록증 사본"):
+        return {"stage": "BASIC", "name": name, "requirement_type": "REQUIRED", "source_attachment_id": self.att}
+
+    def full(self, no, items, status="ready", key="items"):
+        return {"notice_no": no, "status": status, key: items, "original_result": {key: items + [{"name": "버린 항목"}]},
+                "issues": ["확인 필요"], "validation_errors": ["버린 항목: 근거 없음"], "reason": None,
+                "model": "m", "response_id": "resp-1", "prompt_version": "p1", "document_version": "d1",
+                "attachment_ids": [self.att]}
+
+    def run_docs(self, fn, **kw):
+        def call(db, no):
+            self.calls.append(no)
+            return fn(db, no)
+        return llm_drafts.run(self.db, {"documents": (call, "items")}, now="2000-01-01", log=lambda s: None, **kw)
+
+    def runs(self, no):
+        return self.db.execute("SELECT * FROM llm_draft_run WHERE notice_no=? AND kind='documents' ORDER BY id",
+                               (no,)).fetchall()
+
+    def test_targets_new_notices_only_unless_all(self):
+        self.run_docs(lambda db, no: None)
+        self.assertIn(self.new, self.calls)        # 규칙 행이 있어도 전체 초안 대상
+        self.assertNotIn(self.old, self.calls)     # 적용 전 공고는 자동으로 안 돈다
+        self.calls.clear()
+        self.run_docs(lambda db, no: None, all_notices=True)
+        self.assertIn(self.old, self.calls)
+
+    def test_fixed_list_types_are_not_document_targets(self):
+        from unittest import mock
+        with mock.patch.object(llm_drafts.document_sets, "classify", return_value={"name": "소방시설공사"}):
+            self.run_docs(lambda db, no: None, all_notices=True)
+        self.assertEqual(self.calls, [])
+        self.assertFalse(llm_drafts.keeps_list(self.db, "rules", self.new))  # 배점은 그대로 대상
+
+    def test_states_and_original_result(self):
+        seen = {}
+
+        def draft(db, no):
+            seen["running"] = admin_review.llm_state(db, "documents", no)["state"]
+            return self.full(no, [self.doc()])
+        out = self.run_docs(draft, notices={self.new})
+        self.assertEqual(out["documents"]["saved"], [self.new])
+        self.assertEqual(seen["running"], "RUNNING")
+        (run,) = self.runs(self.new)
+        self.assertEqual((run["state"], run["ai_status"], run["response_id"]), ("DONE", "ready", "resp-1"))
+        self.assertEqual(len(json.loads(run["original_result"])["items"]), 2)  # 검증 전 응답 그대로
+        self.assertEqual(json.loads(run["items"])[0]["name"], "사업자등록증 사본")
+        review = admin_review.get_review(self.db, llm_drafts.SYSTEM, "documents", self.new)
+        self.assertEqual((review["status"], review["llm"]["state"], review["llm"]["validation_errors"]),
+                         ("DRAFT", "DONE", ["버린 항목: 근거 없음"]))
+        listed = {r["notice_no"]: r for r in admin_review.list_reviews(
+            self.db, llm_drafts.SYSTEM, "documents", "2000-01-01")["reviews"]}
+        self.assertEqual(listed[self.new]["llm"]["state"], "DONE")
+        # 반영 전에는 사용자 화면에 규칙 목록이 그대로
+        self.assertEqual([d["name"] for d in self.parser_docs], ["입찰참가신청서"])
+        self.assertEqual(notices_api._required_documents(self.db, self.new)["items"], self.parser_docs)
+
+    def test_empty_and_failures_are_not_done(self):
+        out = self.run_docs(lambda db, no: self.full(no, [], status="empty") | {"reason": "Model returned no items"},
+                            notices={self.new})
+        self.assertEqual(out["documents"]["saved"], [])
+        self.run_docs(lambda db, no: self.full(no, []), notices={self.new})                 # ready 인데 0개
+        self.run_docs(lambda db, no: self.full(no, [{"name": "x"}]), notices={self.new})    # 저장 검사 거절
+        self.assertEqual([(r["state"], r["ai_status"]) for r in self.runs(self.new)],
+                         [("FAILED", "empty"), ("FAILED", "empty"), ("FAILED", "save_failed")])
+        self.assertEqual(admin_review.get_review(self.db, llm_drafts.SYSTEM, "documents", self.new)["status"], "TODO")
+        self.assertEqual(self.runs(self.new)[0]["original_result"] is not None, True)
+
+    def test_failed_today_waits_until_next_day(self):
+        today = datetime.now(admin_review.KST).strftime("%Y-%m-%d")
+        with self.db:
+            self.db.execute("UPDATE bid_notice SET attend_req_close_at='9999-01-01 18:00:00' WHERE notice_no=?",
+                            (self.new,))
+        run = lambda **kw: llm_drafts.run(self.db, {"documents": (lambda db, no: self.calls.append(no), "items")},
+                                         now=today + " 09:00:00", log=lambda s: None, **kw)
+        run()
+        self.assertIn(self.new, self.calls)
+        self.calls.clear()
+        run()                                     # 같은 날: 다시 안 부름
+        self.assertNotIn(self.new, self.calls)
+        run(notices={self.new})                   # 직접 지정하면 부름
+        self.assertIn(self.new, self.calls)
+
+    def test_publish_history_keeps_llm_run(self):
+        self.run_docs(lambda db, no: self.full(no, [self.doc()]), notices={self.new})
+        run_id = self.runs(self.new)[0]["id"]
+        admin = {"is_admin": True, "user_id": None}
+        admin_review.save_draft(self.db, admin, "documents", self.new,
+                                {"items": [self.doc(), self.doc("법인등기부등본")]})  # 관리자가 1개 추가
+        admin_review.publish(self.db, admin, "documents", self.new)
+        admin_review.save_draft(self.db, admin, "documents", self.new, {"items": [self.doc()]})
+        admin_review.publish(self.db, admin, "documents", self.new)
+        pubs = self.db.execute("SELECT llm_run_id, items FROM admin_review_publish WHERE notice_no=? ORDER BY id",
+                               (self.new,)).fetchall()
+        self.assertEqual([(p["llm_run_id"], len(json.loads(p["items"]))) for p in pubs], [(run_id, 2), (run_id, 1)])
+        self.assertEqual(len(json.loads(self.runs(self.new)[0]["items"])), 1)  # 최초 AI 결과는 그대로
 
 
 if __name__ == "__main__":
