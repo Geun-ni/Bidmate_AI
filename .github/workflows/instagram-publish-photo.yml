@@ -5,8 +5,8 @@ on:
     branches: [main]
     types: [opened, reopened, synchronize, closed]
     paths:
-      - '.github/instagram-posts/*.json'
-      - '.github/instagram-posts/assets/**'
+      - 'docs/promotion/instagram/posts/*.json'
+      - 'docs/promotion/instagram/assets/**'
   workflow_dispatch:
     inputs:
       image_url:
@@ -14,7 +14,7 @@ on:
         required: false
         type: string
       image_path:
-        description: PNG or JPEG path under .github/instagram-posts/assets/ on main
+        description: PNG or JPEG path under docs/promotion/instagram/assets/ on main
         required: false
         type: string
       caption:
@@ -54,7 +54,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" \
-            --jq '.[] | select(.status == "added" and (.filename | test("^\\.github/instagram-posts/[A-Za-z0-9_-]+\\.json$"))) | .filename' \
+            --jq '.[] | select(.status == "added" and (.filename | test("^docs/promotion/instagram/posts/[A-Za-z0-9_-]+\\.json$"))) | .filename' \
             > "$RUNNER_TEMP/instagram-posts.txt"
           mapfile -t posts < "$RUNNER_TEMP/instagram-posts.txt"
           case "${#posts[@]}" in

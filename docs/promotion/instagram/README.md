@@ -5,11 +5,11 @@
 ## PR로 검토한 뒤 자동 게시
 
 1. GitHub Actions 워크플로를 `main`에 반영한다. 저장소의 Actions Secret `INSTAGRAM_ACCESS_TOKEN`에는 `srm_bidmate`를 공유한 Meta 통합 로그인 토큰을 등록한다.
-2. 같은 저장소에서 작업 브랜치를 만든다. 사진을 `.github/instagram-posts/assets/입찰메이트_메인화면.png`에 추가하고, 아래 예시를 `.github/instagram-posts/beta-announcement.json`처럼 영문·숫자·하이픈·밑줄로 이름을 지어 같은 PR에 추가한다.
+2. 같은 저장소에서 작업 브랜치를 만든다. 사진을 `docs/promotion/instagram/assets/입찰메이트_메인화면.png`에 추가하고, 아래 예시를 `docs/promotion/instagram/posts/beta-announcement.json`처럼 영문·숫자·하이픈·밑줄로 이름을 지어 같은 PR에 추가한다.
 
 ```json
 {
-  "image_path": ".github/instagram-posts/assets/입찰메이트_메인화면.png",
+  "image_path": "docs/promotion/instagram/assets/입찰메이트_메인화면.png",
   "caption": "입찰메이트 업데이트 소식을 소개합니다."
 }
 ```

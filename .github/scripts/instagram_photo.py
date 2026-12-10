@@ -18,7 +18,7 @@ from urllib.request import Request, urlopen
 GRAPH_API = "https://graph.facebook.com/v27.0"
 ACCOUNT = "srm_bidmate"
 ACCOUNT_ID = "17841461629184910"
-PHOTO_DIRECTORY = Path(".github/instagram-posts/assets")
+PHOTO_DIRECTORY = Path("docs/promotion/instagram/assets")
 MEDIA_BRANCH = "instagram-media"
 
 
