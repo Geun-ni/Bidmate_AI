@@ -1620,9 +1620,9 @@ def pq_details(text, price, srm_amount=None):
     # 다. 신용도 — 업체 자본비율·유동비율 ÷ 업종 평균 비율 구간
     credit = []
     for name, key, start, avg_re in (("자본비율", "equity_ratio", "(1)자본비율",
-                                      r"평균\s*자기자본비율\s*:\s*(?:\(\d{4}년도\)\s*)?([\d.]+)\s*%"),
+                                      r"평균\s*자기자본비율\s*:\s*(?:\(\d{4}년도?\)\s*)?([\d.]+)\s*%"),
                                      ("유동비율", "current_ratio", "(2) 유동비율",
-                                      r"평균\s*유동비율\s*:\s*(?:\(\d{4}년도\)\s*)?([\d.]+)\s*%")):
+                                      r"평균\s*유동비율\s*:\s*(?:\(\d{4}년도?\)\s*)?([\d.]+)\s*%")):
         s = sec.find(start)
         seg = sec[s:].split("\n")[0] if s >= 0 else ""
         if name == "자본비율" and "(2) 유동비율" in seg:
@@ -1884,7 +1884,9 @@ def extract_notice(db, notice_no, docs=None):
                     p["base_amount"], p["base_amount_source"] = amounts[0], "SRM 사정액"
                 else:
                     p["base_amount_source"] = "기준서"
-                    if amounts[0] and p["base_amount"] != amounts[0]:
+                    if amounts[0] and 0 < abs(p["base_amount"] - amounts[0]) <= 10:  # 몇 원 차이는 SRM 값을 쓴다
+                        p["base_amount"], p["base_amount_source"] = amounts[0], "SRM 사정액"
+                    elif amounts[0] and p["base_amount"] != amounts[0]:
                         issues.append(f"기준서 사정액 {p['base_amount']:,} ≠ SRM 사정액 {amounts[0]:,}")
             elif p.get("denominator") == "예비가격기초금액":
                 p["base_amount"], p["base_amount_source"] = amounts[1], "SRM 예비가격기초금액"
