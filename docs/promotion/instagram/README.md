@@ -23,4 +23,6 @@
 
 - **Actions → Check Instagram connection → Run workflow**에서 토큰과 팀 계정 연결을 확인한다.
 - **Publish Instagram photo → Run workflow**에서 `main`에 올라간 사진의 `image_path` 또는 공개 JPEG 주소 `image_url` 중 하나와 캡션을 입력하고 `publish`를 선택한다. 해제하면 계정 연결만 확인한다.
+- 게시하지 않고 Meta가 사진을 받아들이는지만 보려면 `publish`는 해제하고 `dry_run`을 선택한다. 사진을 이 저장소의 `instagram-media` 브랜치에 올리고 Meta에 게시물 컨테이너만 만든 뒤 `Dry run OK` 로그를 남긴다. 인스타그램에는 올라가지 않는다.
+- 사진 비율은 3:4~1.91:1이면 통과한다. 3:4(세로형)는 Meta가 받아들이는지 확인 중이므로 `dry_run`으로 먼저 확인한다.
 - 게시 요청이 시간 초과하거나 결과가 불명확한 경우, 피드에 이미 보이는지 확인한 뒤 다시 게시할지 결정한다.

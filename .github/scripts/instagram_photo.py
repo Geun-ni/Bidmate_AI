@@ -64,8 +64,8 @@ def photo_as_jpeg(image_path):
         raise ValueError("The file could not be read as a PNG or JPEG.") from None
 
     width, height = photo.size
-    if not 0.8 <= width / height <= 1.91:
-        raise ValueError("Use a photo with an aspect ratio between 4:5 and 1.91:1.")
+    if not 0.75 <= width / height <= 1.91:
+        raise ValueError("Use a photo with an aspect ratio between 3:4 and 1.91:1.")
     photo.thumbnail((1440, 1800), Image.Resampling.LANCZOS)
     canvas = Image.new("RGB", photo.size, "white")
     canvas.paste(photo, mask=photo.getchannel("A"))
@@ -202,11 +202,16 @@ def account_id(token):
     return ACCOUNT_ID
 
 
-def publish_photo(token, account, post):
+def prepare_photo(token, account, post):
     container = meta_request(token, f"/{account}/media", "Photo preparation", post)
     container_id = str(container.get("id", ""))
     if not container_id.isascii() or not container_id.isdigit():
         raise ValueError("Meta did not return a photo container ID.")
+    return container_id
+
+
+def publish_photo(token, account, post):
+    container_id = prepare_photo(token, account, post)
     try:
         result = meta_request(token, f"/{account}/media_publish", "Photo publishing",
                               {"creation_id": container_id})
@@ -220,7 +225,7 @@ def publish_photo(token, account, post):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("validate", "check", "publish"))
+    parser.add_argument("mode", choices=("validate", "check", "publish", "dry-run"))
     parser.add_argument("post_file", nargs="?", type=Path)
     parser.add_argument("--prompt-token", action="store_true", help="Read the token without echoing it.")
     parser.add_argument("--show-token-input", action="store_true", help="Read the token with visible input.")
@@ -247,7 +252,7 @@ def main():
         else:
             token = os.environ.get("INSTAGRAM_ACCESS_TOKEN", "")
         account = account_id(token)
-        if args.mode == "publish":
+        if args.mode in ("publish", "dry-run"):
             if "image_path" in post:
                 try:
                     post = {"image_url": host_photo(jpeg), "caption": post["caption"]}
@@ -255,6 +260,10 @@ def main():
                     raise ValueError(f"GitHub photo hosting failed (HTTP {error.code}).") from None
                 except (OSError, KeyError, TypeError):
                     raise ValueError("GitHub photo hosting failed or returned an unreadable response.") from None
+            if args.mode == "dry-run":
+                container_id = prepare_photo(token, account, post)
+                print(f"Dry run OK: Meta accepted the photo (container ID {container_id}). Nothing was published.")
+                return 0
             media_id = publish_photo(token, account, post)
             print(f"Published to @{ACCOUNT}. Instagram media ID: {media_id}")
         else:
