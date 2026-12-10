@@ -15,7 +15,7 @@ from backend.db.init_db import DEFAULT_DB_PATH
 SCOPE = """company_id_src = 'COM01' AND purchase_type = 'ConstructionService' AND bid_type = 'QualifiedEval'"""
 OPEN = """is_open = 1 AND (attend_req_close_at IS NULL OR attend_req_close_at >= :now)"""
 LIST_COLUMNS = ("notice_no", "title", "notice_date", "first_seen_at", "attend_req_begin_at", "attend_req_close_at",
-                "bid_begin_at", "bid_end_at", "presumed_price")
+                "bid_begin_at", "bid_end_at", "presumed_price", "item_type")  # item_type: Construction(공사)·Service(용역)
 # PQ(사전심사) 공고: 서류 심사 통과 업체만 가격을 내서 적격심사 배점·점수·서류 요약이 맞지 않는다.
 # 참가자격 조건·원문은 그대로 주고, 배점·필요서류는 저장된 값이 있어도 안내만 준다 (공고명의 'PQ'로 판별)
 PQ_MESSAGE = "PQ 공고건 요약은 아직 준비 중입니다. 공고문과 적격심사기준 원문을 확인해주세요"

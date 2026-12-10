@@ -1,0 +1,53 @@
+# 수집이 끝나면 Actions 탭에서 Run workflow 를 눌러 오늘 신규 공고 안내 게시 요청 PR 을 만든다.
+# 이미지(건수 표시)와 캡션을 확인하고 PR 을 머지하면 'Publish Instagram photo' 가 @srm_bidmate 에 게시한다.
+# 오늘 신규 공고가 0건이거나 오늘 PR 이 이미 있으면 아무것도 안 한다.
+# 필요한 설정: Settings → Actions → General → "Allow GitHub Actions to create and approve pull requests"
+name: Instagram collect post PR
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  collect-pr:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install font and Pillow
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q python3-pil
+          curl -fsSL -o Pretendard-ExtraBold.otf \
+            https://raw.githubusercontent.com/orioncactus/pretendard/v1.3.9/packages/pretendard/dist/public/static/Pretendard-ExtraBold.otf
+      - name: Make post request
+        id: post
+        run: python3 .github/scripts/instagram_collect_post.py
+      - name: Open PR
+        if: steps.post.outputs.file != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          POST_FILE: ${{ steps.post.outputs.file }}
+          IMAGE_FILE: ${{ steps.post.outputs.image }}
+          COUNT: ${{ steps.post.outputs.count }}
+          DAY: ${{ steps.post.outputs.date }}
+        run: |
+          branch="promo/collect-$DAY"
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            echo "오늘 PR 브랜치가 이미 있음: $branch"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add "$POST_FILE" "$IMAGE_FILE"
+          git commit -m "인스타 게시: $DAY 신규 공고 ${COUNT}건"
+          git push origin "$branch"
+          gh pr create --base main --head "$branch" \
+            --title "인스타 게시: $DAY 신규 공고 ${COUNT}건" \
+            --body "오늘 수집된 신규 공고 ${COUNT}건 안내 게시 요청이에요. 이미지와 캡션을 확인하고 머지하면 인스타에 올라가요. 게시하지 않을 거면 머지하지 말고 닫아 주세요."
