@@ -5,6 +5,7 @@ import "./SummaryTab.css";
 import { CATEGORY_LABEL, ruleDetail, useEvaluation } from "../../lib/useEvaluation.js";
 import { useAppState } from "../../state/AppState.jsx";
 import { Disclaimer, EmptyState, JudgmentBadge, NoticeBox, Source, Term } from "../ui.jsx";
+import { PQ_MESSAGE } from "../../lib/adapt.js";
 import Attachments, { CriteriaFiles, criteriaHint } from "./Attachments.jsx";
 import { FeedbackReaction } from "../Feedback.jsx";
 import Briefing from "./Briefing.jsx";
@@ -49,7 +50,9 @@ export default function SummaryTab({ notice }) {
                   <td>{item.company}</td>
                   <td>
                     {item.status ? <JudgmentBadge status={item.status} compact /> : <span className="muted small">-</span>}
-                    <p className="xsmall muted" style={{ marginTop: 4 }}>{item.reason}</p>
+                    {/* 충족·해당 없음·불일치는 뱃지·공고 조건 칸과 같은 내용이라 문장을 숨긴다 (#136). 확인 필요는 할 일을 알려 주므로 유지.
+                        reason 값 자체는 AI 질문 답변에서도 쓰므로 그대로 둔다 */}
+                    {!["MATCH", "NOT_APPLICABLE", "MISMATCH"].includes(item.status) && <p className="xsmall muted" style={{ marginTop: 4 }}>{item.reason}</p>}
                     <Source text={item.source} label="근거" />
                   </td>
                   <td>
@@ -248,6 +251,16 @@ function Criteria({ ev, notice }) {
   if (ev.state === "loading") return <div className="skeleton" style={{ height: 120, marginTop: 12 }} />;
   if (ev.state === "error") return <EmptyState title="배점을 불러오지 못했습니다">{ev.error.message}</EmptyState>;
   const { evaluation } = ev;
+  if (notice.isPq || evaluation.pq) {
+    return (
+      <div style={{ marginTop: 12 }}>
+        <NoticeBox tone="info">
+          <strong className="hint-line">PQ(사전심사) 공고입니다.</strong>{evaluation.reason || PQ_MESSAGE}
+          <CriteriaFiles notice={notice} />
+        </NoticeBox>
+      </div>
+    );
+  }
   if (!evaluation.rules.length) {
     return (
       <div style={{ marginTop: 12 }}>
