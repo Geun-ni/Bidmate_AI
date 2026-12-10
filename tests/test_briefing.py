@@ -38,12 +38,13 @@ class BriefingTest(unittest.TestCase):
         init_db(self.path).close()
         self.patches = [mock.patch.object(notices_api, "DEFAULT_DB_PATH", self.path),
                         mock.patch.object(companies_api, "DEFAULT_DB_PATH", self.path),
-                        mock.patch.dict(os.environ, {"BRIEFING_DAILY_LLM_LIMIT": "10"})]
+                        mock.patch.dict(os.environ, {"BRIEFING_DAILY_LLM_LIMIT": ""}),  # 설정 없음 = 제한 없음
+                        mock.patch.object(auth, "ENV_PATH", Path(self.tmp) / "없는.env")]
         for p in self.patches:
             p.start()
         self.db = companies_api.connect(self.path)
         self.no = self.db.execute(f"""SELECT e.notice_no FROM evaluation_rule e JOIN bid_notice n USING (notice_no)
-            WHERE {notices_api.SCOPE} GROUP BY e.notice_no ORDER BY e.notice_no LIMIT 1""").fetchone()[0]
+            WHERE {notices_api.SCOPE} AND instr(n.title, 'PQ') = 0 GROUP BY e.notice_no ORDER BY e.notice_no LIMIT 1""").fetchone()[0]
 
     def tearDown(self):
         self.db.close()
@@ -67,15 +68,54 @@ class BriefingTest(unittest.TestCase):
                             "AND parent_id IS NULL AND category!='PASS_SCORE'", (self.no,))
         self.assertEqual(briefing.get_briefing(self.db, self.no)["status"], "missing")
 
-    def test_daily_limit_and_failure(self):
-        with mock.patch.dict(os.environ, {"BRIEFING_DAILY_LLM_LIMIT": "1"}):
-            def broken(*a, **k):
-                raise RuntimeError("API 오류")
-            with self.assertRaises(briefing.BriefingFailed):
-                briefing.generate(self.db, self.no, broken)
-            self.assertEqual(briefing.get_briefing(self.db, self.no)["status"], "missing")  # 만드는 중 표시는 지운다
-            with self.assertRaises(briefing.LimitReached):              # 실패한 시도도 한도에 센다
-                briefing.generate(self.db, self.no, fake([]))
+    def test_failure_clears_generating(self):
+        def broken(*a, **k):
+            raise RuntimeError("API 오류")
+        with self.assertRaises(briefing.BriefingFailed):
+            briefing.generate(self.db, self.no, broken)
+        self.assertEqual(briefing.get_briefing(self.db, self.no)["status"], "missing")  # 만드는 중 표시는 지운다
+        self.assertEqual(briefing.generate(self.db, self.no, fake([]))["status"], "ready")  # 다시 누르면 다시 시도
+
+    def test_no_daily_limit(self):
+        """#115: 서로 다른 공고 11건을 같은 날 새로 만들어도 하루 한도에 막히지 않는다 (양수 설정값도 한도 아님)"""
+        nos = [r[0] for r in self.db.execute(f"""SELECT e.notice_no FROM evaluation_rule e JOIN bid_notice n USING (notice_no)
+            WHERE {notices_api.SCOPE} GROUP BY e.notice_no ORDER BY e.notice_no LIMIT 11""")]
+        self.assertEqual(len(nos), 11)
+        calls = []
+        with mock.patch.dict(os.environ, {"BRIEFING_DAILY_LLM_LIMIT": "10"}):
+            for no in nos:
+                self.assertEqual(briefing.generate(self.db, no, fake(calls))["status"], "ready")
+        self.assertEqual(len(calls), 11)
+        for no in nos:  # 다시 조회·생성해도 저장된 결과를 써서 추가 호출 없음
+            self.assertEqual(briefing.get_briefing(self.db, no)["status"], "ready")
+            briefing.generate(self.db, no, fake(calls))
+        self.assertEqual(len(calls), 11)
+
+    def test_blank_setting_means_no_limit(self):
+        """.env 에 'BRIEFING_DAILY_LLM_LIMIT=' 처럼 값만 비어 있어도 새로 만들 수 있다 (#115)"""
+        env = Path(self.tmp) / ".env"
+        for line in ("BRIEFING_DAILY_LLM_LIMIT=", "BRIEFING_DAILY_LLM_LIMIT=  "):
+            env.write_text(line, encoding="utf-8")
+            with mock.patch.object(auth, "ENV_PATH", env):
+                self.assertFalse(briefing._disabled())
+        env.write_text("BRIEFING_DAILY_LLM_LIMIT=0", encoding="utf-8")
+        with mock.patch.object(auth, "ENV_PATH", env):
+            self.assertTrue(briefing._disabled())
+        with mock.patch.dict(os.environ, {"BRIEFING_DAILY_LLM_LIMIT": " "}):
+            self.assertFalse(briefing._disabled())
+
+    def test_zero_blocks_new_but_keeps_saved(self):
+        """BRIEFING_DAILY_LLM_LIMIT=0: 새로 만들기만 막고 저장된 요약은 그대로 보인다"""
+        briefing.generate(self.db, self.no, fake([]))
+        other = self.db.execute(f"""SELECT e.notice_no FROM evaluation_rule e JOIN bid_notice n USING (notice_no)
+            WHERE {notices_api.SCOPE} AND instr(n.title, 'PQ') = 0 AND e.notice_no != ? GROUP BY e.notice_no LIMIT 1""", (self.no,)).fetchone()[0]
+        calls = []
+        with mock.patch.dict(os.environ, {"BRIEFING_DAILY_LLM_LIMIT": "0"}):
+            self.assertEqual(briefing.get_briefing(self.db, self.no)["status"], "ready")
+            self.assertEqual(briefing.generate(self.db, self.no, fake(calls))["status"], "ready")
+            with self.assertRaises(briefing.LimitReached):
+                briefing.generate(self.db, other, fake(calls))
+        self.assertEqual(calls, [])
 
     def test_concurrent_requests_call_once(self):
         calls, results = [], []

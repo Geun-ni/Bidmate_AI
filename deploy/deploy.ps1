@@ -15,7 +15,7 @@ param([switch]$SkipFrontend)
 $ErrorActionPreference = "Stop"
 $Key = "$HOME\.ssh\bidmate_ed25519"
 $Server = "root@211.233.216.208"
-$Site = "https://211-233-216-208.sslip.io"
+$Site = "https://bidmate.kro.kr"
 $Root = Split-Path -Parent $PSScriptRoot
 
 function Invoke-Remote([string]$Command) {
@@ -68,8 +68,8 @@ if (-not $SkipFrontend) {
 }
 
 Write-Host "4. 확인"
-# 공고 목록은 로그인 없이 200, 상세는 로그인해야 열린다 (#70) → 401 이면 정상
-foreach ($check in @(@("/", 200), @("/api/notices", 200), @("/api/notices/x", 401))) {
+# 공고 목록·상세는 로그인 없이 열린다 (#107, 없는 공고는 404). AI 브리핑은 로그인해야 열린다 → 401 이면 정상
+foreach ($check in @(@("/", 200), @("/api/notices", 200), @("/api/notices/x", 404), @("/api/notices/x/briefing", 401))) {
     $path, $want = $check
     try { $code = (Invoke-WebRequest -Uri "$Site$path" -UseBasicParsing -TimeoutSec 30).StatusCode }
     catch [System.Net.WebException] { $code = [int]$_.Exception.Response.StatusCode }

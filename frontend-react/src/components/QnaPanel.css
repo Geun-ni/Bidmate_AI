@@ -34,7 +34,7 @@
 /* 질문 기준 */
 .qna-context { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 8px 16px; border-bottom: 1px solid var(--border); background: var(--surface-2); }
 .qna-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 3px 4px 3px 10px; border-radius: var(--pill); background: var(--brand-soft); font-size: .78rem; font-weight: 650; }
-.qna-chip-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 170px; font-weight: 500; }
+.qna-chip-title { max-width: 170px; font-weight: 500; overflow-wrap: anywhere; }
 .qna-chip button { border: 0; background: transparent; cursor: pointer; color: var(--text-3); padding: 0 6px; font-size: .75rem; }
 
 /* 대화 */
@@ -69,7 +69,7 @@
 
 @media (max-width: 560px) {
   .qna-fab { right: 14px; bottom: 14px; height: 46px; padding: 0 14px; }
-  .qna-fab-label { display: none; }
+  .qna-fab-label { font-size: .8rem; }
   .qna-panel { inset: 0; width: 100%; border-radius: 0; border: 0; }
 }
 
@@ -90,3 +90,5 @@
 .qna-msg.bot .qna-note { border-color: var(--warn-soft); }
 .qna-note-original .qna-note-badge { background: var(--soft); color: var(--text-2); }
 .qna-msg.bot .qna-note-original { border-color: var(--border); }
+.qna-connect { justify-self: start; margin-top: 6px; color: var(--brand); font-weight: 650; text-decoration: none; }
+.qna-connect:hover { text-decoration: underline; }

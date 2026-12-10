@@ -31,8 +31,17 @@ function validate(form, { isNew, company }) {
   return errors;
 }
 
-export default function CompanyForm() {
-  const { user, company, companies, joinRequests, companyLoading, refreshCompany, selectCompany, testMode, saveTestCompany } = useAppState();
+/**
+ * 업체정보 등록·수정. adminTarget 을 주면 관리자 모드: 그 업체를 관리자 권한으로 보거나(adminMode "view") 고친다("edit")
+ * (합류·나가기·알림 설정 등 "내 업체"용 칸은 숨기고, 저장 전에 확인 창을 띄운다). onAdminDone(saved|null)
+ */
+export default function CompanyForm({ adminTarget = null, adminMode = "edit", onAdminDone }) {
+  const app = useAppState();
+  const { user, companies, joinRequests, companyLoading, refreshCompany, selectCompany, saveTestCompany } = app;
+  const admin = Boolean(adminTarget);
+  const adminView = admin && adminMode === "view";
+  const company = adminTarget ?? app.company;
+  const testMode = !admin && app.testMode;
   const navigate = useNavigate();
   const isNew = !company;
   const [form, setForm] = useState(EMPTY);
@@ -56,6 +65,24 @@ export default function CompanyForm() {
     setDup(null);
   }, [company]);
 
+  // 사업자번호 10자리를 입력하면 이미 등록된 업체인지 바로 확인한다 (저장 전에 합류 안내)
+  const [brnDup, setBrnDup] = useState(null);
+  const brnDigits = digits(form.bizNo);
+  useEffect(() => {
+    setBrnDup(null);
+    if (testMode || brnDigits.length !== 10 || brnDigits === digits(company?.bizNo)) return undefined;
+    let alive = true;
+    const t = setTimeout(() => {
+      api.lookupCompany(brnDigits)
+        .then((r) => alive && setBrnDup(r.companies.find((c) => c.company_id !== company?.id) ?? null))
+        .catch(() => {}); // 확인 실패는 저장할 때 서버가 다시 막는다
+    }, 300);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [brnDigits, company, testMode]);
+
   useEffect(() => preloadPostcode(), []); // 주소 검색 스크립트 미리 불러오기
   useEffect(() => {
     api.fetchQualifications().then((r) => setQualOptions(r.qualifications)).catch(() => setQualOptions([]));
@@ -71,7 +98,7 @@ export default function CompanyForm() {
     let alive = true;
     const t = setTimeout(() => {
       api
-        .searchLicenses(q)
+        .searchLicenses(q.toUpperCase()) // 서버는 코드를 대문자로만 찾는다 (a04 → A04)
         .then((r) => alive && setResults(r.licenses.filter((l) => !form.licenses.some((x) => x.code === l.license_code)).slice(0, 12)))
         .catch(() => alive && setResults([]));
     }, 250);
@@ -81,7 +108,7 @@ export default function CompanyForm() {
     };
   }, [query, form.licenses]);
 
-  if (user === undefined || (user && companyLoading && !company)) {
+  if (user === undefined || (user && companyLoading && !company && !admin)) {
     return <div className="card card-pad"><div className="skeleton" style={{ height: 200 }} /></div>;
   }
   if (!user) {
@@ -163,8 +190,18 @@ export default function CompanyForm() {
       }
       return;
     }
+    if (admin && !window.confirm(`관리자 권한으로 「${company.name}」 업체정보를 수정합니다. 저장할까요?`)) {
+      setSaving(false);
+      return;
+    }
     try {
       const body = toCompanyPayload(form, { includeAddress: Boolean(form.juso) });
+      if (admin) {
+        const saved = await api.updateCompany(company.id, body);
+        if (app.company?.id === company.id) await refreshCompany(company.id); // 관리자 자신의 업체를 고친 경우 화면도 갱신
+        onAdminDone?.(saved);
+        return;
+      }
       const saved = isNew ? await api.createCompany(body) : await api.updateCompany(company.id, body);
       await refreshCompany(saved.company_id);
       navigate("/", { state: { saved: true } });
@@ -179,12 +216,26 @@ export default function CompanyForm() {
   const err = (key) => (errors[key] ? <p className="field-error" id={`${key}-err`}>{errors[key]}</p> : null);
   const inv = (key) => ({ "aria-invalid": Boolean(errors[key]), "aria-describedby": errors[key] ? `${key}-err` : undefined });
   const myRole = companies.find((c) => c.company_id === company?.id)?.role;
-  // 업체정보 수정은 소유자·관리자만 (구성원은 보기만)
-  const canEdit = isNew || testMode || myRole === "OWNER" || user.is_admin;
+  // 업체정보 수정은 소유자만 (구성원·관리자는 보기만)
+  const canEdit = admin ? !adminView : isNew || testMode || myRole === "OWNER";
   const pending = joinRequests.filter((r) => r.membership_status === "PENDING");
 
+  // 관리자는 업체를 새로 등록하거나 합류하지 않고, 전체 업체 조회·수정 화면으로 안내한다
+  if (isNew && !testMode && !admin && user.is_admin) {
+    return (
+      <div className="company-form">
+        <div>
+          <h1 className="page-title">업체정보</h1>
+          <p className="page-sub">관리자 계정은 업체를 등록하거나 합류하지 않습니다. 아래에서 전체 업체를 보고 고칠 수 있습니다.</p>
+        </div>
+        <AdminCompaniesLink />
+        <NotificationCard />
+      </div>
+    );
+  }
+
   // 업체가 없으면 먼저 새로 등록할지, 동료가 등록한 업체에 합류할지 고른다
-  if (isNew && !testMode && start !== "create") {
+  if (isNew && !testMode && !admin && start !== "create") {
     return (
       <div className="company-form">
         <div>
@@ -211,14 +262,34 @@ export default function CompanyForm() {
     );
   }
 
+  // 입력칸에서 Enter로 바로 저장되지 않게 한다 (저장 버튼으로만 저장)
+  const blockEnter = (e) => {
+    if (e.key === "Enter" && e.target.tagName === "INPUT") e.preventDefault();
+  };
+
   return (
-    <form className="company-form" onSubmit={submit} noValidate>
+    <form className="company-form" onSubmit={submit} onKeyDown={blockEnter} noValidate>
+      {admin && (
+        <div>
+          <button type="button" className="btn btn-sm" onClick={() => onAdminDone?.(null)}>← 목록으로</button>
+        </div>
+      )}
       <div>
-        <h1 className="page-title">업체정보</h1>
-        <p className="page-sub">입력한 면허·자격·지역으로 참가할 수 있는 공고를 찾아 드립니다.</p>
+        <h1 className="page-title">{adminView ? "업체정보 조회 (관리자)" : admin ? "업체정보 수정 (관리자)" : "업체정보"}</h1>
+        <p className="page-sub">
+          {adminView ? `「${company.name}」 업체 정보입니다. 고치려면 [업체정보 수정 (관리자)]에서 하세요.`
+            : admin ? `「${company.name}」 업체를 관리자 권한으로 고칩니다.` : "입력한 면허·자격·지역으로 참가할 수 있는 공고를 찾아 드립니다."}
+        </p>
       </div>
 
-      {companies.length > 1 && (
+      {admin && !adminView && (
+        <NoticeBox tone="warn" icon="!">
+          <strong>관리자 권한으로 다른 업체 정보를 고치는 중입니다.</strong> 업체가 요청했거나 잘못된 정보를 바로잡을 때만 수정하세요. 저장하면 그 업체 구성원 모두의 추천 결과가 바뀝니다.
+        </NoticeBox>
+      )}
+      {!admin && user.is_admin && <AdminCompaniesLink />}
+
+      {!admin && companies.length > 1 && (
         <div className="field">
           <label className="field-label" htmlFor="company-pick">수정할 업체</label>
           <Select
@@ -230,9 +301,9 @@ export default function CompanyForm() {
         </div>
       )}
 
-      <PendingRequests requests={pending} onChanged={() => refreshCompany()} />
+      {!admin && <PendingRequests requests={pending} onChanged={() => refreshCompany()} />}
 
-      {!canEdit && (
+      {!canEdit && !admin && (
         <NoticeBox tone="info">업체정보는 <strong>업체 소유자</strong>만 수정할 수 있습니다. 바꿀 내용이 있으면 소유자에게 요청하세요.</NoticeBox>
       )}
       <NoticeBox tone="info">
@@ -249,15 +320,15 @@ export default function CompanyForm() {
         <h2 id="sec-basic" className="card-title">기본 정보</h2>
         <div className="form-grid">
           <label className="field">
-            <span className="field-label">업체명<span className="req">*</span></span>
-            <input className="input" value={form.name} onChange={(e) => set({ name: e.target.value })} {...inv("name")} />
-            {err("name")}
-          </label>
-          <label className="field">
             <span className="field-label">사업자등록번호<span className="req">*</span></span>
             <input className="input num" inputMode="numeric" placeholder="숫자 10자리" value={form.bizNo} onChange={(e) => set({ bizNo: e.target.value })} {...inv("bizNo")} />
             <span className="field-hint">동료가 이 번호로 업체를 찾아 합류를 요청합니다.</span>
             {err("bizNo")}
+          </label>
+          <label className="field">
+            <span className="field-label">업체명<span className="req">*</span></span>
+            <input className="input" value={form.name} onChange={(e) => set({ name: e.target.value })} {...inv("name")} />
+            {err("name")}
           </label>
           <label className="field">
             <span className="field-label">대표자명</span>
@@ -271,6 +342,9 @@ export default function CompanyForm() {
             {err("openingDate")}
           </label>
         </div>
+        {brnDup && (admin ? (
+          <NoticeBox tone="warn" icon="!">이 사업자등록번호는 이미 다른 업체(<strong>{brnDup.company_name}</strong>)가 쓰고 있어 저장할 수 없습니다.</NoticeBox>
+        ) : <DuplicateNotice company={brnDup} onRequested={() => refreshCompany()} />)}
       </section>
 
       <section className="card card-pad form-section" aria-labelledby="sec-region" data-reveal>
@@ -321,8 +395,9 @@ export default function CompanyForm() {
                 results.map((l) => (
                   <li key={l.license_code}>
                     <button type="button" className="search-item" onClick={() => addLicense(l)}>
-                      <span>{l.license_name}</span>
-                      <span className="muted xsmall num">{l.license_code}</span>
+                      <span>
+                        <span className="num search-code">{l.license_code}</span> {l.license_name}
+                      </span>
                     </button>
                   </li>
                 ))
@@ -377,29 +452,35 @@ export default function CompanyForm() {
       </section>
       </fieldset>
 
-      {company && (myRole === "OWNER" || user.is_admin) && <Members companyId={company.id} onOwnerChanged={() => refreshCompany(company.id)} />}
+      {admin ? <Members companyId={company.id} readOnly /> : company && myRole === "OWNER" && <Members companyId={company.id} onOwnerChanged={() => refreshCompany(company.id)} />}
 
-      {!testMode && <NotificationCard />}
+      {!testMode && !admin && <NotificationCard />}
 
-      {dup && <DuplicateNotice company={dup} onRequested={() => refreshCompany()} />}
+      {dup && (admin ? (
+        <NoticeBox tone="warn" icon="!">이 사업자등록번호는 이미 다른 업체(<strong>{dup.company_name}</strong>)가 쓰고 있어 저장할 수 없습니다.</NoticeBox>
+      ) : <DuplicateNotice company={dup} onRequested={() => refreshCompany()} />)}
       {serverError && <NoticeBox tone="danger" icon="!">{serverError}</NoticeBox>}
 
       <div className="form-actions">
         {isNew && !testMode && <button type="button" className="btn btn-ghost" onClick={() => setStart(null)}>← 처음으로</button>}
         <span className="spacer" />
-        <Link to="/" className="btn">{canEdit ? "취소" : "추천 공고로"}</Link>
-        {canEdit && <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? "저장 중…" : "저장하고 추천 공고 보기"}</button>}
+        {admin ? (
+          <button type="button" className="btn" onClick={() => onAdminDone?.(null)}>← 목록으로</button>
+        ) : (
+          <Link to="/" className="btn">{canEdit ? "취소" : "추천 공고로"}</Link>
+        )}
+        {canEdit && <button type="submit" className="btn btn-primary" disabled={saving || Boolean(brnDup)}>{saving ? "저장 중…" : admin ? "관리자 권한으로 저장" : "저장하고 추천 공고 보기"}</button>}
       </div>
 
-      {company && !testMode && (myRole === "OWNER" || myRole === "MEMBER") && (
+      {company && !testMode && !admin && (myRole === "OWNER" || myRole === "MEMBER") && (
         <CompanyExit company={company} owner={myRole === "OWNER"} onDone={() => { setStart(null); refreshCompany(null); }} />
       )}
     </form>
   );
 }
 
-/** 업체 소유자·관리자: 합류 요청 승인·거절, 소유자 넘기기 */
-function Members({ companyId, onOwnerChanged }) {
+/** 업체 소유자·관리자: 합류 요청 승인·거절, 소유자 넘기기. readOnly: 관리자 조회용 (목록만) */
+function Members({ companyId, onOwnerChanged, readOnly = false }) {
   const [members, setMembers] = useState(null);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -424,7 +505,7 @@ function Members({ companyId, onOwnerChanged }) {
       setError(e.message);
     }
   };
-  if (!members || members.length <= 1) return error ? <NoticeBox tone="danger" icon="!">{error}</NoticeBox> : null;
+  if (!members || members.length < (readOnly ? 1 : 2)) return error ? <NoticeBox tone="danger" icon="!">{error}</NoticeBox> : null;
   const LABEL = { ACTIVE: "소속", PENDING: "승인 대기", REJECTED: "거절됨" };
   return (
     <section className="card card-pad form-section" aria-labelledby="sec-members">
@@ -434,13 +515,13 @@ function Members({ companyId, onOwnerChanged }) {
           <li key={m.user_id}>
             <span>{m.email}</span>
             <span className="badge badge-outline">{m.role === "OWNER" ? "소유자" : LABEL[m.membership_status]}</span>
-            {m.role !== "OWNER" && m.membership_status === "PENDING" && (
+            {!readOnly && m.role !== "OWNER" && m.membership_status === "PENDING" && (
               <span className="member-actions">
                 <button type="button" className="btn btn-sm btn-primary" onClick={() => decide(m.user_id, "ACTIVE")}>승인</button>
                 <button type="button" className="btn btn-sm" onClick={() => decide(m.user_id, "REJECTED")}>거절</button>
               </span>
             )}
-            {m.role !== "OWNER" && m.membership_status === "ACTIVE" && (
+            {!readOnly && m.role !== "OWNER" && m.membership_status === "ACTIVE" && (
               <span className="member-actions">
                 <button type="button" className="btn btn-sm" onClick={() => handOver(m)}>소유자 넘기기</button>
               </span>
@@ -610,5 +691,21 @@ function NotificationCard() {
       <h2 id="sec-noti" className="card-title">알림 설정</h2>
       <NotificationSettings />
     </section>
+  );
+}
+
+/** 관리자: 전체 업체 조회 / 업체정보 수정 화면으로 가는 버튼 (따로) */
+function AdminCompaniesLink() {
+  return (
+    <div className="start-grid">
+      <Link to="/admin/companies" className="card card-pad start-card admin-companies-link">
+        <strong>전체 업체 조회 (관리자) →</strong>
+        <span className="small muted">전체 업체의 정보와 구성원을 봅니다. 고칠 수는 없습니다.</span>
+      </Link>
+      <Link to="/admin/companies/edit" className="card card-pad start-card admin-companies-link">
+        <strong>업체정보 수정 (관리자) →</strong>
+        <span className="small muted">업체가 요청했거나 잘못된 정보를 관리자 권한으로 고칩니다.</span>
+      </Link>
+    </div>
   );
 }

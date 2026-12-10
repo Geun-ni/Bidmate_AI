@@ -12,7 +12,17 @@
 
 /* 요약 숫자: 한 덩어리 카드를 얇은 선으로 나눈다 */
 .stat-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; background: var(--border); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
-.stat-row li { background: var(--surface); padding: 16px 18px; display: grid; gap: 2px; }
+.stat-row li { background: var(--surface); display: grid; }
+.stat-row[data-cols="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.stat-row[data-cols="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* 요약 칸: 누르면 그 공고만 보기, 다시 누르면 풀기 */
+.stat-btn { display: grid; gap: 2px; padding: 16px 18px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; box-shadow: inset 0 -3px 0 transparent; transition: background .2s, box-shadow .2s; }
+.stat-btn:hover { background: var(--soft); }
+.stat-btn[aria-pressed="true"] { background: var(--soft); box-shadow: inset 0 -3px 0 var(--ink); }
+.stat-btn[aria-pressed="true"] .stat-label { color: var(--text); }
+.stat-box { display: grid; gap: 2px; }
+.stat-reset { flex: none; white-space: nowrap; border: 0; background: transparent; padding: 0 2px; font: inherit; font-size: .74rem; font-weight: 600; color: var(--text-2); cursor: pointer; }
+.stat-reset:hover { color: var(--text); text-decoration: underline; }
 .stat-num { font-size: 1.9rem; font-weight: 800; letter-spacing: -.04em; line-height: 1.1; }
 .stat-warn .stat-num { color: var(--warn); }
 .stat-hot .stat-num { color: var(--accent); }
@@ -21,7 +31,7 @@
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px; border-radius: var(--pill); }
 .toolbar .chip-check { padding: 0 12px; white-space: nowrap; flex: none; }
 .toolbar .seg-light { flex: none; }
-.toolbar .sort { margin-left: auto; width: 128px; flex: none; }
+.toolbar .sort { margin-left: auto; width: 8.75rem; flex: none; } /* rem: 글자 크기(가+·가++)를 키우면 칸도 같이 커진다 */
 .toolbar .sel-trigger { border-radius: var(--pill); }
 .seg-light { display: inline-flex; gap: 2px; border-radius: var(--pill); padding: 3px; background: var(--soft); }
 .seg-light button { font-weight: 650; border: 0; background: transparent; height: 28px; padding: 0 14px; border-radius: var(--pill); cursor: pointer; font-size: .84rem; color: var(--text-2); transition: background .25s var(--ease), color .2s; }
@@ -34,7 +44,7 @@
   .toolbar { gap: 5px; padding: 6px; }
   .toolbar .chip-check { padding: 0 8px; gap: 4px; font-size: .78rem; height: 32px; }
   .toolbar .seg-light button { padding: 0 8px; font-size: .78rem; }
-  .toolbar .sort { width: 118px; }
+  .toolbar .sort { width: 8.25rem; }
 }
 
 @media (max-width: 960px) {
@@ -70,18 +80,18 @@
 /* 커질 때(맨 위로 돌아올 때)는 0.75초로 천천히, 작아질 때는 0.45초로 조금 빠르게 */
 .dash-sticky { --shrink: .75s cubic-bezier(.16, 1, .3, 1); transition: gap var(--shrink), padding var(--shrink), box-shadow .15s; }
 .dash-sticky .page-title { transition: font-size var(--shrink); }
-.dash-sticky .page-sub { max-height: 3.2em; overflow: hidden; transition: max-height var(--shrink), opacity var(--shrink), margin var(--shrink); }
+.dash-sticky .page-sub { max-height: 12em; overflow: hidden; /* 접기 효과용 상한. 휴대폰·큰 글자에서 설명이 잘리지 않게 넉넉히 */ transition: max-height var(--shrink), opacity var(--shrink), margin var(--shrink); }
 .dash-sticky .stat-row { transition: gap var(--shrink); }
-.dash-sticky .stat-row li { transition: padding var(--shrink); }
+.dash-sticky .stat-btn { transition: padding var(--shrink), background .2s, box-shadow .2s; }
 .dash-sticky .stat-num { transition: font-size var(--shrink); }
-.dash-sticky .stat-label { transition: font-size var(--shrink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dash-sticky .stat-label { transition: font-size var(--shrink); overflow-wrap: anywhere; }
 .dash-sticky .toolbar { transition: padding var(--shrink); }
 .dash-search { transition: height var(--shrink); }
 
 .dash-sticky.is-stuck { --shrink: .45s cubic-bezier(.22, .61, .36, 1); gap: 8px; padding-top: 6px; padding-bottom: 8px; }
 .is-stuck .page-title { font-size: 1.15rem; }
 .is-stuck .page-sub { max-height: 0; opacity: 0; margin-top: 0; }
-.is-stuck .stat-row li { padding: 5px 12px; }
+.is-stuck .stat-btn { padding: 5px 12px; }
 .is-stuck .stat-num { font-size: 1.05rem; }
 .is-stuck .stat-label { font-size: .7rem; }
 .is-stuck .dash-search { height: 36px; }
@@ -91,7 +101,7 @@
 }
 
 @media (max-width: 560px) {
-  .is-stuck .stat-row li { padding: 4px 8px; }
+  .is-stuck .stat-btn { padding: 4px 8px; }
   .is-stuck .stat-label { font-size: .66rem; }
 }
 
@@ -100,7 +110,7 @@
   .toolbar { gap: 6px; padding: 8px; }
   .toolbar .chip-check { padding: 5px 9px; font-size: .8rem; }
   .toolbar .seg-light button { padding: 4px 9px; font-size: .8rem; }
-  .toolbar .sort { margin-left: auto; width: 108px; flex: none; }
+  .toolbar .sort { margin-left: auto; width: 8.75rem; flex: none; }
 }
 
 /* ───────── 검색 ───────── */
@@ -118,7 +128,7 @@ mark.hl { background: color-mix(in srgb, var(--accent) 28%, transparent); color:
 .closed-results h2 { font-size: .95rem; font-weight: 750; margin-bottom: 4px; }
 .closed-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px 14px; align-items: center; padding: 10px 12px; border-radius: 10px; color: inherit; text-decoration: none; }
 .closed-row:hover { background: var(--surface-2); }
-.closed-row .ct { font-weight: 650; font-size: .9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.closed-row .ct { font-weight: 650; font-size: .9rem; overflow-wrap: anywhere; }
 @media (max-width: 560px) { .closed-row { grid-template-columns: minmax(0, 1fr); } }
 
 /* 업체 카드: 면허·자격이 많을 때 펼치기 */
@@ -172,3 +182,6 @@ mark.hl { background: color-mix(in srgb, var(--accent) 28%, transparent); color:
 .company-card-actions { display: grid; gap: 8px; }
 /* 휴대폰에서 상세 필터를 연 동안은 고정을 풀어 패널 아래쪽까지 스크롤할 수 있게 */
 @media (max-width: 560px) { .dash-sticky.panel-scroll { position: static; } }
+.dash-connect { margin-left: 8px; font-weight: 650; color: var(--brand); text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
+.dash-connect-arrow { display: inline-block; margin-left: 4px; } /* inline-block: 링크 밑줄이 화살표에는 안 그어진다 */
+.list-count { margin: 0 2px 8px; }

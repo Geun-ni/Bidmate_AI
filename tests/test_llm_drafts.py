@@ -13,6 +13,7 @@ from backend.db.init_db import DEFAULT_DB_PATH, init_db
 
 READABLE = """SELECT a.notice_no FROM bid_attachment a JOIN bid_document_content c ON c.attachment_id = a.id
               WHERE c.read_status = 'SUCCESS' AND trim(coalesce(c.text, '')) <> '' AND a.doc_kind IN ('NOTICE', 'CRITERIA')
+                AND a.notice_no NOT IN (SELECT notice_no FROM bid_notice WHERE instr(title, 'PQ') > 0)  -- PQ 는 검토·초안 대상이 아니다
               GROUP BY a.notice_no HAVING count(DISTINCT a.doc_kind) = 2"""
 
 
@@ -34,6 +35,8 @@ class LlmDraftsTest(unittest.TestCase):
                 self.db.execute("DELETE FROM evaluation_rule WHERE notice_no=?", (no,))
                 self.db.execute("""INSERT OR REPLACE INTO notice_analysis_cache (notice_no, analysis_status, analyzed_at)
                                    VALUES (?, 'DONE', '2026-12-06')""", (no,))
+                # 실행 기준 시각(2000-01-01)에는 마감 전, 실제 오늘은 이미 마감 → 결과가 시스템 날짜에 안 흔들려야 함 (#120)
+                self.db.execute("UPDATE bid_notice SET attend_req_close_at='2001-01-01 18:00:00' WHERE notice_no=?", (no,))
             self.db.execute("""UPDATE bid_document_content SET text='' WHERE attachment_id IN
                                (SELECT id FROM bid_attachment WHERE notice_no=?)""", (empty,))  # 본문 안 읽힘
         self.att = self.db.execute("SELECT id FROM bid_attachment WHERE notice_no=? AND doc_kind='NOTICE'",
@@ -54,7 +57,7 @@ class LlmDraftsTest(unittest.TestCase):
 
     def status(self, kind, no):
         return {r["notice_no"]: r["status"] for r in
-                admin_review.list_reviews(self.db, llm_drafts.SYSTEM, kind)["reviews"]}[no]
+                admin_review.list_reviews(self.db, llm_drafts.SYSTEM, kind, "2000-01-01")["reviews"]}[no]
 
     def test_saves_drafts_and_skips_unreadable(self):
         doc = {"stage": "BASIC", "name": "사업자등록증 사본", "requirement_type": "REQUIRED",

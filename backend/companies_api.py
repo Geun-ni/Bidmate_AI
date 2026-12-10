@@ -2,7 +2,7 @@
 
 - 1차 자격 판정(company_bid_eligibility)은 AI 파트(LLM)가 한다. 여기서는 판정 없이 업체 정보만 저장·제공한다.
 - 업체는 가상 데이터만 쓴다 (스키마 02_company.sql 규칙).
-- 로그인 필요. 관리자는 모든 업체, 일반 사용자는 company_user ACTIVE 소속 업체만 (backend/auth.py).
+- 로그인 필요. 업체 목록은 누구나 company_user ACTIVE 소속 업체만. 관리자는 업체 ID 로 모든 업체를 조회·수정 (backend/auth.py).
   권한 없는 업체는 있는지 여부도 알리지 않게 '없음'(404)과 같게 처리한다.
 - 업체정보 수정은 소유자·관리자만 (구성원은 보기만).
 - 사업자등록번호 1개 = 업체 1개. 이미 등록된 번호면 409 (합류 안내). 새 번호는 국세청 상태조회로 계속사업자인지 확인 (backend/nts.py).
@@ -59,7 +59,7 @@ def regions(db):
 SIDO_TO_AREA = {"서울특별시": "S", "부산광역시": "B", "대구광역시": "T", "인천광역시": "H", "광주광역시": "I",
                 "대전광역시": "D", "울산광역시": "Z", "세종특별자치시": "L", "경기도": "G", "강원특별자치도": "F",
                 "강원도": "F", "충청북도": "C", "충청남도": "R", "전북특별자치도": "J", "전라북도": "J",
-                "전라남도": "I", "경상북도": "K", "경상남도": "M", "제주특별자치도": "E"}
+                "전라남도": "I", "전남광주통합특별시": "I", "경상북도": "K", "경상남도": "M", "제주특별자치도": "E"}
 # 행안부 시군구명 → SRM 목록 이름이 다른 경우 (SRM 이 옛 이름을 씀)
 SGG_ALIAS = {("H", "미추홀구"): "남구"}  # 인천 남구 → 2018 미추홀구
 
@@ -106,19 +106,48 @@ def qualifications(db):
 
 # ------------------------------------------------------------------ 업체
 def list_companies(db, user):
-    """내 업체 목록 (관리자는 전체)"""
-    if user["is_admin"]:
-        rows = db.execute("SELECT company_id, company_name, updated_at FROM company ORDER BY updated_at DESC")
-    else:
-        rows = db.execute("""SELECT c.company_id, c.company_name, c.updated_at, u.role FROM company c
-                             JOIN company_user u ON u.company_id = c.company_id
-                             WHERE u.user_id=? AND u.membership_status='ACTIVE' ORDER BY c.updated_at DESC""",
-                          (user["user_id"],))
+    """내 업체 목록 — 관리자도 자기가 소속된 업체만 (12-09: 관리자 홈·업체정보에 남의 업체가 떠서 헷갈림).
+    관리자는 업체 ID 로 여는 조회·수정 권한은 그대로다"""
+    rows = db.execute("""SELECT c.company_id, c.company_name, c.updated_at, u.role FROM company c
+                         JOIN company_user u ON u.company_id = c.company_id
+                         WHERE u.user_id=? AND u.membership_status='ACTIVE' ORDER BY c.updated_at DESC""",
+                      (user["user_id"],))
     requests = db.execute("""SELECT c.company_id, c.company_name, u.membership_status FROM company c
                              JOIN company_user u ON u.company_id = c.company_id
                              WHERE u.user_id=? AND u.membership_status IN ('PENDING', 'REJECTED')""",
                           (user["user_id"],))
     return {"companies": [dict(r) for r in rows], "join_requests": [dict(r) for r in requests]}
+
+
+def admin_companies(db, user, q="", limit=50, offset=0):
+    """GET /api/admin/companies — 관리자 업체 목록 (전체, 최근 수정순). q: 업체명 일부 또는 사업자번호.
+    수정은 업체 ID 로 기존 업체 API(GET·PUT /api/companies/<id>)를 쓴다 (관리자는 소유자처럼 통과)"""
+    if not user or not user.get("is_admin"):
+        raise PermissionError("관리자만 볼 수 있습니다.")
+    limit, offset = int(limit or 50), int(offset or 0)
+    if not 1 <= limit <= 200 or offset < 0:
+        raise ValueError("limit 은 1~200, offset 은 0 이상이어야 합니다.")
+    q = (q or "").strip()
+    cond, args = "", []
+    if q:
+        cond = "WHERE c.company_name LIKE ? OR c.business_registration_no = ?"
+        args = [f"%{q}%", re.sub(r"\D", "", q) or q]
+    total = db.execute(f"SELECT count(*) FROM company c {cond}", args).fetchone()[0]
+    rows = db.execute(f"""
+        SELECT c.company_id, c.company_name, c.business_registration_no, c.head_office_address,
+               g.area_limit_name, d.region_name, c.created_at, c.updated_at,
+               (SELECT a.email FROM company_user m JOIN app_user a ON a.user_id = m.user_id
+                 WHERE m.company_id = c.company_id AND m.role = 'OWNER' AND m.membership_status = 'ACTIVE' LIMIT 1) AS owner_email,
+               (SELECT count(*) FROM company_user m WHERE m.company_id = c.company_id
+                 AND m.membership_status = 'ACTIVE') AS member_count,
+               (SELECT count(*) FROM company_user m WHERE m.company_id = c.company_id
+                 AND m.membership_status = 'PENDING') AS pending_count,
+               (SELECT count(*) FROM company_license l WHERE l.company_id = c.company_id) AS license_count
+        FROM company c
+        LEFT JOIN srm_region_group_master g ON g.area_limit = c.area_limit
+        LEFT JOIN srm_region_district_master d ON d.area_limit = c.area_limit AND d.region_code = c.sub_area_code
+        {cond} ORDER BY c.updated_at DESC LIMIT ? OFFSET ?""", (*args, limit, offset))
+    return {"total": total, "companies": [dict(r) for r in rows]}
 
 
 # ------------------------------------------------------------------ 업체 합류 (가입 때 요청 → 소유자 승인)

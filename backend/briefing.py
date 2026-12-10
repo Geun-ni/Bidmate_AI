@@ -1,24 +1,23 @@
-"""공고 상세 AI 브리핑 (#90). AI 함수는 ai/notice_briefing.generate_briefing (용희), 여기는 근거 모으기·저장·하루 한도.
+"""공고 상세 AI 브리핑 (#90). AI 함수는 ai/notice_briefing.generate_briefing (용희), 여기는 근거 모으기·저장.
 
 GET  /api/notices/<번호>/briefing → 저장된 요약만 보여 준다 (LLM 안 부름)
 POST /api/notices/<번호>/briefing → 없거나 근거가 바뀌었으면 만든다. 만드는 중이면 202 generating
 응답 {"status": "ready"|"generating"|"missing"|"unavailable", "briefing": {...}|null}
   ready: 요약 있음 / generating: 다른 요청이 만드는 중 / missing: 아직 안 만듦 / unavailable: 요약할 근거 없음
 근거(참가자격·제한·배점·제출서류)·서류 검토 상태·모델·프롬프트 버전이 바뀌면 version 이 달라져 옛 요약은 missing 이 된다.
-하루 LLM 한도: .env BRIEFING_DAILY_LLM_LIMIT (기본 10, 한국 날짜 기준, 실패한 시도도 센다)"""
+하루 횟수 제한 없음 (#115). 같은 공고·근거 버전은 한 번만 만들고 저장한 결과를 다시 쓴다.
+.env BRIEFING_DAILY_LLM_LIMIT=0 이면 새로 만들기만 막는다 (운영 중 끄기용, 저장된 요약은 그대로 보임)"""
 
 import hashlib
 import json
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from ai.env import load_env
 from ai.llm_documents import DEFAULT_MODEL
 from ai.notice_briefing import MAX_INPUT_CHARS, PROMPT_VERSION
 from backend import admin_review, auth, notices_api, participation
 
-KST = timezone(timedelta(hours=9))
-DAILY_LIMIT = 10
 STALE_SECONDS = 120          # 만드는 중 표시가 이보다 오래되면 (서버가 죽는 등) 다시 만들 수 있다
 MAX_TEXT = 600               # 근거 1개 글자 수 상한
 INPUT_BUDGET = MAX_INPUT_CHARS - 500  # AI 함수 입력 상한(12,000자)보다 조금 작게
@@ -26,7 +25,7 @@ RESTRICTIONS = {"LICENSE": "참가 면허", "QUALIFIED": "유자격 분야", "RE
 
 
 class LimitReached(Exception):
-    """429: 오늘 브리핑 한도 다 씀"""
+    """429: 브리핑 새로 만들기가 꺼져 있음 (BRIEFING_DAILY_LLM_LIMIT=0)"""
 
 
 class BriefingFailed(Exception):
@@ -72,7 +71,7 @@ def evidence(db, notice_no):
         FROM required_document_item WHERE notice_no=? ORDER BY stage, position""", (notice_no,))]
     cache = db.execute("SELECT analysis_status FROM notice_analysis_cache WHERE notice_no=?", (notice_no,)).fetchone()
     under_review = admin_review.documents_under_review(db, notice_no, docs, cache["analysis_status"] if cache else None)
-    if not under_review:
+    if not under_review and not notices_api.is_pq(db, notice_no):  # PQ 는 서류 요약을 안 준다
         for d in docs:
             found.append({"id": f"D{d['id']}", "kind": "document", "label": d["name"],
                           "text": _cut(d["source_quote"] or d["name"]), "requirement_type": d["requirement_type"],
@@ -131,11 +130,15 @@ def _save(db, notice_no, version, status, briefing=None):
                 _now().isoformat()))
 
 
-def _limit():
+def _disabled():
+    """BRIEFING_DAILY_LLM_LIMIT=0 (또는 숫자가 아닌 값)이면 새로 만들지 않는다. 없거나 비어 있거나 양수면 제한 없음"""
+    value = (auth._env("BRIEFING_DAILY_LLM_LIMIT") or "").strip()
+    if not value:  # 'BRIEFING_DAILY_LLM_LIMIT=' 처럼 값만 비어 있어도 설정 없음 (#115)
+        return False
     try:
-        return max(0, int(auth._env("BRIEFING_DAILY_LLM_LIMIT") or DAILY_LIMIT))
+        return int(value) <= 0
     except ValueError:
-        return 0
+        return True
 
 
 def get_briefing(db, notice_no):
@@ -163,12 +166,9 @@ def generate(db, notice_no, caller=None):
             _save(db, notice_no, version, "EMPTY")
             db.commit()
             return {"status": "unavailable", "briefing": None}
-        day = datetime.now(KST).date().isoformat()
-        reserved = db.execute("""INSERT INTO briefing_llm_daily(day, attempts) VALUES (?, 1)
-            ON CONFLICT(day) DO UPDATE SET attempts=attempts+1 WHERE attempts<?""", (day, _limit())).rowcount == 1
-        if not reserved or not _limit():
+        if _disabled():
             db.rollback()
-            raise LimitReached("오늘 AI 요약 한도를 다 썼습니다. 내일 다시 시도하세요.")
+            raise LimitReached("지금은 AI 요약을 새로 만들 수 없습니다. 잠시 뒤 다시 시도하세요.")
         _save(db, notice_no, version, "GENERATING")
         db.commit()
     except BaseException:

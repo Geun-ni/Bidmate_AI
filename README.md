@@ -245,8 +245,8 @@ cd Bidmate_AI
 | `BIDMATE_DB` | SQLite DB 파일 경로 |
 | `SESSION_SECRET` | 로그인 세션 서명 |
 | `SMTP_HOST` 등 | 회원가입 인증 및 선택형 알림 메일 |
-| `QNA_DAILY_LLM_LIMIT` | Q&A LLM 호출 한도 |
-| `BRIEFING_DAILY_LLM_LIMIT` | AI 브리핑 생성 한도 |
+| `QNA_DAILY_LLM_LIMIT` | `0`이면 검색 전용. 미설정 또는 양수이면 일일 호출 횟수 제한 없음 |
+| `BRIEFING_DAILY_LLM_LIMIT` | `0`이면 새 브리핑 생성 끔(저장된 요약은 계속 보임). 미설정·빈 값·양수이면 일일 생성 횟수 제한 없음 |
 
 > 공고 조회·데모 서버 실행에는 OpenAI 키가 필수가 아니지만, 실제 LLM 기능과 이메일 기능에는 해당 설정 및 데이터가 필요합니다.
 

@@ -1,0 +1,19 @@
+.connect { max-width: 860px; margin-inline: auto; } /* 업체정보 화면과 같은 폭, 가운데 */
+.connect-card { margin-top: 16px; display: grid; gap: 10px; }
+.connect-h { font-size: 1.05rem; font-weight: 750; }
+.connect-examples { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.connect-examples li { padding: 8px 12px; border-radius: var(--radius-sm); background: var(--soft); overflow-wrap: anywhere; }
+.connect-url { display: flex; gap: 8px; }
+.connect-url-text { flex: 1; min-width: 0; padding: 10px 14px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); font-family: inherit; overflow-wrap: anywhere; user-select: all; }
+.connect-url .btn { flex: none; }
+.connect-tabs { justify-self: start; margin-top: 4px; }
+.connect-steps { margin: 0; padding-left: 1.6em; display: grid; gap: 6px; list-style: decimal; }
+.connect-steps li::marker { font-weight: 700; color: var(--text-2); }
+.connect-quote { padding: 10px 14px; border-left: 3px solid var(--brand); background: var(--soft); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; overflow-wrap: anywhere; }
+.connect-notes { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; list-style: disc; }
+@media (max-width: 560px) {
+  .connect-url { flex-direction: column; }
+}
+.connect-open { justify-self: start; }
+.connect-open-hint { margin-top: -4px; }
+.connect-shot { display: block; width: 100%; max-width: 560px; margin-top: 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); }

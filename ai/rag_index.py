@@ -76,13 +76,6 @@ def prepare(db):
         db.executescript(SCHEMA)
 
 
-def prepare_budget(db):
-    db.execute("""CREATE TABLE IF NOT EXISTS qna_llm_daily (
-        day TEXT PRIMARY KEY,
-        attempts INTEGER NOT NULL CHECK(attempts >= 0)
-    )""")
-
-
 def source_version(row):
     return hashlib.sha256(
         f"1|{row['sha256']}|{row['parser_version']}|{row['text']}".encode()).hexdigest()

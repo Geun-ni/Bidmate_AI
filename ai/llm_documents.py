@@ -8,7 +8,6 @@ import sqlite3
 import time
 from collections import Counter
 from pathlib import Path
-from threading import Lock
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -20,8 +19,6 @@ from backend.document_rules import extract_notice as extract_rule_candidates
 DEFAULT_MODEL = "gpt-6-luna"
 DRAFT_MAX_CHARS = 300000
 DRAFT_MAX_OUTPUT_TOKENS = 16000
-_draft_attempts = set()
-_draft_lock = Lock()
 PROMPT_PATH = Path(__file__).with_name("required_documents_prompt.txt")
 STAGES = ["BASIC", "ELIGIBILITY", "QUALIFICATION", "SUPERVISOR"]
 DEPARTMENTS = ["CONTRACT_DEPT", "SUPERVISOR_DEPT"]
@@ -102,6 +99,9 @@ def request_payload(notice, sources, model, max_output_tokens, rule_candidates=N
 def call_openai(payload, api_key, attempts=3, timeout=180):
     from ai.llm_usage import event
 
+    if payload.get("model") == "gpt-6-luna" and "reasoning" not in payload:
+        payload = {**payload, "reasoning": {"effort": "low"}}
+
     task = payload.get("text", {}).get("format", {}).get("name", "openai")
     request = Request(
         "https://api.openai.com/v1/responses",
@@ -133,21 +133,13 @@ def call_openai(payload, api_key, attempts=3, timeout=180):
 
 
 def request_draft(payload):
-    """Allow one API attempt per extraction task in the one-shot collector process."""
-    task = payload["text"]["format"]["name"]
-    with _draft_lock:
-        if task in _draft_attempts:
-            return None
-        if len(json.dumps(payload, ensure_ascii=False)) > DRAFT_MAX_CHARS:
-            raise ValueError("LLM input exceeds the configured size limit")
-        key = os.environ.get("OPENAI_API_KEY", "").strip()
-        if not key:
-            raise ValueError("OPENAI_API_KEY is required for LLM drafts")
-        _draft_attempts.add(task)
-    result = parse_response(call_openai(payload, key, attempts=1))
-    if result is None:
-        raise ValueError("Invalid LLM draft result")
-    return result
+    """Make one API attempt for the supplied draft request."""
+    if len(json.dumps(payload, ensure_ascii=False)) > DRAFT_MAX_CHARS:
+        raise ValueError("LLM input exceeds the configured size limit")
+    key = os.environ.get("OPENAI_API_KEY", "").strip()
+    if not key:
+        raise ValueError("OPENAI_API_KEY is required for LLM drafts")
+    return parse_response(call_openai(payload, key, attempts=1))
 
 
 def parse_response(response):
@@ -334,8 +326,6 @@ def draft_documents(db, notice_no):
     load_env()
     model = os.environ.get("OPENAI_MODEL", DEFAULT_MODEL)
     result = request_draft(request_payload(notice_no, sources, model, DRAFT_MAX_OUTPUT_TOKENS))
-    if result is None:
-        return None
     validate_output(result, sources)
     return {"items": result["items"], "issues": result["issues"]}
 
