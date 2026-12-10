@@ -78,6 +78,16 @@ class EvaluationLLMTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Source quote"):
             validate({"issues": [], "rows": [row(source_quote="없는 근거")]}, "FULL", sources, existing)
 
+    def test_full_draft_parent_matches_admin_save_requirement(self):
+        db = database()
+        self.addCleanup(db.close)
+        mode, sources, existing = load_case(db, "N1")
+        child = row(parent_position=1, category="PERFORMANCE", item_name="실적", source_quote="실적 50점")
+        with self.assertRaisesRegex(ValueError, "parent row must be a GROUP"):
+            validate({"issues": [], "rows": [row(), child]}, mode, sources, existing)
+        parent = row(rule_type="GROUP", formula=None)
+        validate({"issues": [], "rows": [parent, child]}, mode, sources, existing)
+
     def test_explicit_total_and_price_boundary_are_checked(self):
         db = database()
         self.addCleanup(db.close)

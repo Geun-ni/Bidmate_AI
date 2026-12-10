@@ -65,11 +65,15 @@ def needs_evaluation_fallback(db, notice):
     return not rows or any(tuple(row) == ("PARSER", "REVIEW") for row in rows)
 
 
-def load_case(db, notice, *, require_failure_marker=True):
-    sources = [dict(r) for r in db.execute("""SELECT a.id attachment_id, a.filename, a.doc_kind,
+def load_sources(db, notice):
+    return [dict(r) for r in db.execute("""SELECT a.id attachment_id, a.filename, a.doc_kind,
         a.sha256, c.read_status, c.text content, c.rule_extracted FROM bid_attachment a
         LEFT JOIN bid_document_content c ON c.attachment_id=a.id
         WHERE a.notice_no=? ORDER BY a.id""", (notice,))]
+
+
+def load_case(db, notice, *, require_failure_marker=True):
+    sources = load_sources(db, notice)
     if not sources:
         raise ValueError("No attachments for notice")
     criteria = [s for s in sources if s["doc_kind"] == "CRITERIA"]
@@ -124,8 +128,8 @@ def payload_for(notice, mode, sources, rows, model, max_output_tokens, *, presum
               "existing_rows": [{key: r[key] for key in ("id", "position", "parent_id", "category",
                   "item_name", "rule_type", "max_score", "formula", "source_location",
                   "source_quote", "verification_status")} for r in rows],
-              "review_rows": [r["id"] for r in rows
-                              if r["updated_by"] == "PARSER" and r["verification_status"] == "REVIEW"]}
+              "review_rows": [r["id"] for r in rows if mode == "REVIEW"
+                              and r["updated_by"] == "PARSER" and r["verification_status"] == "REVIEW"]}
     return {"model": model, "store": False, "max_output_tokens": max_output_tokens,
             "instructions": PROMPT.read_text(encoding="utf-8"),
             "input": [{"role": "user", "content": json.dumps(inputs, ensure_ascii=False)}],
@@ -179,7 +183,7 @@ def validate_totals(rows):
             raise ValueError("Extracted scores do not match the stated total")
 
 
-def validate(result, mode, sources, existing, presumed_price=None):
+def validate(result, mode, sources, existing, presumed_price=None, *, allow_empty=False):
     if not isinstance(result, dict) or set(result) != {"issues", "rows"}:
         raise ValueError("Invalid LLM result")
     if not isinstance(result["issues"], list) or any(not isinstance(x, str) for x in result["issues"]):
@@ -247,16 +251,37 @@ def validate(result, mode, sources, existing, presumed_price=None):
         elif row["row_id"] is not None or (row["parent_position"] is not None and
                 (type(row["parent_position"]) is not int or not 1 <= row["parent_position"] < position)):
             raise ValueError("Invalid FULL row hierarchy")
+        elif row["parent_position"] is not None and result["rows"][row["parent_position"] - 1]["rule_type"] != "GROUP":
+            raise ValueError("FULL parent row must be a GROUP")
     if mode == "REVIEW" and seen != set(review_rows):
         raise ValueError("LLM did not cover every REVIEW row")
-    if mode == "FULL" and (not result["rows"] or result["issues"]):
-        raise ValueError("Full extraction incomplete; draft cannot be saved")
     if mode == "FULL":
+        if allow_empty and not result["rows"]:
+            return
+        if not result["rows"] or result["issues"]:
+            raise ValueError("Full extraction incomplete; draft cannot be saved")
         validate_totals(result["rows"])
 
 
-def draft_evaluation(db, notice_no):
-    """Return a validated full draft for administrator review of missing evaluation rules."""
+def draft_evaluation(db, notice_no, *, full_draft=False):
+    """Extract a complete evaluation for a backend-selected notice, or use the legacy fallback."""
+    if full_draft:
+        candidates = [dict(row) for row in db.execute("""SELECT * FROM evaluation_rule
+            WHERE notice_no=? AND updated_by='PARSER' ORDER BY position""", (notice_no,))]
+        price = notice_price(db, notice_no)
+
+        def build_payload(sources, model):
+            return payload_for(notice_no, "FULL", sources, candidates, model,
+                               llm_documents.DRAFT_MAX_OUTPUT_TOKENS, presumed_price=price)
+
+        def validate_items(result, sources):
+            validate(result, "FULL", sources, [], price, allow_empty=True)
+            return result["rows"], []
+
+        result = llm_documents.review_draft(notice_no, load_sources(db, notice_no), "rows", {"CRITERIA"},
+                                            build_payload, validate_items)
+        return {**result, "presumed_price_krw": price}
+
     eligible = db.execute("""
         SELECT 1 FROM bid_attachment a WHERE a.notice_no=? AND a.doc_kind='CRITERIA'
           AND NOT EXISTS (SELECT 1 FROM evaluation_rule e WHERE e.notice_no=a.notice_no)

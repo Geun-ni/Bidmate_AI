@@ -2,7 +2,7 @@
 
 > 작성일: 2026-11-19 · 개정: 2026-11-24 (목업 → 백엔드 API 연결) · 작성: 디자인·프론트
 > 근거: [기능명세서 v2.1](../planning/기능명세서.md), [업체정보 데이터 정의서 v0.2](../planning/업체정보_데이터_정의서.md), [11-11 회의록](../meetings/2026-11-11_아이디어-선정-회의.md), [11-18 회의록](../meetings/2026-11-18%20입찰메이트_회의록.md), [UI 벤치마크](./ui-benchmark.md)
-> 코드: `frontend-react/` · 연결한 백엔드: `feat/notice-api` 브랜치의 `backend/server.py` (배포 서버 `https://211-233-216-208.sslip.io`)
+> 코드: `frontend-react/` · 연결한 백엔드: `feat/notice-api` 브랜치의 `backend/server.py` (배포 서버 `https://bidmate.kro.kr`)
 
 ## 1. 전제
 
@@ -209,7 +209,7 @@ npm run dev
 
 브라우저에서 `http://localhost:5173`을 연다.
 
-- 화면의 `/api` 요청은 기본으로 **팀 배포 서버**(`https://211-233-216-208.sslip.io`)로 전달된다(`vite.config.js`의 프록시). 로컬에 백엔드나 DB가 없어도 실제 공고 데이터로 동작한다.
+- 화면의 `/api` 요청은 기본으로 **팀 배포 서버의 API**로 전달된다. 기본 프록시 대상은 [`vite.config.js`](../../frontend-react/vite.config.js)의 `DEFAULT_API`에서 확인할 수 있다. 로컬에 백엔드나 DB가 없어도 실제 공고 데이터로 동작한다.
 - 로컬 백엔드(`python -m backend.server`, 8000번)를 쓰려면 `frontend-react/.env.local`에 `BIDMATE_API=http://127.0.0.1:8000`을 적고 개발 서버를 다시 켠다.
 - 계정 없이 보려면 `.env.local`에 `VITE_TEST_LOGIN=1`을 적으면 **「🧪 자동로그인 (테스트)」** 버튼이 생긴다(6장). 기본은 일반 로그인만.
 

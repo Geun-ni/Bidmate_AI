@@ -7,7 +7,7 @@ BidMate MCP를 Claude나 ChatGPT에 연결하면 평소 쓰는 AI에서 한전 �
 | 설정 | 입력값 |
 | --- | --- |
 | 이름 | `BidMate AI` |
-| 서버 주소 | `https://211-233-216-208.sslip.io/mcp` |
+| 서버 주소 | `https://bidmate.kro.kr/mcp` |
 | 연결 방식 | Streamable HTTP over HTTPS |
 | 인증 | 없음. OAuth, API 키, 입찰메이트 계정 입력 없이 연결 |
 
@@ -25,7 +25,7 @@ Claude 웹 또는 Claude Desktop에서 **Customize → Connectors**를 엽니다
 
 ### 2. 서버 정보 입력하고 추가하기
 
-1. 이름에 **BidMate AI**를 입력하고 원격 MCP 서버 주소에 `https://211-233-216-208.sslip.io/mcp`를 붙여넣습니다.
+1. 이름에 **BidMate AI**를 입력하고 원격 MCP 서버 주소에 `https://bidmate.kro.kr/mcp`를 붙여넣습니다.
 2. **Continue**가 보이면 누르고 인증 항목을 **No sign-in**으로 둡니다.
 3. **Add**를 누릅니다. 목록에 **Connect**가 표시되면 눌러 연결합니다.
 
@@ -56,7 +56,7 @@ ChatGPT 웹에서 해당 워크스페이스로 전환하고 왼쪽 메뉴의 **P
 
 ### 2. 서버 정보 입력하고 플러그인 만들기
 
-1. 이름에 **BidMate AI**를 입력합니다. **Connection**에서 공개 HTTPS 주소를 입력하는 방식을 선택한 뒤 `https://211-233-216-208.sslip.io/mcp`를 붙여넣습니다.
+1. 이름에 **BidMate AI**를 입력합니다. **Connection**에서 공개 HTTPS 주소를 입력하는 방식을 선택한 뒤 `https://bidmate.kro.kr/mcp`를 붙여넣습니다.
 2. 인증을 **없음**으로 선택합니다. 화면의 연결 안내와 권한을 읽고 동의할 경우 확인란을 선택합니다.
 3. **Create as a plugin**을 누르고 조회된 도구 목록을 확인합니다. `recent_notices`, `get_notice`, `get_evaluation` 등이 표시되는지 확인하세요.
 
