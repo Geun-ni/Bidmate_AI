@@ -5,4 +5,4 @@
 | 일자 | 활동 | 대상 | 상태 |
 |---|---|---|---|
 | 2026-12-10 | [한전 사내 밴드 베타테스트 모집](2026-12-10_KEPCO_beta_test.md) | 공사·용역 계약 담당자 | 모집 진행 중 |
-| 2026-12-10 | [18시 입찰참가신청 마감 공고 26건 안내](instagram/posts/2026-12-10-bid-deadline.json) | 인스타그램 `@srm_bidmate` | [게시 요청 PR #148](https://github.com/Geun-ni/Bidmate_AI/pull/148) 병합 · 게시 여부 미확인 |
+| 2026-12-10 | [18시 입찰참가신청 마감 공고 26건 안내](instagram/posts/2026-12-10-bid-deadline.json) | 인스타그램 `@srm_bidmate` | [게시 요청 PR #148](https://github.com/Geun-ni/Bidmate_AI/pull/148) 병합 |
