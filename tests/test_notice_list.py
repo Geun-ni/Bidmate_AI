@@ -14,14 +14,17 @@ class NoticeListTest(unittest.TestCase):
         self.db = init_db(":memory:")
         self.db.row_factory = sqlite3.Row  # 서버 연결과 같게
         self.addCleanup(self.db.close)
-        self.db.execute("""INSERT INTO bid_notice (notice_no, title, company_id_src, purchase_type, bid_type,
+        self.db.execute("""INSERT INTO bid_notice (notice_no, title, company_id_src, purchase_type, item_type, bid_type,
             notice_date, progress_state, api_raw, first_seen_at, updated_at)
-            VALUES ('E1', '공고', 'COM01', 'ConstructionService', 'QualifiedEval', '20261207', 'AttendProgress',
+            VALUES ('E1', '공고', 'COM01', 'ConstructionService', 'Service', 'QualifiedEval', '20261207', 'AttendProgress',
                     '{}', '2026-12-07T19:33:12+09:00', '')""")
 
     def test_list_has_notice_date_and_first_seen(self):
         row = notices_api.list_notices(self.db)["notices"][0]
         self.assertEqual((row["notice_date"], row["first_seen_at"]), ("20261207", "2026-12-07T19:33:12+09:00"))
+
+    def test_list_has_item_type(self):  # 인스타 수집 완료 게시물의 공사·용역 건수
+        self.assertEqual(notices_api.list_notices(self.db)["notices"][0]["item_type"], "Service")
 
     def test_detail_has_notice_date(self):
         self.assertEqual(notices_api.get_notice(self.db, "E1")["notice_date"], "20261207")
