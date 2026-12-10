@@ -7,7 +7,7 @@
 **한전 전자조달시스템(SRM)의 공고 분석부터 제출서류 준비, 적격심사 예상 점수 계산까지**
 입찰 참여 업체와 발주사 공고 담당자를 위한 데이터·AI 기반 입찰 업무 지원 서비스
 
-[🌐 서비스 체험하기](https://211-233-216-208.sslip.io/) · [⭐ GitHub Star](https://github.com/Geun-ni/Bidmate_AI) · [💬 의견 남기기](https://211-233-216-208.sslip.io/feedback)
+[🌐 서비스 체험하기](https://bidmate.kro.kr/) · [⭐ GitHub Star](https://github.com/Geun-ni/Bidmate_AI) · [💬 의견 남기기](https://bidmate.kro.kr/feedback)
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![React](https://img.shields.io/badge/React-18-149ECA?logo=react&logoColor=white)
@@ -15,7 +15,7 @@
 ![SQLite](https://img.shields.io/badge/SQLite-FTS5-003B57?logo=sqlite&logoColor=white)
 ![AI](https://img.shields.io/badge/AI-RAG%20%2B%20LLM-0F766E)
 
-<a href="https://211-233-216-208.sslip.io/"><img src="docs/assets/readme/banner.webp" alt="입찰메이트 서비스 대표 이미지" width="900"></a>
+<a href="https://bidmate.kro.kr/"><img src="docs/assets/readme/banner.webp" alt="입찰메이트 서비스 대표 이미지" width="900"></a>
 
 </div>
 
@@ -66,7 +66,7 @@
 
 ### 1. 로그인하고 업체정보 등록하기
 
-1. [입찰메이트](https://211-233-216-208.sslip.io/)를 엽니다. 공개 공고는 바로 둘러볼 수 있습니다.
+1. [입찰메이트](https://bidmate.kro.kr/)를 엽니다. 공개 공고는 바로 둘러볼 수 있습니다.
 2. 상단 **로그인/회원가입**을 누릅니다. 처음이라면 이메일 인증을 거쳐 가입합니다.
 3. 로그인 후 **업체정보**에서 본점 소재지, 보유 면허, 제한경쟁입찰자격을 등록합니다. 이미 등록된 업체라면 회원가입 화면에서 사업자등록번호로 업체를 찾아 합류를 요청하고 소유자의 승인을 기다립니다.
 
@@ -137,7 +137,7 @@
 
 웹서비스의 공고 화면과 MCP의 대화형 조회는 입찰메이트가 수집한 같은 공고 DB를 활용합니다. MCP 응답에는 수집 기준 시각이 포함됩니다.
 
-**연결 이름** `BidMate AI` · **연결 방식** Streamable HTTP · **서버 주소** [https://211-233-216-208.sslip.io/mcp](https://211-233-216-208.sslip.io/mcp)
+**연결 이름** `BidMate AI` · **연결 방식** Streamable HTTP · **서버 주소** [https://bidmate.kro.kr/mcp](https://bidmate.kro.kr/mcp)
 
 ### 주요 기능
 
@@ -352,7 +352,7 @@ Bidmate_AI/
 
 **입찰이 처음인 순간부터, 입찰을 준비하는 모든 순간까지.**
 
-[입찰메이트 체험하기](https://211-233-216-208.sslip.io/) · [GitHub 저장소](https://github.com/Geun-ni/Bidmate_AI)
+[입찰메이트 체험하기](https://bidmate.kro.kr/) · [GitHub 저장소](https://github.com/Geun-ni/Bidmate_AI)
 
 서비스를 사용해 보시고 도움이 되었다면 **GitHub ⭐ Star**로 응원해 주세요!
 
