@@ -96,7 +96,7 @@ def request_payload(notice, sources, model, max_output_tokens, rule_candidates=N
     }
 
 
-def call_openai(payload, api_key, attempts=3, timeout=180):
+def call_openai(payload, api_key, attempts=3, timeout=180, *, notice_no=None):
     from ai.llm_usage import event
 
     if payload.get("model") == "gpt-6-luna" and "reasoning" not in payload:
@@ -111,6 +111,8 @@ def call_openai(payload, api_key, attempts=3, timeout=180):
     )
     for attempt in range(attempts):
         meta = {"payload": payload, "attempt": attempt + 1}
+        if notice_no is not None:
+            meta["notice_no"] = notice_no
         event("llm_api_attempt", task, **meta)
         try:
             with urlopen(request, timeout=timeout) as response:
@@ -132,14 +134,68 @@ def call_openai(payload, api_key, attempts=3, timeout=180):
             raise RuntimeError("OpenAI response was not valid JSON") from None
 
 
-def request_draft(payload):
-    """Make one API attempt for the supplied draft request."""
+def draft_api_key(payload):
     if len(json.dumps(payload, ensure_ascii=False)) > DRAFT_MAX_CHARS:
         raise ValueError("LLM input exceeds the configured size limit")
     key = os.environ.get("OPENAI_API_KEY", "").strip()
     if not key:
         raise ValueError("OPENAI_API_KEY is required for LLM drafts")
-    return parse_response(call_openai(payload, key, attempts=1))
+    return key
+
+
+def request_draft(payload):
+    """Make one API attempt for the supplied draft request."""
+    return parse_response(call_openai(payload, draft_api_key(payload), attempts=1))
+
+
+def review_draft(notice_no, sources, item_key, required_kinds, build_payload, validate_items):
+    """Return the original response and validated draft for the backend to record."""
+    readable = [s for s in sources if s["read_status"] == "SUCCESS" and (s["content"] or "").strip()]
+    version = [(s["attachment_id"], s["doc_kind"], s["filename"], s["sha256"], digest(s["content"]))
+               for s in readable]
+    record = {"notice_no": notice_no, "status": "source_unavailable", item_key: [],
+              "original_result": None, "issues": [], "validation_errors": [], "reason": None,
+              "model": None, "response_id": None, "prompt_version": None,
+              "document_version": digest(json.dumps(version)), "attachment_ids": [s["attachment_id"] for s in readable]}
+    missing = required_kinds - {s["doc_kind"] for s in readable}
+    if missing:
+        return {**record, "reason": "Missing readable source: " + ", ".join(sorted(missing))}
+
+    load_env()
+    model = os.environ.get("OPENAI_MODEL", DEFAULT_MODEL)
+    payload = build_payload(readable, model)
+    record.update(model=model, prompt_version=digest(json.dumps([payload["instructions"], payload["text"]])))
+    try:
+        key = draft_api_key(payload)
+    except ValueError as error:
+        return {**record, "status": "preflight_failed", "reason": str(error)}
+    try:
+        response = call_openai(payload, key, attempts=1, notice_no=notice_no)
+    except RuntimeError as error:
+        return {**record, "status": "api_failed", "reason": str(error)}
+    if not isinstance(response, dict):
+        return {**record, "status": "invalid_response", "reason": "Invalid provider response"}
+    record["response_id"] = response.get("id")
+    try:
+        result = parse_response(response)
+    except (TypeError, ValueError, AttributeError) as error:
+        return {**record, "status": "invalid_response", "reason": str(error)}
+
+    record["original_result"] = result
+    issues = result.get("issues") if isinstance(result, dict) else None
+    if isinstance(issues, list) and all(isinstance(issue, str) for issue in issues):
+        record["issues"] = issues
+    try:
+        items, errors = validate_items(result, readable)
+    except (TypeError, ValueError) as error:
+        return {**record, "status": "validation_failed", "validation_errors": [str(error)], "reason": str(error)}
+    record[item_key] = items
+    record["validation_errors"] = errors
+    if errors and not items:
+        return {**record, "status": "validation_failed", "reason": errors[0]}
+    if not items:
+        return {**record, "status": "empty", "reason": "Model returned no items"}
+    return {**record, "status": "needs_review" if errors or record["issues"] else "ready"}
 
 
 def parse_response(response):
@@ -196,10 +252,10 @@ def normalize_name(name):
     return re.sub(r"[\s·ㆍ]", "", name).casefold()
 
 
-CONDITION_CUE = re.compile(r"경우|해당|때에는|필요시|신청시|제출시|에한하|에따라|이라면|면제|생략|불요|제출하지")
+CONDITION_CUE = re.compile(r"경우|해당|때에는|필요시|신청시|제출시|참여시|참가시|에한하|에따라|이라면|면제|생략|불요|제출하지")
 EXEMPTION_CUE = re.compile(r"면제|생략|제출불요|제출하지아니|제출하지않|제출할필요없")
 ALTERNATIVE_CUE = re.compile(r"또는|택1|대신|갈음|대체")
-LIMITED_CUE = re.compile(r"경우에만|에한하여|해당자만|필요시|신청시")
+LIMITED_CUE = re.compile(r"경우에만|에한하여|해당자만|필요시|신청시|[①-⑳]업체(?:참여|참가)시")
 SUBMIT_REQUIREMENT = re.compile(r"제출(?:한|하는|했을|하지아니한|하지않은)경우에만")  # 제출 자체가 요건인 문장
 MANDATORY_CUE = re.compile(r"반드시제출|필수제출|제출하여야|제출해야")
 OPTIONAL_CUE = re.compile(r"선택제출|선택적으로제출|제출할수있")
@@ -252,11 +308,11 @@ def wording_problems(item):
     return problems
 
 
-def check_output(result, sources):
+def check_output(result, sources, *, strict_items=False):
     """Return (items, rejected, warnings).
 
     A malformed response raises. An item that fails check_item is rejected on its own;
-    wording problems only add warnings and the item is kept.
+    wording problems add warnings. Strict drafts exclude affected items and invalid groups.
     """
     if not isinstance(result, dict) or set(result) != set(OUTPUT_SCHEMA["required"]):
         raise ValueError("Invalid extraction object")
@@ -275,11 +331,11 @@ def check_output(result, sources):
     items, rejected, warnings = [], [], []
     seen = set()
     groups = {}
-    for item in result["items"]:
+    for position, item in enumerate(result["items"], 1):
         try:
             check_item(item, source_map)
         except ValueError as error:
-            rejected.append(str(error))
+            rejected.append(f"Item {position}: {error}" if strict_items else str(error))
             continue
         where = f" [name={item['name'][:60]!r} quote={item['source_quote'][:120]!r}]"
         key = (item["stage"], normalize_name(item["name"]), item["condition_note"],
@@ -287,18 +343,27 @@ def check_output(result, sources):
         if key in seen:
             rejected.append("Duplicate document item" + where)
             continue
+        problems = wording_problems(item)
+        warnings.extend(problem + where for problem in problems)
+        if strict_items and problems:
+            continue
         seen.add(key)
-        warnings.extend(problem + where for problem in wording_problems(item))
         if item["alternative_group"]:
             group_key = (item["stage"], item["submit_to"], item["alternative_group"])
             groups.setdefault(group_key, []).append((normalize_name(item["name"]), normalize_name(item["source_quote"])))
         items.append(item)
+    invalid_groups = set()
     for group_key, group in groups.items():
         names = {name for name, _ in group}
         if len(names) < 2:
             warnings.append(f"An alternative group needs at least two distinct items [group={group_key[2]!r}]")
+            invalid_groups.add(group_key)
         elif not any(ALTERNATIVE_CUE.search(quote) and all(name in quote for name in names) for _, quote in group):
             warnings.append(f"Alternative documents require a shared quote showing the alternatives [group={group_key[2]!r}]")
+            invalid_groups.add(group_key)
+    if strict_items and invalid_groups:
+        items = [item for item in items if (item["stage"], item["submit_to"], item["alternative_group"])
+                 not in invalid_groups]
     return items, rejected, warnings
 
 
@@ -309,8 +374,23 @@ def validate_output(result, sources):
         raise ValueError((rejected + warnings)[0])
 
 
-def draft_documents(db, notice_no):
-    """Return a validated administrator draft for a DONE notice with no saved items."""
+def draft_documents(db, notice_no, *, full_draft=False):
+    """Extract the complete list for a backend-selected notice, or use the legacy fallback."""
+    if full_draft:
+        candidates = [dict(row) for row in db.execute("""SELECT stage, name, requirement_type, condition_note,
+            source_attachment_id, source_quote FROM required_document_item
+            WHERE notice_no=? AND updated_by='PARSER' ORDER BY stage, position""", (notice_no,))]
+
+        def build_payload(sources, model):
+            return request_payload(notice_no, sources, model, DRAFT_MAX_OUTPUT_TOKENS, candidates)
+
+        def validate_items(result, sources):
+            items, rejected, warnings = check_output(result, sources, strict_items=True)
+            return items, rejected + warnings
+
+        return review_draft(notice_no, load_sources(db, notice_no), "items", {"NOTICE", "CRITERIA"},
+                            build_payload, validate_items)
+
     eligible = db.execute("""
         SELECT 1 FROM notice_analysis_cache c
         WHERE c.notice_no=? AND c.analysis_status='DONE'
@@ -327,6 +407,8 @@ def draft_documents(db, notice_no):
     model = os.environ.get("OPENAI_MODEL", DEFAULT_MODEL)
     result = request_draft(request_payload(notice_no, sources, model, DRAFT_MAX_OUTPUT_TOKENS))
     validate_output(result, sources)
+    if not result["items"]:
+        raise ValueError("Model returned no items")
     return {"items": result["items"], "issues": result["issues"]}
 
 
