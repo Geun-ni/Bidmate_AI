@@ -5,6 +5,7 @@ import "./SummaryTab.css";
 import { CATEGORY_LABEL, ruleDetail, useEvaluation } from "../../lib/useEvaluation.js";
 import { useAppState } from "../../state/AppState.jsx";
 import { Disclaimer, EmptyState, JudgmentBadge, NoticeBox, Source, Term } from "../ui.jsx";
+import { PQ_MESSAGE } from "../../lib/adapt.js";
 import Attachments, { CriteriaFiles, criteriaHint } from "./Attachments.jsx";
 import { FeedbackReaction } from "../Feedback.jsx";
 import Briefing from "./Briefing.jsx";
@@ -250,6 +251,16 @@ function Criteria({ ev, notice }) {
   if (ev.state === "loading") return <div className="skeleton" style={{ height: 120, marginTop: 12 }} />;
   if (ev.state === "error") return <EmptyState title="배점을 불러오지 못했습니다">{ev.error.message}</EmptyState>;
   const { evaluation } = ev;
+  if (notice.isPq || evaluation.pq) {
+    return (
+      <div style={{ marginTop: 12 }}>
+        <NoticeBox tone="info">
+          <strong className="hint-line">PQ(사전심사) 공고입니다.</strong>{evaluation.reason || PQ_MESSAGE}
+          <CriteriaFiles notice={notice} />
+        </NoticeBox>
+      </div>
+    );
+  }
   if (!evaluation.rules.length) {
     return (
       <div style={{ marginTop: 12 }}>

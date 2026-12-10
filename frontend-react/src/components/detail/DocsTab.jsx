@@ -3,6 +3,7 @@ import { useAppState } from "../../state/AppState.jsx";
 import { feedbackContext, sendFeedback } from "../../lib/feedback.js";
 import { FeedbackReaction } from "../Feedback.jsx";
 import { EmptyState, NoticeBox, Source, Term } from "../ui.jsx";
+import { PQ_MESSAGE } from "../../lib/adapt.js";
 import Attachments from "./Attachments.jsx";
 import "./DocsTab.css";
 
@@ -84,6 +85,9 @@ function ReferenceDocs() {
 function EmptyDocs({ notice }) {
   if (notice.status === "CANCELLED") {
     return <EmptyState title="취소된 공고입니다">취소된 공고는 서류를 준비할 필요가 없습니다. 재공고가 올라오면 새 공고에서 확인하세요.</EmptyState>;
+  }
+  if (notice.isPq) {
+    return <EmptyState title="PQ(사전심사) 공고입니다">{notice.requiredDocsNote || PQ_MESSAGE}</EmptyState>;
   }
   const noFiles = notice.documents.notice.status !== "OK" && notice.documents.criteria.status !== "OK";
   if (noFiles) {

@@ -9,6 +9,7 @@ import MoneyInput from "../MoneyInput.jsx";
 import Select from "../Select.jsx";
 import { EmptyState, NoticeBox, Term } from "../ui.jsx";
 import { FeedbackReaction } from "../Feedback.jsx";
+import { PQ_MESSAGE } from "../../lib/adapt.js";
 import { CriteriaFiles, criteriaHint } from "./Attachments.jsx";
 import "./ScoreTab.css";
 
@@ -592,6 +593,14 @@ function ScoreCalculator({ notice }) {
     return (
       <section className="card">
         <EmptyState title="배점을 불러오지 못했습니다" action={<button type="button" className="btn" onClick={ev.reload}>다시 시도</button>}>{ev.error.message}</EmptyState>
+      </section>
+    );
+  }
+  // PQ 공고는 배점을 주지 않으므로 계산 화면·기준서 올리기 대신 안내만 (#131)
+  if (notice.isPq || ev.evaluation.pq) {
+    return (
+      <section className="card">
+        <EmptyState title="PQ(사전심사) 공고입니다" action={<CriteriaFiles notice={notice} />}>{ev.evaluation.reason || PQ_MESSAGE}</EmptyState>
       </section>
     );
   }

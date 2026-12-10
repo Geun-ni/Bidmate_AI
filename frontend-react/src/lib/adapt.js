@@ -4,6 +4,9 @@
  */
 
 /** "2026-11-25 18:00:00" → "2026-11-25T18:00:00" (Safari는 공백 형식을 못 읽는다). ISO는 그대로 */
+/** PQ 공고 안내 (서버 문구와 같게. 서버가 reason/note 를 주면 그것을 먼저 쓴다) */
+export const PQ_MESSAGE = "PQ 공고건 요약은 아직 준비 중입니다. 공고문과 적격심사기준 원문을 확인해주세요";
+
 export function isoOf(value) {
   if (!value) return null;
   const s = String(value);
@@ -163,6 +166,8 @@ export function toNotice(row, detail, now = new Date()) {
     requiredDocsBand: d.required_documents?.band ?? null, // 추정가격 구간마다 목록이 다를 때 구간 이름
     requiredDocsNote: d.required_documents?.note ?? null, // 목록 참고 문구
     requiredDocsUnderReview: Boolean(d.required_documents?.under_review), // 규칙으로 못 만들어 관리자가 검토 중
+    // PQ(사전심사) 공고: 서버가 배점·필요서류를 주지 않고 안내 문구만 준다 (#131)
+    isPq: Boolean(d.is_pq || d.required_documents?.pq),
   };
 }
 
