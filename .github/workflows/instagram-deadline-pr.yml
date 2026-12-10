@@ -1,0 +1,49 @@
+# 평일 16:30(한국 시간)에 오늘 참가신청 마감 안내 게시 요청 PR 을 만든다.
+# 17:25쯤 팀원이 PR 을 머지하면 'Publish Instagram photo' 가 @srm_bidmate 에 게시한다.
+# 오늘 남은 마감 공고가 0건이거나 오늘 PR 이 이미 있으면 아무것도 안 한다.
+# 필요한 설정: Settings → Actions → General → "Allow GitHub Actions to create and approve pull requests"
+name: Instagram deadline post PR
+
+on:
+  schedule:
+    - cron: '30 7 * * 1-5'  # UTC 07:30 = 한국 16:30 (GitHub 스케줄은 붐비면 늦게 돌 수 있음)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deadline-pr:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Make post request
+        id: post
+        run: python3 .github/scripts/instagram_deadline_post.py
+      - name: Open PR
+        if: steps.post.outputs.file != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          POST_FILE: ${{ steps.post.outputs.file }}
+          COUNT: ${{ steps.post.outputs.count }}
+          DAY: ${{ steps.post.outputs.date }}
+        run: |
+          branch="promo/deadline-$DAY"
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            echo "오늘 PR 브랜치가 이미 있음: $branch"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add "$POST_FILE"
+          git commit -m "인스타 게시: $DAY 마감 안내 ${COUNT}건"
+          git push origin "$branch"
+          gh pr create --base main --head "$branch" \
+            --title "인스타 게시: $DAY 마감 안내 ${COUNT}건" \
+            --body "오늘 참가신청 마감 공고 ${COUNT}건 안내 게시 요청이에요. 캡션을 확인하고 17:25쯤 머지하면 인스타에 올라가요. 게시하지 않을 거면 머지하지 말고 닫아 주세요."
