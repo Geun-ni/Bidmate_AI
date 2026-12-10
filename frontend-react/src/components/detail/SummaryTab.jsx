@@ -49,7 +49,9 @@ export default function SummaryTab({ notice }) {
                   <td>{item.company}</td>
                   <td>
                     {item.status ? <JudgmentBadge status={item.status} compact /> : <span className="muted small">-</span>}
-                    <p className="xsmall muted" style={{ marginTop: 4 }}>{item.reason}</p>
+                    {/* 충족·해당 없음·불일치는 뱃지·공고 조건 칸과 같은 내용이라 문장을 숨긴다 (#136). 확인 필요는 할 일을 알려 주므로 유지.
+                        reason 값 자체는 AI 질문 답변에서도 쓰므로 그대로 둔다 */}
+                    {!["MATCH", "NOT_APPLICABLE", "MISMATCH"].includes(item.status) && <p className="xsmall muted" style={{ marginTop: 4 }}>{item.reason}</p>}
                     <Source text={item.source} label="근거" />
                   </td>
                   <td>
