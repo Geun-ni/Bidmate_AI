@@ -2,6 +2,7 @@
 
 - documents: 규칙으로 제출서류 목록을 못 만든 공고 (분석 DONE 인데 서류 0개 = GUIDE)
 - rules: 적격심사기준은 있는데 배점(evaluation_rule)을 못 읽은 공고
+- 그리고 AI 전체 초안 대상이 된 공고 (규칙 행이 있어도, backend/llm_drafts.py, #140)
 초안(LLM 불러오기 또는 관리자 저장)은 admin_review 에만 있고, 반영(publish)해야 사용자 화면에 나간다.
 반영한 행은 updated_by='USER' → 규칙 재실행(analyze_documents·extract_evaluation_rules)이 덮어쓰지 않는다.
 
@@ -83,6 +84,10 @@ def list_reviews(db, user, kind, now=None):
     nos = {r[0] for r in db.execute(TARGETS[kind], {"now": now})}
     nos |= {r[0] for r in db.execute(f"SELECT r.notice_no FROM admin_review r JOIN bid_notice n USING(notice_no) "
                                      f"WHERE r.kind=? AND {_NOT_PQ}", (kind,))}
+    # AI 초안 대상이 된 공고 (규칙 행이 있어도 전체 초안을 만드는 공고, #140)
+    nos |= {r[0] for r in db.execute(f"SELECT DISTINCT r.notice_no FROM llm_draft_run r JOIN bid_notice n "
+                                     f"USING(notice_no) WHERE r.kind=:kind AND {_OPEN} AND {_NOT_PQ}",
+                                     {"kind": kind, "now": now})}
     out = []
     for no in sorted(nos):
         n = db.execute("SELECT title, attend_req_close_at FROM bid_notice WHERE notice_no=?", (no,)).fetchone()
@@ -90,7 +95,8 @@ def list_reviews(db, user, kind, now=None):
         out.append({"notice_no": no, "title": n["title"], "attend_req_close_at": n["attend_req_close_at"],
                     "status": _state(r), "draft_count": len(json.loads(r["draft"])) if r else 0,
                     "live_count": db.execute(LIVE_COUNT[kind], (no,)).fetchone()[0],
-                    "updated_at": r["updated_at"] if r else None, "published_at": r["published_at"] if r else None})
+                    "updated_at": r["updated_at"] if r else None, "published_at": r["published_at"] if r else None,
+                    "llm": llm_state(db, kind, no)})
     order = {"TODO": 0, "DRAFT": 1, "PUBLISHED": 2}
     out.sort(key=lambda x: (order[x["status"]], x["attend_req_close_at"] or ""), reverse=False)
     return {"kind": kind, "reviews": out}
@@ -113,6 +119,21 @@ def _live(db, kind, notice_no):
              "source_quote": r["source_quote"]} for r in rows]
 
 
+def llm_state(db, kind, notice_no, detail=False):
+    """가장 최근 AI 초안 실행 상태 (#140). 관리자 검토 상태(TODO/DRAFT/PUBLISHED)와 따로 본다.
+    state: QUEUED(초안 대기) / RUNNING(생성 중) / DONE(생성 완료) / FAILED(사유 ai_status·reason). 실행 없으면 None"""
+    r = db.execute("SELECT * FROM llm_draft_run WHERE notice_no=? AND kind=? ORDER BY id DESC LIMIT 1",
+                   (notice_no, kind)).fetchone()
+    if r is None:
+        return None
+    out = {"run_id": r["id"], "state": r["state"], "ai_status": r["ai_status"], "reason": r["reason"],
+           "updated_at": r["state_updated_at"]}
+    if detail:
+        out.update(issues=json.loads(r["issues"]) if r["issues"] else [],
+                   validation_errors=json.loads(r["validation_errors"]) if r["validation_errors"] else [])
+    return out
+
+
 def get_review(db, user, kind, notice_no):
     """GET /api/admin/reviews/<kind>/<공고번호> — 공고 정보·첨부·초안(없으면 지금 반영된 내용)"""
     _require_admin(user)
@@ -127,6 +148,7 @@ def get_review(db, user, kind, notice_no):
             "draft": json.loads(r["draft"]) if r else live, "draft_source": r["draft_source"] if r else None,
             "live": live, "updated_at": r["updated_at"] if r else None,
             "published_at": r["published_at"] if r else None,
+            "llm": llm_state(db, kind, notice_no, detail=True),
             "attachments": [{**dict(a), "url": f"/api/attachments/{a['id']}"} for a in db.execute(
                 """SELECT id, filename, doc_kind FROM bid_attachment WHERE notice_no=? AND download_status='SUCCESS'
                    ORDER BY id""", (notice_no,))]}
@@ -217,7 +239,7 @@ CHECK = {"documents": check_documents, "rules": check_rules}
 
 
 # ------------------------------------------------------------------ 저장·반영
-def save_draft(db, user, kind, notice_no, body, source="ADMIN"):
+def save_draft(db, user, kind, notice_no, body, source="ADMIN", llm_run_id=None):
     """PUT /api/admin/reviews/<kind>/<공고번호> {"items": [...]} — 임시 저장 (사용자에게 안 보임)"""
     _require_admin(user)
     kind = _kind(kind)
@@ -228,11 +250,13 @@ def save_draft(db, user, kind, notice_no, body, source="ADMIN"):
         raise ReviewError("items 는 목록이어야 합니다.")
     draft = CHECK[kind](db, notice_no, items)
     with db:
-        db.execute("""INSERT INTO admin_review (notice_no, kind, status, draft, draft_source, updated_at, updated_by)
-                      VALUES (?,?,'DRAFT',?,?,?,?) ON CONFLICT(notice_no, kind) DO UPDATE SET status='DRAFT',
-                      draft=excluded.draft, draft_source=excluded.draft_source, updated_at=excluded.updated_at,
-                      updated_by=excluded.updated_by""",
-                   (notice_no, kind, json.dumps(draft, ensure_ascii=False), source, _now(), user.get("user_id")))
+        db.execute("""INSERT INTO admin_review (notice_no, kind, status, draft, draft_source, updated_at, updated_by,
+                      llm_run_id) VALUES (?,?,'DRAFT',?,?,?,?,?) ON CONFLICT(notice_no, kind) DO UPDATE SET
+                      status='DRAFT', draft=excluded.draft, draft_source=excluded.draft_source,
+                      updated_at=excluded.updated_at, updated_by=excluded.updated_by,
+                      llm_run_id=coalesce(excluded.llm_run_id, admin_review.llm_run_id)""",
+                   (notice_no, kind, json.dumps(draft, ensure_ascii=False), source, _now(), user.get("user_id"),
+                    llm_run_id))
     return get_review(db, user, kind, notice_no)
 
 
@@ -289,6 +313,9 @@ def publish(db, user, kind, notice_no):
         (_publish_documents if kind == "documents" else _publish_rules)(db, notice_no, draft, now)
         db.execute("UPDATE admin_review SET status='PUBLISHED', published_at=?, published_by=? WHERE notice_no=? AND kind=?",
                    (now, user.get("user_id"), notice_no, kind))
+        db.execute("""INSERT INTO admin_review_publish (notice_no, kind, llm_run_id, items, published_at, published_by)
+                      VALUES (?,?,?,?,?,?)""",  # 반영할 때마다 남긴다 → 최초 AI 초안과 비교 (#140)
+                   (notice_no, kind, r["llm_run_id"], json.dumps(draft, ensure_ascii=False), now, user.get("user_id")))
     return get_review(db, user, kind, notice_no)
 
 
