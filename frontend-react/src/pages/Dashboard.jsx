@@ -248,7 +248,7 @@ export default function Dashboard() {
     if (filters.showInactive && !noticesLoading) loadClosedNotices();
   }, [filters.showInactive, noticesLoading, loadClosedNotices]);
 
-  // 요약 칸으로 고른 보기 (active | review | week | favorites). 여러 개를 함께 고를 수 있고, 판정·상세 필터와 같이 걸린다. 저장하지 않는다
+  // 요약 칸으로 고른 보기 (active | review | week | favorites). 하나만 고르고, 판정·상세 필터와 같이 걸린다. 저장하지 않는다
   const [picked, setQuick] = useState([]);
   // 업체가 없으면 '확인 필요'(업체 조건 비교) 칸이 없고, 로그인 전에는 '관심공고' 칸도 없다
   const statKeys = personal ? ["active", "review", "week", "favorites"] : user ? ["active", "week", "favorites"] : ["active", "week"];
@@ -363,6 +363,26 @@ export default function Dashboard() {
       return (bySort[filters.sort] ?? byDeadline)(a, b);
     });
   }, [matched, filters, filterOut, quick, quickTests, track]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 검색어에 맞지만 지금 칸·필터 때문에 숨겨진 공고 (#137): 이유별 건수. 한 공고에 이유가 여럿이면 앞의 것 하나로 센다
+  const hiddenBy = useMemo(() => {
+    if (!searching || !search.ids) return null;
+    const shown = new Set(visible.map((n) => n.id));
+    const out = { mismatch: 0, closed: 0, other: 0, total: 0 };
+    for (const n of matched) {
+      if (shown.has(n.id)) continue;
+      out.total += 1;
+      if (!filters.showMismatch && n.judgment.overall === "MISMATCH") out.mismatch += 1;
+      else if (!filters.showInactive && isInactive(n)) out.closed += 1;
+      else out.other += 1;
+    }
+    return out.total ? out : null;
+  }, [searching, search.ids, visible, matched, filters.showMismatch, filters.showInactive]);
+  // 검색어는 남기고 칸·판정·필터만 푼다 (숨겨진 검색 결과를 보여 줄 때)
+  const clearFiltersKeepSearch = () => {
+    setQuick([]);
+    update({ ...DEFAULT_FILTERS, sort: filters.sort, showMismatch: personal, showInactive: true });
+  };
 
   // 칸 숫자 = 전체 현황 (고른 칸·판정·상세 필터·검색과 상관없이 고정). 칸을 눌러도 숫자는 그대로, 아래 목록만 걸러진다
   const stats = useMemo(
@@ -547,7 +567,28 @@ export default function Dashboard() {
           <div className="card card-pad"><div className="skeleton" style={{ height: 80 }} /></div>
         ) : visible.length === 0 && !closedExtra.length ? (
           <div className="card">
-            {searching ? (
+            {searching && hiddenBy ? (
+              <EmptyState
+                title={`‘${q}’에 맞는 공고 ${hiddenBy.total}건이 지금 필터 때문에 숨겨져 있습니다`}
+                action={
+                  <div className="form-actions" style={{ justifyContent: "center" }}>
+                    {hiddenBy.mismatch > 0 && hiddenBy.mismatch === hiddenBy.total && (
+                      <button type="button" className="btn" onClick={() => update({ showMismatch: true })}>조건불일치 포함해서 보기</button>
+                    )}
+                    {hiddenBy.closed > 0 && hiddenBy.closed === hiddenBy.total && (
+                      <button type="button" className="btn" onClick={() => update({ showInactive: true })}>마감건 포함해서 보기</button>
+                    )}
+                    <button type="button" className="btn btn-primary" onClick={clearFiltersKeepSearch}>필터 풀고 모두 보기</button>
+                  </div>
+                }
+              >
+                {[
+                  hiddenBy.mismatch && `우리 업체 조건과 맞지 않음 ${hiddenBy.mismatch}건`,
+                  hiddenBy.closed && `마감 ${hiddenBy.closed}건`,
+                  hiddenBy.other && `고른 칸·판정·공사/용역·상세 필터 ${hiddenBy.other}건`,
+                ].filter(Boolean).join(" · ")}
+              </EmptyState>
+            ) : searching ? (
               <EmptyState
                 title={`‘${q}’ 검색 결과가 없습니다`}
                 action={
