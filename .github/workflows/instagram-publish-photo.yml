@@ -1,0 +1,128 @@
+name: Publish Instagram photo
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, closed]
+    paths:
+      - '.github/instagram-posts/*.json'
+      - '.github/instagram-posts/assets/**'
+  workflow_dispatch:
+    inputs:
+      image_url:
+        description: Public HTTPS JPEG URL (leave blank if using image_path)
+        required: false
+        type: string
+      image_path:
+        description: PNG or JPEG path under .github/instagram-posts/assets/ on main
+        required: false
+        type: string
+      caption:
+        description: Instagram caption
+        required: true
+        type: string
+      publish:
+        description: Publish to @srm_bidmate (leave unchecked for a connection check)
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  reviewed-post:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.event.action != 'closed' ||
+      (github.event.pull_request.merged == true && github.run_attempt == '1'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      post_file: ${{ steps.post.outputs.file }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Find the new post request
+        id: post
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" \
+            --jq '.[] | select(.status == "added" and (.filename | test("^\\.github/instagram-posts/[A-Za-z0-9_-]+\\.json$"))) | .filename' \
+            > "$RUNNER_TEMP/instagram-posts.txt"
+          mapfile -t posts < "$RUNNER_TEMP/instagram-posts.txt"
+          case "${#posts[@]}" in
+            0) echo "No new Instagram post request." ;;
+            1)
+              if [[ ! -f "${posts[0]}" || -L "${posts[0]}" ]]; then
+                echo "::error::The post request must be a regular JSON file."
+                exit 1
+              fi
+              echo "file=${posts[0]}" >> "$GITHUB_OUTPUT"
+              ;;
+            *) echo "::error::Add one Instagram post request per PR."; exit 1 ;;
+          esac
+      - name: Validate post for review
+        if: steps.post.outputs.file != ''
+        env:
+          POST_FILE: ${{ steps.post.outputs.file }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/instagram-python"
+          "$RUNNER_TEMP/instagram-python/bin/python" -m pip install 'Pillow==13.0.0'
+          "$RUNNER_TEMP/instagram-python/bin/python" .github/scripts/instagram_photo.py validate "$POST_FILE"
+
+  manual-check:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      !inputs.publish && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check account
+        env:
+          INSTAGRAM_ACCESS_TOKEN: ${{ secrets.INSTAGRAM_ACCESS_TOKEN }}
+        run: python3 .github/scripts/instagram_photo.py check
+
+  publish-photo:
+    needs: reviewed-post
+    if: >-
+      ${{ !cancelled() && github.run_attempt == '1' &&
+      ((github.event_name == 'pull_request' && github.event.action == 'closed' &&
+        github.event.pull_request.merged == true && needs.reviewed-post.result == 'success' &&
+        needs.reviewed-post.outputs.post_file != '') ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Prepare image conversion
+        run: |
+          python3 -m venv "$RUNNER_TEMP/instagram-python"
+          "$RUNNER_TEMP/instagram-python/bin/python" -m pip install 'Pillow==13.0.0'
+      - name: Host and publish photo
+        env:
+          POST_FILE: ${{ needs.reviewed-post.outputs.post_file }}
+          POST_IMAGE_PATH: ${{ inputs.image_path }}
+          POST_IMAGE_URL: ${{ inputs.image_url }}
+          POST_CAPTION: ${{ inputs.caption }}
+          GH_TOKEN: ${{ github.token }}
+          INSTAGRAM_ACCESS_TOKEN: ${{ secrets.INSTAGRAM_ACCESS_TOKEN }}
+        run: |
+          args=()
+          if [[ -n "$POST_FILE" ]]; then
+            args+=("$POST_FILE")
+          fi
+          "$RUNNER_TEMP/instagram-python/bin/python" .github/scripts/instagram_photo.py publish "${args[@]}"
