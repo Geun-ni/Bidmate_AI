@@ -18,6 +18,24 @@
 
 기존 `process_notice_extraction` 경로에서 호출자가 예약 콜백을 명시적으로 전달하면 해당 요청의 실행 여부를 지정할 수 있다. 운영의 관리자 검토용 초안은 위의 두 함수를 사용한다.
 
+#### 백엔드가 선정한 공고의 전체 초안
+
+백엔드에서 공고를 선정한 뒤 `draft_documents(db, notice_no, full_draft=True)`와
+`draft_evaluation(db, notice_no, full_draft=True)`를 각각 호출한다. 기존 `PARSER` 행은 모델이
+원문에 대조할 후보로 전달한다. 두 함수는 DB에 쓰지 않으며 기존 관리자 호출과 직접 추출 경로도 사용할 수 있다.
+
+| 반환값 | 백엔드 사용 방법 |
+| --- | --- |
+| `original_result` | 검증 전 모델의 구조화 응답을 실행 이력에 보존한다. 구조화 응답을 읽지 못했으면 `null`이다. |
+| `items` 또는 `rows` | 검증을 통과한 서류 또는 전체 산식 목록이다. `ready`와 `needs_review`는 관리자용 초안으로 저장한다. |
+| `issues`, `validation_errors`, `reason` | 모델이 표시한 미확정 사항, 검증에서 제외한 이유, 처리 실패 사유를 관리자에게 전달한다. |
+| `notice_no`, `response_id`, `model`, `prompt_version`, `document_version`, `attachment_ids` | 최초 결과와 관리자 편집·최종 반영본을 연결하는 실행 이력의 근거로 저장한다. 산식에는 적용한 `presumed_price_krw`도 포함된다. |
+
+`source_unavailable`과 `preflight_failed`는 API 호출 전 종료다. `api_failed`, `invalid_response`,
+`validation_failed`, `empty`는 서로 다른 실행 결과이며 이력에 기록한다. 서류에서는 문제가 있는 항목을
+제외하고 검증을 통과한 항목을 검토에 보낸다. 산식은 행 계층과 배점 합계가 함께 검증된 전체 목록을 보낸다.
+초안과 원래 응답은 관리자 조회에 쓰고, 공개 데이터에는 관리자 반영본을 사용한다.
+
 ## 입력
 
 | 값 | 의미 |
