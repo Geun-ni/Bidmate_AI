@@ -13,7 +13,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 API = os.environ.get("BIDMATE_API", "https://bidmate.kro.kr/api/notices")
-FONT = os.environ.get("BIDMATE_FONT", "/usr/share/fonts/opentype/noto/NotoSansCJK-Black.ttc")
+FONT = os.environ.get("BIDMATE_FONT", "Pretendard-ExtraBold.otf")  # 워크플로가 받아 둔 Pretendard
 BASE = Path("docs/promotion/instagram")
 BACKGROUND = BASE / "assets" / "collect-background.png"
 DARK = (20, 56, 44)
@@ -35,10 +35,7 @@ def count_today(notices, today):
 
 
 def font(size):
-    face = ImageFont.truetype(FONT, size)
-    if FONT.lower().endswith("-vf.ttf"):  # 로컬 미리보기용 가변 글꼴(Noto Sans KR)은 가장 굵게
-        face.set_variation_by_axes([900])
-    return face
+    return ImageFont.truetype(FONT, size)
 
 
 def draw_center(draw, y, text, face, fill):
