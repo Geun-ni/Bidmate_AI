@@ -57,6 +57,30 @@ function toUnits(docs) {
   return units;
 }
 
+/** 관리자 검토 중인 공고에서 미리 준비할 수 있는 기본 서류 (#138).
+ * 이 공고의 실제 목록·AI 초안이 아니라 일반 참고용이라 체크 없이 읽기 전용으로만 보여 준다 */
+const REFERENCE_DOCS = [
+  "사업자등록증 사본",
+  "법인등기부등본",
+  "법인 인감증명서 및 사용인감계",
+  "면허 및 등록수첩 사본",
+  "경영상태 확인서류",
+  "부정당제재 사실여부 확인서 (입찰공고일 기준 최근 2년간, 실제 확인 기간은 공고 원문 참조)",
+  "신인도 서류 (가점 신청 시)",
+];
+
+function ReferenceDocs() {
+  return (
+    <div className="ref-docs">
+      <p className="ref-docs-title">미리 준비할 수 있는 참고 서류</p>
+      <ul>
+        {REFERENCE_DOCS.map((name) => <li key={name}>{name}</li>)}
+      </ul>
+      <p className="xsmall muted">이 목록은 입찰 준비용 참고 자료입니다. 실제 제출 대상과 발급 기준은 공고문 및 적격심사기준을 확인해 주세요.</p>
+    </div>
+  );
+}
+
 function EmptyDocs({ notice }) {
   if (notice.status === "CANCELLED") {
     return <EmptyState title="취소된 공고입니다">취소된 공고는 서류를 준비할 필요가 없습니다. 재공고가 올라오면 새 공고에서 확인하세요.</EmptyState>;
@@ -67,7 +91,14 @@ function EmptyDocs({ notice }) {
   }
   const status = notice.requiredDocsStatus;
   if (notice.requiredDocsUnderReview) {
-    return <EmptyState title="관리자가 제출서류 목록을 확인하고 있습니다">자동으로 목록을 만들지 못한 공고라 관리자가 원문을 보고 정리하는 중입니다. 확인이 끝나면 여기에 목록이 나옵니다. 그동안은 아래 원본 문서에서 제출서류 항목을 확인해 주세요.</EmptyState>;
+    return (
+      <EmptyState
+        title="관리자가 제출서류 목록을 확인하고 있습니다"
+        action={<ReferenceDocs />}
+      >
+        자동으로 목록을 만들지 못한 공고라 관리자가 원문을 보고 정리하는 중입니다. 확인이 끝나면 여기에 목록이 나옵니다. 그동안은 아래 원본 문서에서 제출서류 항목을 확인해 주세요.
+      </EmptyState>
+    );
   }
   if (status === null || status === "PENDING") {
     return <EmptyState title="필요서류를 분석하는 중입니다">분석이 끝나면 여기에 목록이 나옵니다. 그동안은 아래 원본 문서에서 제출서류 항목을 확인해 주세요.</EmptyState>;
