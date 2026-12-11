@@ -10,6 +10,7 @@ import Login from "./pages/Login.jsx";
 import PasswordReset from "./pages/PasswordReset.jsx";
 import Survey from "./pages/Survey.jsx";
 import Connect from "./pages/Connect.jsx";
+import { PrivacyPolicy, Terms } from "./pages/Policy.jsx";
 import AdminCompanies from "./pages/AdminCompanies.jsx";
 import AdminFeedback from "./pages/AdminFeedback.jsx";
 import AdminReview from "./pages/AdminReview.jsx";
@@ -29,6 +30,8 @@ createRoot(document.getElementById("root")).render(
             <Route path="password-reset" element={<PasswordReset />} />
             <Route path="feedback" element={<Survey />} />
             <Route path="connect" element={<Connect />} />
+            <Route path="privacy" element={<PrivacyPolicy />} />
+            <Route path="terms" element={<Terms />} />
             <Route path="admin/companies" element={<AdminCompanies key="view" mode="view" />} />
             <Route path="admin/companies/edit" element={<AdminCompanies key="edit" mode="edit" />} />
             <Route path="admin/feedback" element={<AdminFeedback />} />

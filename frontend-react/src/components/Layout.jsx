@@ -135,6 +135,8 @@ export default function Layout() {
       <footer className="wrap site-footer">
         입찰메이트는 참고용 서비스이며 법적 효력이 없습니다. 추천·예상 점수는 1차 검토 결과이며 낙찰을 보장하지 않습니다. 최종 확인은 공고 원문과 발주처 기준에 따릅니다.
         <Link to="/connect" className="footer-connect">AI 앱 연결</Link>
+        <Link to="/privacy" className="footer-connect footer-privacy">개인정보처리방침</Link>
+        <Link to="/terms" className="footer-connect">이용약관</Link>
       </footer>
       <QnaPanel />
       </FeedbackProvider>

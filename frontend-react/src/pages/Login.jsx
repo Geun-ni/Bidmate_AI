@@ -156,6 +156,11 @@ export default function Login() {
         )}
       </section>
 
+      {mode === "signup" && (
+        <p className="small muted auth-policy">
+          가입하면 <Link to="/terms" target="_blank" rel="noreferrer">이용약관</Link>과 <Link to="/privacy" target="_blank" rel="noreferrer">개인정보처리방침</Link>에 동의한 것으로 봅니다.
+        </p>
+      )}
       {error && <NoticeBox tone="danger" icon="!">{error}</NoticeBox>}
 
       <div className="form-actions">

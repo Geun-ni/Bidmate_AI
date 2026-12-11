@@ -328,3 +328,5 @@ html.lenis, html.lenis body { height: auto; }
 .session-notice-actions { display: inline-flex; align-items: center; gap: 4px; }
 .flash-notice { position: sticky; top: calc(var(--header-h, 64px) + 8px); z-index: 90; background: var(--danger-soft); box-shadow: 0 8px 24px rgb(0 0 0 / .08); }
 .footer-connect { display: inline-block; margin-left: 8px; color: var(--text-2); font-weight: 650; }
+.footer-privacy { font-weight: 750; } /* 개인정보처리방침은 다른 링크와 구분되게 (#166) */
+.auth-policy a { color: var(--brand); text-decoration: underline; }
