@@ -13,11 +13,11 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 API = os.environ.get("BIDMATE_API", "https://bidmate.kro.kr/api/notices")
-FONT = os.environ.get("BIDMATE_FONT", "Pretendard-ExtraBold.otf")  # 워크플로가 받아 둔 Pretendard
+FONT = os.environ.get("BIDMATE_FONT", "Pretendard-Black.otf")  # 워크플로가 받아 둔 Pretendard
 BASE = Path("docs/promotion/instagram")
 BACKGROUND = BASE / "assets" / "collect-background.png"
 DARK = (20, 56, 44)
-GREEN = (6, 115, 78)
+GREEN = (8, 117, 79)
 KST = timezone(timedelta(hours=9))
 WEEKDAY = "월화수목금토일"
 
@@ -38,20 +38,21 @@ def font(size):
     return ImageFont.truetype(FONT, size)
 
 
-def draw_center(draw, y, text, face, fill):
-    width = draw.textlength(text, font=face)
-    draw.text(((1080 - width) / 2, y), text, font=face, fill=fill)
+def draw_tracked(draw, top, text, face, tracking, fill):
+    """글자 사이 간격(tracking)을 줘서 가운데 정렬. top 은 글자 윗선"""
+    width = sum(face.getlength(ch) for ch in text) + tracking * (len(text) - 1)
+    x, y = (1080 - width) / 2, top - face.getbbox(text)[1]
+    for ch in text:
+        draw.text((x, y), ch, font=face, fill=fill)
+        x += face.getlength(ch) + tracking
 
 
 def render(total, construction, service, out):
+    """영래 시안(12-11)과 같은 자리·크기: '17건' 윗선 307, '공사 N건 · 용역 N건' 윗선 548"""
     image = Image.open(BACKGROUND).convert("RGB")
     draw = ImageDraw.Draw(image)
-    number, unit = font(190), font(110)
-    num_w, unit_w = draw.textlength(str(total), font=number), draw.textlength("건", font=unit)
-    x = (1080 - num_w - unit_w - 12) / 2
-    draw.text((x, 470), str(total), font=number, fill=GREEN, anchor="ls")
-    draw.text((x + num_w + 12, 470), "건", font=unit, fill=GREEN, anchor="ls")
-    draw_center(draw, 515, f"공사 {construction}건 · 용역 {service}건", font(46), DARK)
+    draw_tracked(draw, 307, f"{total}건", font(214), -8, GREEN)
+    draw_tracked(draw, 548, f"공사 {construction}건 · 용역 {service}건", font(56), -0.25, DARK)
     image.save(out)
 
 
