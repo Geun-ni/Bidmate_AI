@@ -319,6 +319,100 @@ def publish(db, user, kind, notice_no):
     return get_review(db, user, kind, notice_no)
 
 
+# ------------------------------------------------------------------ AI 초안 이력: 비교·불러오기 (#140 2차)
+def source_fingerprint(db, notice_no):
+    """받은 첨부 [[id, sha256], …] (JSON). 정정공고로 첨부가 바뀌면 달라진다"""
+    return json.dumps([list(r) for r in db.execute(
+        "SELECT id, sha256 FROM bid_attachment WHERE notice_no=? AND download_status='SUCCESS' ORDER BY id",
+        (notice_no,))])
+
+
+def _normalize(db, kind, notice_no, items):
+    try:  # 반영본과 같은 모양으로 맞춘다. 그 뒤 첨부가 바뀌어 검사에 걸리면 받은 그대로
+        return CHECK[kind](db, notice_no, items)
+    except ReviewError:
+        return items
+
+
+def _keyed(kind, items):
+    """비교용 짝: 제출서류 (단계, 이름), 배점 (분류, 항목 이름). 같은 이름이 여럿이면 나온 순서로"""
+    out, seen = {}, {}
+    for it in items:
+        key = (it.get("stage"), it.get("name")) if kind == "documents" else (it.get("category"), it.get("item_name"))
+        seen[key] = seen.get(key, 0) + 1
+        out[(*key, seen[key])] = it
+    return out
+
+
+def diff(kind, before, after):
+    """→ {added, removed, changed: [{before, after, fields}]}. 배점 parent_position 은 행이 늘면 같이 밀려서 안 본다"""
+    a, b = _keyed(kind, before), _keyed(kind, after)
+    changed = []
+    for k in a.keys() & b.keys():
+        fields = sorted(f for f in set(a[k]) | set(b[k]) if f != "parent_position" and a[k].get(f) != b[k].get(f))
+        if fields:
+            changed.append({"before": a[k], "after": b[k], "fields": fields})
+    return {"added": [b[k] for k in b if k not in a], "removed": [a[k] for k in a if k not in b], "changed": changed}
+
+
+def history(db, user, kind, notice_no):
+    """GET /api/admin/reviews/<kind>/<공고번호>/history — AI 실행·반영 기록, 최초 AI 초안과 최종 반영본 비교"""
+    _require_admin(user)
+    kind = _kind(kind)
+    if not db.execute("SELECT 1 FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone():
+        return None
+    current = source_fingerprint(db, notice_no)
+    runs = db.execute("SELECT * FROM llm_draft_run WHERE notice_no=? AND kind=? ORDER BY id DESC",
+                      (notice_no, kind)).fetchall()
+    pubs = db.execute("SELECT * FROM admin_review_publish WHERE notice_no=? AND kind=? ORDER BY id DESC",
+                      (notice_no, kind)).fetchall()
+    review = db.execute("SELECT llm_run_id FROM admin_review WHERE notice_no=? AND kind=?", (notice_no, kind)).fetchone()
+    base = next((r for r in runs if review and r["id"] == review["llm_run_id"]), None) or \
+        next((r for r in runs if r["state"] == "DONE"), None)
+    compare = None
+    if base:
+        original = _normalize(db, kind, notice_no, json.loads(base["items"] or "[]"))
+        final = json.loads(pubs[0]["items"]) if pubs else None
+        compare = {"run_id": base["id"], "original": original,
+                   "original_result": json.loads(base["original_result"]) if base["original_result"] else None,
+                   "final": final, "final_publish_id": pubs[0]["id"] if pubs else None,
+                   **(diff(kind, original, final) if final is not None else {"added": [], "removed": [], "changed": []})}
+    return {"kind": kind, "notice_no": notice_no, "compare": compare,
+            "runs": [{"run_id": r["id"], "state": r["state"], "ai_status": r["ai_status"], "reason": r["reason"],
+                      "model": r["model"], "response_id": r["response_id"], "queued_at": r["queued_at"],
+                      "finished_at": r["finished_at"], "item_count": len(json.loads(r["items"] or "[]")),
+                      "source_changed": None if r["source_sha"] is None else r["source_sha"] != current,
+                      "restorable": r["state"] == "DONE" and bool(json.loads(r["items"] or "[]"))
+                      and r["source_sha"] == current} for r in runs],
+            "publishes": [{"id": p["id"], "llm_run_id": p["llm_run_id"], "published_at": p["published_at"],
+                           "published_by": p["published_by"], "item_count": len(json.loads(p["items"]))} for p in pubs]}
+
+
+def restore(db, user, kind, notice_no, body):
+    """POST /api/admin/reviews/<kind>/<공고번호>/restore {"run_id"} — 저장된 AI 초안으로 관리자 편집본(DRAFT)을 되돌린다.
+    AI 를 다시 부르지 않고, 공개 목록은 관리자가 다시 반영할 때까지 그대로"""
+    _require_admin(user)
+    kind = _kind(kind)
+    if not db.execute("SELECT 1 FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone():
+        return None
+    run_id = (body or {}).get("run_id")
+    run = db.execute("SELECT * FROM llm_draft_run WHERE id=?", (run_id,)).fetchone() if type(run_id) is int else None
+    if run is None or run["notice_no"] != notice_no or run["kind"] != kind:
+        raise ReviewError("이 공고의 AI 초안 실행이 아닙니다.")
+    items = json.loads(run["items"] or "[]")
+    if run["state"] != "DONE" or not items:
+        raise ReviewError("검증을 통과한 AI 초안이 없는 실행입니다.")
+    if run["source_sha"] is None:
+        raise ReviewError("원문 버전 기록이 없는 실행이라 불러올 수 없습니다.")
+    if run["source_sha"] != source_fingerprint(db, notice_no):
+        raise ReviewError("AI 초안을 만든 뒤 첨부 원문이 바뀌었습니다(정정공고). 새 원문으로 초안을 다시 만들어야 합니다.")
+    out = save_draft(db, user, kind, notice_no, {"items": items}, source="LLM", llm_run_id=run_id)
+    with db:
+        db.execute("INSERT INTO admin_review_restore (notice_no, kind, llm_run_id, restored_at, restored_by) "
+                   "VALUES (?,?,?,?,?)", (notice_no, kind, run_id, _now(), user.get("user_id")))
+    return out
+
+
 def documents_under_review(db, notice_no, items, status):
     """공고 상세 required_documents.under_review: 원문을 읽었는데 규칙으로 목록을 못 만들었고 아직 관리자가 반영 안 함.
     원문을 못 받은 공고(수집 전·다운로드 실패)는 검토 목록(TARGETS)에도 없으니 검토 중이 아니다"""

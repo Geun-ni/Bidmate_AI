@@ -194,6 +194,7 @@ CREATE TABLE IF NOT EXISTS llm_draft_run (
     document_version  TEXT,
     attachment_ids    TEXT,
     presumed_price    INTEGER,
+    source_sha        TEXT,      -- 실행 때 첨부 [[id, sha256], …] (정정공고 확인용, 백엔드가 계산)
     queued_at         TEXT NOT NULL,
     started_at        TEXT,
     finished_at       TEXT,
@@ -212,6 +213,16 @@ CREATE TABLE IF NOT EXISTS admin_review_publish (
     published_by  TEXT REFERENCES app_user(user_id) ON DELETE SET NULL
 );
 CREATE INDEX IF NOT EXISTS admin_review_publish_notice ON admin_review_publish (notice_no, kind, id);
+
+-- AI 초안 불러오기 기록 (#140): 저장된 AI 실행의 목록으로 관리자 편집본을 되돌린 때
+CREATE TABLE IF NOT EXISTS admin_review_restore (
+    id            INTEGER PRIMARY KEY,
+    notice_no     TEXT NOT NULL REFERENCES bid_notice(notice_no) ON DELETE CASCADE,
+    kind          TEXT NOT NULL CHECK (kind IN ('documents', 'rules')),
+    llm_run_id    INTEGER REFERENCES llm_draft_run(id) ON DELETE SET NULL,
+    restored_at   TEXT NOT NULL,
+    restored_by   TEXT REFERENCES app_user(user_id) ON DELETE SET NULL
+);
 
 -- 전체 AI 초안 적용 시작 시각 (#140). 이 시각 이후 처음 본 공고만 자동 대상, 그 전 공고는 llm_drafts --all 로
 CREATE TABLE IF NOT EXISTS llm_draft_policy (

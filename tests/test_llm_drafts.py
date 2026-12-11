@@ -232,6 +232,59 @@ class FullDraftTest(unittest.TestCase):
         self.assertEqual([(p["llm_run_id"], len(json.loads(p["items"]))) for p in pubs], [(run_id, 2), (run_id, 1)])
         self.assertEqual(len(json.loads(self.runs(self.new)[0]["items"])), 1)  # 최초 AI 결과는 그대로
 
+    # 2차: 비교·불러오기
+    def published_names(self):
+        return [d["name"] for d in notices_api._required_documents(self.db, self.new)["items"]]
+
+    def test_history_compare_and_restore(self):
+        admin = {"is_admin": True, "user_id": None}
+        self.run_docs(lambda db, no: self.full(no, [self.doc(), self.doc("법인등기부등본")]), notices={self.new})
+        run_id = self.runs(self.new)[0]["id"]
+        admin_review.save_draft(self.db, admin, "documents", self.new, {"items": [
+            self.doc(), {**self.doc("법인등기부등본"), "condition_note": "법인만"}, self.doc("인감증명서")]})
+        admin_review.publish(self.db, admin, "documents", self.new)  # 최초 2개 → 최종 3개 (1개 추가, 1개 수정)
+        h = admin_review.history(self.db, admin, "documents", self.new)
+        c = h["compare"]
+        self.assertEqual((c["run_id"], len(c["original"]), len(c["final"])), (run_id, 2, 3))
+        self.assertEqual([i["name"] for i in c["added"]], ["인감증명서"])
+        self.assertEqual(c["removed"], [])
+        self.assertEqual([(x["after"]["name"], x["fields"]) for x in c["changed"]], [("법인등기부등본", ["condition_note"])])
+        self.assertEqual(len(c["original_result"]["items"]), 3)  # 검증에서 빠진 항목까지
+        self.assertEqual((h["runs"][0]["restorable"], h["runs"][0]["source_changed"]), (True, False))
+        self.assertEqual(len(h["publishes"]), 1)
+
+        out = admin_review.restore(self.db, admin, "documents", self.new, {"run_id": run_id})
+        self.assertEqual((out["status"], len(out["draft"])), ("DRAFT", 2))   # 편집본만 2개로
+        self.assertEqual(len(self.published_names()), 3)                     # 공개 목록은 그대로 3개
+        self.assertEqual(self.db.execute("SELECT llm_run_id FROM admin_review_restore WHERE notice_no=?",
+                                         (self.new,)).fetchone()[0], run_id)
+        admin_review.publish(self.db, admin, "documents", self.new)          # 다시 반영하면 바뀜
+        self.assertEqual(self.published_names(), ["사업자등록증 사본", "법인등기부등본"])
+
+    def test_restore_refused(self):
+        admin = {"is_admin": True, "user_id": None}
+        self.run_docs(lambda db, no: self.full(no, [], status="empty"), notices={self.new})  # 실패한 실행
+        failed = self.runs(self.new)[0]["id"]
+        self.run_docs(lambda db, no: self.full(no, [self.doc()]), notices={self.new})
+        good = self.runs(self.new)[-1]["id"]
+        self.run_docs(lambda db, no: self.full(no, [self.doc()]), notices={self.old})
+        other = self.runs(self.old)[0]["id"]
+        for run_id, why in ((failed, "검증을 통과한"), (other, "이 공고의"), (good + 9999, "이 공고의"), ("1", "이 공고의")):
+            with self.assertRaisesRegex(admin_review.ReviewError, why):
+                admin_review.restore(self.db, admin, "documents", self.new, {"run_id": run_id})
+        with self.assertRaisesRegex(admin_review.ReviewError, "이 공고의"):          # 배점 쪽 실행이 아님
+            admin_review.restore(self.db, admin, "rules", self.new, {"run_id": good})
+        with self.assertRaises(PermissionError):
+            admin_review.restore(self.db, {"is_admin": False}, "documents", self.new, {"run_id": good})
+        with self.db:  # 정정공고: 첨부가 바뀜
+            self.db.execute("UPDATE bid_attachment SET sha256='changed' WHERE id=?", (self.att,))
+        with self.assertRaisesRegex(admin_review.ReviewError, "정정공고"):
+            admin_review.restore(self.db, admin, "documents", self.new, {"run_id": good})
+        h = admin_review.history(self.db, admin, "documents", self.new)
+        self.assertEqual(next((r["source_changed"], r["restorable"]) for r in h["runs"] if r["run_id"] == good),
+                         (True, False))
+        self.assertEqual(admin_review.get_review(self.db, admin, "documents", self.new)["status"], "DRAFT")  # 편집본 유지
+
 
 if __name__ == "__main__":
     unittest.main()
