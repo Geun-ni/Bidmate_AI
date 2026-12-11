@@ -39,6 +39,7 @@ class LlmDraftsTest(unittest.TestCase):
                                    VALUES (?, 'DONE', '2026-12-06')""", (no,))
                 # 실행 기준 시각(2000-01-01)에는 마감 전, 실제 오늘은 이미 마감 → 결과가 시스템 날짜에 안 흔들려야 함 (#120)
                 self.db.execute("UPDATE bid_notice SET attend_req_close_at='2001-01-01 18:00:00' WHERE notice_no=?", (no,))
+                self.db.execute("UPDATE bid_notice SET notice_doc_found=1, criteria_doc_found=1 WHERE notice_no=?", (no,))
             self.db.execute("""UPDATE bid_document_content SET text='' WHERE attachment_id IN
                                (SELECT id FROM bid_attachment WHERE notice_no=?)""", (empty,))  # 본문 안 읽힘
         self.att = self.db.execute("SELECT id FROM bid_attachment WHERE notice_no=? AND doc_kind='NOTICE'",
@@ -80,6 +81,52 @@ class LlmDraftsTest(unittest.TestCase):
         self.calls.clear()  # 다음 날: 이미 초안 있는 공고는 다시 안 부름
         llm_drafts.run(self.db, self.drafters(lambda no: None, lambda no: None), now="2000-01-01", log=lambda s: None)
         self.assertNotIn(("documents", self.ok), self.calls)
+
+    def runs(self, no):
+        return [tuple(r) for r in self.db.execute("SELECT kind, state FROM llm_draft_run WHERE notice_no=? ORDER BY id",
+                                                  (no,))]
+
+    def drafts_ok(self):
+        doc = {"stage": "BASIC", "name": "사업자등록증 사본", "requirement_type": "REQUIRED"}
+        row = {"category": "PASS_SCORE", "item_name": "기준점수", "rule_type": "THRESHOLD",
+               "parameters": {"pass_score": 95}}
+        return self.drafters(lambda no: {"items": [doc], "issues": []}, lambda no: {"rows": [row], "issues": []})
+
+    def test_pending_attachment_waits_then_drafts_same_day(self):  # 12-11 PR #164: 당일 공고는 첨부 미확인(NULL)
+        with self.db:  # 투찰제한 조회는 성공(수집 시각 있음), 기준서는 아직 못 받음
+            self.db.execute("""UPDATE bid_notice SET last_collected_at='2000-01-01T09:00:00+09:00',
+                               notice_doc_found=1, criteria_doc_found=NULL WHERE notice_no=?""", (self.empty,))
+        out = llm_drafts.run(self.db, self.drafts_ok(), now="2000-01-01 10:00:00", log=lambda s: None)
+        self.assertIn(self.empty, out["documents"]["pending"])
+        self.assertIn(self.empty, out["rules"]["pending"])
+        self.assertNotIn(self.empty, out["documents"]["skipped"])
+        self.assertEqual(self.runs(self.empty), [])  # 실패 기록 없음
+        self.assertNotIn(("documents", self.empty), self.calls)
+        with self.db:  # 같은 날 2차 수집: 원문이 들어오고 확보 여부가 1
+            self.db.execute("""UPDATE bid_document_content SET text='본문' WHERE attachment_id IN
+                               (SELECT id FROM bid_attachment WHERE notice_no=?)""", (self.empty,))
+            self.db.execute("UPDATE bid_notice SET criteria_doc_found=1 WHERE notice_no=?", (self.empty,))
+        out = llm_drafts.run(self.db, self.drafts_ok(), now="2000-01-01 14:00:00", log=lambda s: None)
+        self.assertIn(self.empty, out["documents"]["saved"])
+        self.assertIn(self.empty, out["rules"]["saved"])
+        self.assertEqual(sorted(self.runs(self.empty)), [("documents", "DONE"), ("rules", "DONE")])
+        self.assertEqual(admin_review.get_review(self.db, llm_drafts.SYSTEM, "documents", self.empty)["status"], "DRAFT")
+
+    def test_readable_without_collected_at_still_drafts(self):  # 공식 API 로 원문을 받은 뒤 SRM 이 중단된 공고
+        with self.db:
+            self.db.execute("""UPDATE bid_notice SET last_collected_at=NULL, notice_doc_found=NULL,
+                               criteria_doc_found=NULL WHERE notice_no=?""", (self.ok,))
+        out = llm_drafts.run(self.db, self.drafts_ok(), now="2000-01-01", log=lambda s: None)
+        self.assertIn(self.ok, out["documents"]["saved"])
+        self.assertIn(self.ok, out["rules"]["saved"])
+
+    def test_confirmed_missing_is_recorded(self):  # 확보 여부가 확인됐는데(0·1) 원문이 없으면 지금처럼 '원문 없음'
+        with self.db:
+            self.db.execute("UPDATE bid_notice SET notice_doc_found=1, criteria_doc_found=0 WHERE notice_no=?",
+                            (self.empty,))
+        out = llm_drafts.run(self.db, self.drafts_ok(), now="2000-01-01", log=lambda s: None)
+        self.assertIn(self.empty, out["documents"]["skipped"])
+        self.assertEqual(sorted(self.runs(self.empty)), [("documents", "FAILED"), ("rules", "FAILED")])
 
     def test_none_and_failure_retry_next_day(self):
         def boom(no):

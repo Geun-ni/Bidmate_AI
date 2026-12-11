@@ -7,6 +7,7 @@
     그 전 공고는 --all (호출량 확인 후) 또는 --notice 로 직접.
   · 제출서류는 소방시설공사·광학진단·VLF진단 목록 공고를 뺀다 (정해 둔 목록을 그대로 쓴다)
 - 본문이 안 읽힌 공고는 AI 를 안 부르고 '원문 부족'으로 남긴다 (불러도 실패만 함).
+  단 필요한 첨부가 아직 미확인(당일 공고·SRM 중단)이면 기록 없이 넘겨 다음 수집 뒤 같은 날에도 다시 본다.
 - 실패한 공고는 다음 날 다시 (같은 날 반복 호출 안 함).
 - 최초 AI 응답(original_result)과 검증 통과 목록을 이력에 그대로 남긴다. 관리자가 고쳐도 이력은 안 바뀐다.
 - 실제 표(required_document_item·evaluation_rule)에는 안 넣는다. 관리자가 반영해야 사용자에게 보인다.
@@ -43,6 +44,16 @@ def readable(db, kind, notice_no):
         SELECT a.doc_kind FROM bid_attachment a JOIN bid_document_content c ON c.attachment_id = a.id
         WHERE a.notice_no = ? AND c.read_status = 'SUCCESS' AND trim(coalesce(c.text, '')) <> ''""", (notice_no,))}
     return NEEDS[kind] <= kinds
+
+
+FOUND = {"NOTICE": "notice_doc_found", "CRITERIA": "criteria_doc_found"}  # 첨부 확보 여부 칸 (NULL=미확인)
+
+
+def pending(db, kind, notice_no):
+    """원문이 부족한데 필요한 첨부가 아직 미확인(NULL)인가. 당일 공고·SRM 중단 공고는 다음 수집에서 받을 수 있어 실패가 아니다"""
+    row = db.execute(f"SELECT {', '.join(FOUND[k] for k in sorted(NEEDS[kind]))} FROM bid_notice WHERE notice_no=?",
+                     (notice_no,)).fetchone()
+    return bool(row) and None in tuple(row)
 
 
 def keeps_list(db, kind, notice_no):
@@ -118,16 +129,19 @@ def _result_columns(result, key):
 
 
 def run(db, drafters=None, now=None, log=print, all_notices=False, notices=None):
-    """→ {kind: {"saved": [...], "skipped": [...], "failed": [(공고번호, 이유)], "waiting": n}}"""
+    """→ {kind: {"saved": [...], "skipped": [...], "failed": [(공고번호, 이유)], "waiting": n, "pending": [...]}}"""
     drafters = drafters or _drafters()
     now = now or datetime.now(admin_review.KST).strftime("%Y-%m-%d %H:%M:%S")  # 검토 목록과 같은 기준 시각
     out = {}
     for kind, (draft, key) in drafters.items():
-        res = out[kind] = {"saved": [], "skipped": [], "failed": [], "waiting": 0}
+        res = out[kind] = {"saved": [], "skipped": [], "failed": [], "waiting": 0, "pending": []}
         queued = []
         for r in targets(db, kind, now, all_notices, notices):
             no = r["notice_no"]
             if not readable(db, kind, no):
+                if pending(db, kind, no):  # 첨부 미확인: 기록 없이 넘기고 원문을 받은 뒤(같은 날이어도) 대상이 된다
+                    res["pending"].append(no)
+                    continue
                 res["skipped"].append(no)
                 _new_run(db, kind, no, "FAILED", ai_status="source_unavailable", reason="읽은 원문 없음",
                          finished_at=admin_review._now())
@@ -164,7 +178,7 @@ def run(db, drafters=None, now=None, log=print, all_notices=False, notices=None)
             _update_run(db, run_id, "DONE", **cols)  # 생성 완료 = 관리자 초안 준비됨
             res["saved"].append(no)
         log(f"{kind}: 임시 저장 {len(res['saved'])}건 {res['saved']}, 다음에 {res['waiting']}건, "
-            f"본문 없음 {len(res['skipped'])}건, 실패 {len(res['failed'])}건")
+            f"본문 없음 {len(res['skipped'])}건, 첨부 미확인 {len(res['pending'])}건, 실패 {len(res['failed'])}건")
         for no, why in res["failed"]:
             log(f"  {no}: {why}")
     return out
