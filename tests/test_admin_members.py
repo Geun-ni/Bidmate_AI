@@ -69,6 +69,9 @@ class AdminMembersTest(unittest.TestCase):
         self.assertNotIn(admin_members.LOGOUT_BUTTON, site)
         self.assertIn('id="site-login"', site)
         own = admin_members.render_page({**self.admin, "admin_cookie": True})  # 이 화면에서 로그인
+        for tab in ("members", "companies"):  # 표마다 저장 버튼 (드롭다운은 저장을 눌러야 반영)
+            self.assertIn(f'id="save-{tab}"', own)
+            self.assertIn(f'id="edit-{tab}"', own)  # 수정을 눌러야 드롭다운
         self.assertIn(admin_members.LOGOUT_BUTTON, own)
         self.assertNotIn('id="site-login"', own)
 
@@ -86,10 +89,15 @@ class AdminMembersTest(unittest.TestCase):
         self.assertNotIn("password_hash", out["members"][0])
         company = next(c for c in out["company_list"] if c["company_id"] == self.company)
         self.assertEqual((company["owner_email"], company["members"], company["pending"]), ("owner@bidmate.test", 1, 0))
+        self.assertEqual([(p["email"], p["role"]) for p in company["people"]], [("owner@bidmate.test", "OWNER")])
         self.assertEqual(self.row(ADMIN)["delete_blocked"], "관리자 계정은 삭제할 수 없습니다.")
         self.assertEqual(self.row("owner@bidmate.test")["delete_companies"], ["가상전기(주)"])  # 혼자인 업체는 같이 삭제
         self.join()
         self.assertIn("구성원이 남아 있는", self.row("owner@bidmate.test")["delete_blocked"])
+        company = next(c for c in admin_members.list_members(self.db, self.admin)["company_list"]
+                       if c["company_id"] == self.company)  # 업체 탭 소유자 드롭다운: 승인된 구성원, 소유자 먼저
+        self.assertEqual([(p["email"], p["role"]) for p in company["people"]],
+                         [("owner@bidmate.test", "OWNER"), ("member@bidmate.test", "MEMBER")])
 
     def test_delete_owner_blocked_while_members_remain(self):
         self.join()
