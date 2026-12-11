@@ -103,7 +103,7 @@ a { color: var(--text); text-underline-offset: 3px; }
 .topbar { position: sticky; top: 0; z-index: 30; background: color-mix(in srgb, var(--surface) 86%, transparent); backdrop-filter: saturate(1.6) blur(12px); -webkit-backdrop-filter: saturate(1.6) blur(12px); border-bottom: 1px solid transparent; transition: border-color .3s, background .3s; }
 .topbar.scrolled { border-bottom-color: var(--border); }
 .topbar-inner { display: flex; align-items: center; gap: 14px; min-height: 64px; }
-.brand { display: flex; align-items: center; gap: 9px; color: var(--text); text-decoration: none; font-weight: 800; font-size: 1.08rem; letter-spacing: -.03em; }
+.brand { display: flex; align-items: center; gap: 9px; color: var(--text); text-decoration: none; font-weight: 800; font-size: 1.08em; letter-spacing: -.03em; }
 /* 로고 (public/favicon.svg — 브라우저 탭 아이콘과 같은 그림) */
 .brand-logo { display: block; width: 30px; height: 30px; flex: none; }
 /* 다크 모드: 로고의 검은 바탕이 헤더와 섞이지 않게 옅은 테두리 */
@@ -111,21 +111,28 @@ a { color: var(--text); text-underline-offset: 3px; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .brand-logo { border-radius: 8px; box-shadow: 0 0 0 1px rgb(255 255 255 / .22); }
 }
-.demo-chip { font-size: .72rem; font-weight: 600; padding: 3px 10px; border-radius: var(--pill); border: 1px solid var(--border); color: var(--text-2); }
+.demo-chip { font-size: .72em; font-weight: 600; padding: 3px 10px; border-radius: var(--pill); border: 1px solid var(--border); color: var(--text-2); }
 .topbar-nav { display: flex; gap: 2px; padding: 4px; border-radius: var(--pill); background: var(--soft); margin-left: 6px; }
-.topbar-nav a { height: 34px; padding: 0 16px; display: grid; place-items: center; border-radius: var(--pill); color: var(--text-2); text-decoration: none; font-size: .9rem; font-weight: 650; transition: background .3s var(--ease), color .2s; }
+.topbar-nav a { height: 34px; padding: 0 16px; display: grid; place-items: center; border-radius: var(--pill); color: var(--text-2); text-decoration: none; font-size: .9em; font-weight: 650; transition: background .3s var(--ease), color .2s; }
 .topbar-nav a:hover { color: var(--text); }
 .topbar-nav a.active { background: var(--ink); color: var(--ink-text); }
 .topbar-tools { margin-left: auto; display: flex; align-items: center; gap: 6px; }
 .user-menu { display: inline-flex; align-items: center; gap: 6px; margin-right: 4px; }
 .user-name { max-width: 180px; overflow-wrap: anywhere; }
-.tool-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 38px; min-width: 80px; padding: 0 14px; border-radius: var(--pill); border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); cursor: pointer; font-size: .85rem; font-weight: 650; transition: transform .2s var(--ease); }
+.tool-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 38px; min-width: 80px; padding: 0 14px; border-radius: var(--pill); border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); cursor: pointer; font-size: .85em; font-weight: 650; transition: transform .2s var(--ease); }
 .tool-btn:hover { transform: translateY(-1px); }
 .seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--pill); background: var(--soft); }
 .seg button { font-weight: 650; height: 32px; min-width: 34px; padding: 0 10px; border: 0; border-radius: var(--pill); background: transparent; color: var(--text-2); cursor: pointer; white-space: nowrap; transition: background .25s var(--ease), color .2s; }
 .seg button[aria-pressed="true"] { background: var(--ink); color: var(--ink-text); }
 
 .brand, .topbar-nav a, .tool-btn { white-space: nowrap; }
+/* 글자 크기(가+·가++)는 본문만 키운다. 헤더는 16px 기준으로 고정해 글자를 키워도 한 줄로 둔다
+   (헤더 안 글자 크기는 rem 대신 em 을 써서 이 16px 을 따른다) */
+.topbar { font-size: 16px; }
+.topbar .btn-sm { font-size: .84em; }
+.topbar .badge { font-size: 12px; }
+.topbar .noti-count { font-size: 10px; }
+.topbar-tools .user-name { font-size: .85em; }
 /* 관리자는 메뉴가 5개라 1280px 안팎에서 헤더가 넘쳤다: 간격을 줄인다.
    그래도 자리가 모자라면(글자를 키웠을 때 등) 잘라 내지 않고 두 줄로 내린다. 높이는 Layout 이 --header-h 로 알려 준다 */
 .topbar-inner { flex-wrap: wrap; row-gap: 6px; padding-block: 6px; }
@@ -140,20 +147,20 @@ a { color: var(--text); text-underline-offset: 3px; }
 }
 /* 헤더는 화면이 좁아져도 글자·버튼을 숨기지 않고 작게 줄인다. 그래도 모자라면 두 줄로 내린다.
    관리자(메뉴 6개)는 넓은 화면에서도 한 줄에 들어가도록 메뉴·오른쪽 버튼을 조금 작게 */
-.many-menus .topbar-nav a { padding: 0 10px; font-size: .84rem; }
-.many-menus .topbar-tools .btn-sm, .many-menus .tool-btn { padding: 0 9px; font-size: .8rem; }
-.many-menus .user-name { font-size: .76rem; }
+.many-menus .topbar-nav a { padding: 0 10px; font-size: .84em; }
+.many-menus .topbar-tools .btn-sm, .many-menus .tool-btn { padding: 0 9px; font-size: .8em; }
+.many-menus .user-name { font-size: .76em; }
 @media (max-width: 760px) {
-  .user-name { font-size: .74rem; }
-  .demo-chip { font-size: .66rem; padding: 2px 8px; }
+  .topbar-tools .user-name { font-size: .74em; }
+  .demo-chip { font-size: .66em; padding: 2px 8px; }
   .topbar-inner { gap: 6px; }
   .topbar-nav { margin-left: 0; }
-  .topbar-nav a { padding: 0 11px; font-size: .86rem; }
+  .topbar-nav a { padding: 0 11px; font-size: .86em; }
   .tool-btn { min-width: 38px; padding: 0 10px; }
 }
 @media (max-width: 520px) {
   .brand { font-size: 14px; gap: 5px; }
-  .seg button { min-width: 28px; padding: 0 6px; font-size: .78rem; }
+  .seg button { min-width: 28px; padding: 0 6px; font-size: .78em; }
 }
 
 .site-footer { border-top: 1px solid var(--border); color: var(--text-3); font-size: .82rem; padding-block: 24px 88px; } /* 아래 88px: AI 질문 버튼이 문구를 가리지 않게 */
@@ -304,14 +311,14 @@ html.lenis, html.lenis body { height: auto; }
 /* 휴대폰(520px 이하): 헤더 버튼을 모두 남긴 채 더 작게 (자리가 모자라면 두 줄로 내린다) */
 @media (max-width: 520px) {
   .seg button { height: 26px; min-width: 24px; padding: 0 4px; font-size: 11px; }
-  .user-name { font-size: 11px; }
+  .topbar-tools .user-name { font-size: 11px; }
   .user-menu .btn, .topbar-tools > .btn, .tool-btn { height: 28px; font-size: 11px; }
-  .topbar-nav a { padding: 0 8px; font-size: .8rem; }
+  .topbar-nav a { padding: 0 8px; font-size: .8em; }
   .topbar-inner { gap: 4px; }
   .user-menu .btn-sm { padding: 0 8px; }
 }
 @media (max-width: 420px) {
-  .topbar-nav a { padding: 0 6px; font-size: .78rem; }
+  .topbar-nav a { padding: 0 6px; font-size: .78em; }
   .tool-btn { min-width: 34px; padding: 0 8px; }
 }
 
