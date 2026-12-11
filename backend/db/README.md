@@ -1,9 +1,9 @@
-# 입찰메이트 DB 스키마 설명서 (v1.1)
+# 입찰메이트 DB 스키마 설명서 (v1.2)
 
 > 담당: 이정근 (개발팀 · DB 설계) · 2026-11-19  
 > 기준 문서: [기능명세서 §5](../../docs/planning/기능명세서.md), [업체정보 데이터 정의서 v0.2](../../docs/planning/업체정보_데이터_정의서.md), 11-18 회의, 11-19 결정(적격심사 공고만, 매칭은 아직 범위 밖)
 
-SQLite 하나(`bidmate.sqlite3`)에 테이블 26개 + 뷰 1개 (2026-11-21 범위 정리: 4개 삭제, `app_user`·`company_user` 추가). 업무 영역별로 SQL 파일을 나눴고, **초기화 진입점은 `init_db.py` 하나**다.
+SQLite 하나(`bidmate.sqlite3`)에 **테이블 40개 + 뷰 1개** (`schema/*.sql` 기준, 2026-12-11). 운영 DB에는 AI 챗봇 코드가 만드는 표 8개가 더 있어 48개다 (§2 아래). 업무 영역별로 SQL 파일을 나눴고, **초기화 진입점은 `init_db.py` 하나**다. 언제 무엇이 바뀌었는지는 [SCHEMA_HISTORY.md](SCHEMA_HISTORY.md)에 시간순으로 정리했다.
 
 ## 1. 초기화 순서와 실행 명령
 
@@ -23,53 +23,79 @@ python -m backend.collector.collect --limit 5         # ④ 공고 수집
   db = init_db(DEFAULT_DB_PATH)
   ```
 - **다시 실행해도 안전:** 테이블은 `CREATE TABLE IF NOT EXISTS`라 기존 데이터가 유지되고, 뷰(07)만 지웠다가 다시 만든다(데이터 없음). 시드는 UPSERT라 여러 번 실행해도 같다.
-- **컬럼 추가는 `init_db.py`의 `COLUMN_MIGRATIONS`에도 등록한다.** `CREATE TABLE IF NOT EXISTS`는 이미 있는 테이블에 새 컬럼을 더하지 않으므로, SQL 파일에 컬럼을 추가하면 같은 정의를 이 목록에 넣어 기존 DB에도 `ALTER TABLE ADD COLUMN`이 적용되게 한다. 현재 등록: `bid_notice` 정정 감지·경비 컬럼, `collect_run` 결과 컬럼, 2026-11-21 추가 컬럼(`parser_version`, `issued_at`, `updated_by`).
+- **컬럼 추가는 `init_db.py`의 `COLUMN_MIGRATIONS`에도 등록한다.** `CREATE TABLE IF NOT EXISTS`는 이미 있는 테이블에 새 컬럼을 더하지 않으므로, SQL 파일에 컬럼을 추가하면 같은 정의를 이 목록에 넣어 기존 DB에도 `ALTER TABLE ADD COLUMN`이 적용되게 한다.
 - **표 삭제·재정의는 `init_db.py`의 `RETIRED_TABLES`·`REDEFINED_TABLES`.** 스키마 적용 전에 해당 표를 지우는데, **데이터가 1건이라도 있으면 지우지 않고 멈춘다.**
 
 ## 2. 파일 구조 (적용 순서 = 외래키·뷰 의존 순서)
 
 | 파일 | 영역 | 테이블 | 참조하는 파일 |
 |---|---|---|---|
-| `schema/01_reference.sql` | A. 기준정보 | `license_master`, `restricted_qualification_master`, `restricted_qualification_equivalence`, `srm_region_group_master`, `srm_region_district_master` | — |
-| `schema/02_company.sql` | B. 업체 | `company`, `company_license`, `company_restricted_qualification`, `app_user`, `company_user` | 01 |
-| `schema/03_bid_collection.sql` | C. 공고·첨부·수집 이력 | `bid_notice`, `bid_restriction_snapshot`, `bid_restriction_category`, `bid_restriction_item`, `bid_attachment`, `bid_document_content`, `collect_run` | — |
-| `schema/04_document_analysis.sql` | D. AI 문서 분석 | `notice_analysis_cache` | 03 |
-| `schema/05_evaluation.sql` | E. 자격 판정·점수 | `company_bid_eligibility`, `evaluation_rule`, `company_evaluation_draft` | 02, 03 |
-| `schema/06_notice_workflow.sql` | F. 필요서류·즐겨찾기·일정·알림 | `required_document_item`, `company_document_check`, `favorite_notice`, `notice_schedule_event`, `notice_notification` | 02, 03 |
+| `schema/01_reference.sql` | A. 기준정보 (5) | `license_master`, `restricted_qualification_master`, `restricted_qualification_equivalence`, `srm_region_group_master`, `srm_region_district_master` | — |
+| `schema/02_company.sql` | B. 업체·사용자 (8) | `company`, `company_license`, `company_restricted_qualification`, `app_user`, `company_user`, `email_code`, `notification`, `notification_job` | 01 |
+| `schema/03_bid_collection.sql` | C. 공고·첨부·수집 이력 (7) | `bid_notice`, `bid_restriction_snapshot`, `bid_restriction_category`, `bid_restriction_item`, `bid_attachment`, `bid_document_content`, `collect_run` | — |
+| `schema/04_document_analysis.sql` | D. 문서 분석 상태 (1) | `notice_analysis_cache` | 03 |
+| `schema/05_evaluation.sql` | E. 자격 판정·배점·점수 (4) | `company_bid_eligibility`, `evaluation_rule`, `company_uploaded_criteria`, `company_evaluation_draft` | 02, 03 |
+| `schema/06_notice_workflow.sql` | F. 제출서류·관심·일정·의견·LLM·관리자 검토·브리핑 (15) | `required_document_item`, `company_document_check`, `favorite_notice`, `notice_schedule_event`, `notice_notification`, `beta_feedback`, `llm_usage_event`, `llm_failure_case`, `admin_review`, `llm_draft_run`, `admin_review_publish`, `admin_review_restore`, `llm_draft_policy`, `notice_briefing`, `briefing_llm_daily` | 02, 03 |
 | `schema/07_views.sql` | 화면 조회 뷰 | `v_recommendation` (뷰) | 03, 05, 06 |
-| `init_db.py` | 초기화 진입점 | `schema/[0-9][0-9]_*.sql`을 파일명 순서로 적용 | — |
+| `init_db.py` | 초기화 진입점 | `schema/[0-9][0-9]_*.sql`을 파일명 순서로 적용 + 칸 추가·표 정리 | — |
 | `seed_reference.py` | 기준정보 시드 | 01의 테이블 (참고 엑셀 + 정의서) | — |
 
-알림 수신 설정은 사용자 단위라 `app_user` 칸으로 둔다(06에는 발송 이력만). 관심공고·알림 이력은 사용자 단위, 판정·시뮬레이션·서류 체크는 업체 단위다.
+알림 수신 설정은 사용자 단위라 `app_user.email_prefs` 칸으로 둔다. 관심공고·알림은 사용자 단위, 판정·점수 계산·서류 체크는 업체 단위다.
 
-**2026-11-21 뺀 표:** `document_extraction`(결과 표마다 근거 문서·위치·문구를 둠), `license_equivalence`(면허는 정확히 같은 코드만 인정), `company_notification_setting`(→ `app_user`), `document_template_item`(공고별 필요서류는 LLM 추출).
+**스키마 파일 밖에서 만드는 표:** `ai/rag_index.py`가 챗봇 검색용 `rag_document`, `rag_chunk`, `rag_chunk_fts`(+ SQLite 내부 표 5개)를 만든다. `qna_llm_daily`는 예전 챗봇 하루 한도 표로, 지금은 안 쓰고 운영 DB에만 남아 있다.
 
-## 3. 테이블별 쓰는 모듈 / 데이터 출처 / 읽는 모듈 (코드 확인 결과, 2026-11-19)
+**지금 쓰는 코드가 없는 표:** `company_bid_eligibility`, `company_document_check`, `notice_notification`(→ 알림은 `notification`), `briefing_llm_daily`(하루 한도 해제 뒤 보존용).
 
-저장소 전체를 확인한 결과 **DB를 실제로 쓰는 코드는 `seed_reference.py`와 `backend/collector/collect.py` 두 개뿐**이다. (2026-11-20 추가: `backend/notices_api.py`가 웹 API `/api/notices`용으로 `bid_notice`, `bid_restriction_*`, `collect_run`을 **읽기 전용**으로 읽는다.) `ai/summary.py`, `backend/server.py`(`/api/demo`만 있음, `data/sample/demo.json` 사용), `backend/matching.py`, `frontend/app.js`에는 SQL·DB 접근이 없다. 아래에서 **예정** = 아직 코드 없음, **팀 결정 필요** = 저장 주체를 정하지 않음.
+## 3. 테이블별 쓰는 모듈 / 데이터 출처 / 읽는 모듈 (코드 확인 결과, 2026-12-11)
 
-| 테이블 | 직접 쓰는 모듈 | 데이터 출처 | 읽는 모듈 |
+모듈 이름은 `backend/` 기준 (`collector/collect` = `backend/collector/collect.py`). 읽는 모듈은 주요한 것만 적었다.
+
+**A. 기준정보 · B. 업체·사용자**
+
+| 테이블 | 쓰는 모듈 | 데이터 출처 | 읽는 모듈 |
 |---|---|---|---|
-| `license_master`, `restricted_qualification_master`, `srm_region_group_master`, `srm_region_district_master`, `restricted_qualification_equivalence` | `seed_reference.py` ✅ | 참고 엑셀 3종, 업체정보 정의서 §5.3·§6.2 | 예정: 업체정보 API, 룰 엔진 |
-| `company`, `company_license`, `company_restricted_qualification` | 예정: 업체정보 API ← 프론트 업체정보 입력(UI-02) | 사용자 입력 (가상 업체만) | 예정: 룰 엔진 |
-| `app_user`, `company_user` | 예정: 로그인·업체 API. 업체 데이터 API는 요청 사용자의 `ACTIVE` 소속 업체 행만 내준다 (Q&A 봇 포함) | 사용자 입력 | 예정: 모든 업체 API, 알림 발송 |
-| `bid_notice` | `collect.py` ✅ (`upsert_notice`, SRM 금액·개찰일·정정 차수 갱신, 정정 감지 표시) | Open API + SRM `findBidBasicInfo` | `collect.py`(재수집 여부), 07 뷰, 예정: 공고 API |
-| `bid_restriction_snapshot`, `bid_restriction_category`, `bid_restriction_item` | `collect.py` ✅ (`collect_srm`) | SRM `/router` 투찰제한 | `collect.py`(`is_done`), 예정: 룰 엔진·요약 탭 API |
-| `bid_attachment` | `collect.py` ✅ (`save_attachment`) | Open API `filenlink` / SRM 첨부 | 예정: AI 문서 분석, 공고 상세 API |
-| **`bid_document_content`** | `collect.py` ✅ (`save_content`), `reparse_documents.py` — 전처리한 본문(표 행·수식·그림 표시, `doc_reader.py` 설명) | 다운로드한 HWP/HWPX/PDF | 예정: AI 파트 (LLM 입력) |
-| `collect_run` | `collect.py` ✅ | 수집 실행 결과 | 운영 확인용 |
-| `notice_analysis_cache` | `analyze_documents.py` ✅ (제출서류 규칙 추출 상태) | 제출서류 분석 상태 | 예정: 수집기·AI 파트 재분석 판단 |
-| `company_bid_eligibility` | 예정: 룰 엔진 (업체 매칭은 현재 범위 밖) | `bid_restriction_*` + 업체 정보 | 07 뷰 |
-| `evaluation_rule` | `extract_evaluation_rules.py` (1단계: 배점표·입찰가격 산식·통과점수). 그림 산식은 `formula_source='IMAGE'`로 남기고 LLM이 읽어 고침(`updated_by='LLM'`) | 적격심사기준 본문·수식·그림 | 예정: 점수 계산 탭 API |
-| `company_evaluation_draft` | 예정: 점수 계산 API ← 프론트 점수 계산 탭(UI-04). 업체·공고당 직전 1건 | 사용자 입력(입찰가격·예정가격 등) + 계산 결과 | 예정: 점수 계산 탭 API, Q&A 봇(내 업체 것만) |
-| **`required_document_item`** | `analyze_documents.py` ✅ 규칙 추출 저장 (`document_rules.py`) | 적격심사기준 원문 | 예정: 필요서류 탭 API, 자동 심사 |
-| **`company_document_check`** | 예정: 서류 체크 API ← 프론트 필요서류 탭(UI-05) | 사용자 체크 + 발급일(선택) | 예정: 필요서류 탭 API, 자동 심사 |
-| `favorite_notice` | 예정: 관심공고 API ← 프론트 별표 토글(UI-01·06), 사용자 개인별 | 사용자 클릭 | 예정: 달력(내 관심공고만) |
-| `notice_schedule_event` | **팀 결정 필요** (수집기가 API·SRM 일정 저장 + 문서 추출 제출기한은 누가?) | Open API·SRM 일정, 적격심사기준 제8조 ② | 예정: 달력 API |
-| **`notice_notification`** | 예정: 알림 발송 모듈 — **담당 팀 결정 필요** (기획서상 알림 연동은 AI 팀). 사용자 단위 | 판정 결과 + `app_user` 수신 설정 | 알림 발송 모듈(중복 방지) |
-| `v_recommendation` (뷰) | — | 03·05·06 조인 | 예정: 추천 목록 API |
+| `license_master`, `restricted_qualification_master`, `restricted_qualification_equivalence`, `srm_region_group_master`, `srm_region_district_master` | `db/seed_reference` | 참고 엑셀 3종, 업체정보 정의서 §5.3·§6.2 | `companies_api` (선택 목록·검증) |
+| `company`, `company_license`, `company_restricted_qualification` | `companies_api` | 사용자 입력 (사업자번호 중복만 막음) | `companies_api`, `notifications` |
+| `app_user`, `company_user` | `auth`, `companies_api`(합류·소유자), `email_code`(비밀번호 재설정), `notifications`(메일 설정) | 회원가입·업체 합류 | 모든 로그인 API |
+| `email_code` | `email_code` | 회원가입·비밀번호 찾기 인증번호 | `email_code` |
+| `notification`, `notification_job` | `notifications` | 관심공고 일정·새 공고 → 화면 알림·메일 | `notifications` |
 
-**화면 → 백엔드 API (전부 미구현, 이름은 제안):** 업체정보 `PUT /api/companies/{company_id}`, 알림 설정 `PUT /api/companies/{company_id}/notification-setting`, 관심공고 `PUT/DELETE /api/companies/{company_id}/favorites/{notice_no}`, 서류 체크 `PUT /api/companies/{company_id}/document-checks/{item_id}`, 점수 계산 `PUT /api/companies/{company_id}/evaluation-drafts/{notice_no}`, 추천 목록 `GET /api/companies/{company_id}/recommendations`.
+**C. 공고·첨부·수집**
+
+| 테이블 | 쓰는 모듈 | 데이터 출처 | 읽는 모듈 |
+|---|---|---|---|
+| `bid_notice` | `collector/collect`, `db/fill_place_name`, `db/fix_overhead_cost` | Open API + SRM `findBidBasicInfo` | `notices_api`, `favorites`, `schedule`, `briefing`, `scoring`, `admin_review`, `llm_drafts`, `notifications`, `ai/*` |
+| `bid_restriction_snapshot`, `bid_restriction_category`, `bid_restriction_item` | `collector/collect`, `db/fix_license_main` | SRM `/router` 투찰제한 | `notices_api`, `document_sets`, `db/extract_evaluation_rules` |
+| `bid_attachment` | `collector/collect` | Open API `filenlink` / SRM 첨부 | `notices_api`, `admin_review`, `llm_drafts`, 문서 분석, `ai/*` |
+| `bid_document_content` | `collector/collect`, `db/reparse_documents`, `db/extract_evaluation_rules`(추출 여부) | 다운로드한 HWP/HWPX/PDF 전처리 본문 | 문서 분석, `admin_review`, `llm_drafts`, `ai/*` |
+| `collect_run` | `collector/collect` | 수집 실행 결과 | `notices_api`(마지막 갱신 시각), `notifications` |
+
+**D·E. 분석·배점·점수**
+
+| 테이블 | 쓰는 모듈 | 데이터 출처 | 읽는 모듈 |
+|---|---|---|---|
+| `notice_analysis_cache` | `collector/analyze_documents`, `collector/collect`, `admin_review`, `ai/*` | 제출서류·배점 분석 상태 | `notices_api`, `briefing` |
+| `evaluation_rule` | `db/extract_evaluation_rules`(규칙), `ai/llm_evaluation`(LLM), `admin_review`(관리자 반영) | 적격심사기준 본문·수식·그림 | `notices_api`, `scoring`, `uploaded_criteria`, `ai/qna` |
+| `company_uploaded_criteria` | `uploaded_criteria` | 업체가 올린 기준서 | `scoring`, `db/extract_evaluation_rules` |
+| `company_evaluation_draft` | `companies_api` | 점수 계산 입력값 + 결과 (업체·공고당 1건) | `companies_api` |
+| `company_bid_eligibility` | — (자격 판정은 화면·AI 쪽에서 계산, 저장 안 함) | — | 07 뷰 |
+
+**F. 제출서류·관심·일정·의견·LLM·관리자 검토·브리핑**
+
+| 테이블 | 쓰는 모듈 | 데이터 출처 | 읽는 모듈 |
+|---|---|---|---|
+| `required_document_item` | `collector/analyze_documents`(규칙), `ai/*`(LLM), `admin_review`(관리자 반영) | 적격심사기준 원문 | `notices_api`, `document_sets`, `briefing`, `ai/qna` |
+| `favorite_notice` | `favorites` | 사용자 별표 | `schedule` |
+| `notice_schedule_event` | `schedule` | 공고 일정 | `schedule`, `collector/collect` |
+| `beta_feedback` | `feedback` | 사용자 의견 | `feedback`(관리자 목록·CSV) |
+| `llm_usage_event`, `llm_failure_case` | `llm_usage_store` | LLM 호출 기록·실패 응답 | `llm_usage_store`(관리자 조회), `llm_usage_report` |
+| `admin_review` | `admin_review` | 관리자 초안 (사용자에게 안 보임) | `notices_api`(반영 여부), `briefing`, `llm_drafts` |
+| `llm_draft_run` | `llm_drafts` | AI 초안 실행 1건 (최초 응답 원본·읽은 첨부 해시) | `admin_review`(비교·불러오기) |
+| `admin_review_publish`, `admin_review_restore` | `admin_review` | 반영·불러오기 기록 | `admin_review` |
+| `llm_draft_policy` | `db/init_db` (처음 한 번) | 전체 초안 저장 시작 시각 | `llm_drafts` |
+| `notice_briefing` | `briefing` | 공고별 AI 요약 | `briefing`, `llm_usage_report` |
+| `v_recommendation` (뷰) | — | 03·05·06 조인 | 지금 쓰는 코드 없음 |
+
 
 ## 4. 이름 규칙
 
