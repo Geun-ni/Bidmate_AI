@@ -90,3 +90,7 @@
 .admin-company-owner { overflow-wrap: anywhere; min-width: 9rem; }
 .admin-company-pending { margin-left: 6px; }
 .admin-company-pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 12px; }
+/* 회원 탈퇴 (#166) */
+.withdraw-notes { margin: 0; padding-left: 1.2em; list-style: disc; display: grid; gap: 4px; }
+.withdraw-notes a { color: var(--brand); text-decoration: underline; }
+.withdraw-actions { display: flex; gap: 8px; flex-wrap: wrap; }

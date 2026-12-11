@@ -8,6 +8,7 @@ import { openPostcode, preloadPostcode } from "../lib/postcode.js";
 import { useAppState } from "../state/AppState.jsx";
 import TestLoginButton from "../components/TestLoginButton.jsx";
 import NotificationSettings from "../components/NotificationSettings.jsx";
+import { CONTACT_EMAIL, WITHDRAW_DAYS } from "./Policy.jsx";
 import "./CompanyForm.css";
 
 const EMPTY = { name: "", bizNo: "", representative: "", openingDate: "", address: "", addressDetail: "", juso: null, licenses: [], qualifications: [] };
@@ -258,6 +259,7 @@ export default function CompanyForm({ adminTarget = null, adminMode = "edit", on
           </div>
         )}
         <NotificationCard />
+        <Withdraw />
       </div>
     );
   }
@@ -475,6 +477,7 @@ export default function CompanyForm({ adminTarget = null, adminMode = "edit", on
       {company && !testMode && !admin && (myRole === "OWNER" || myRole === "MEMBER") && (
         <CompanyExit company={company} owner={myRole === "OWNER"} onDone={() => { setStart(null); refreshCompany(null); }} />
       )}
+      {!testMode && !admin && !user.is_admin && <Withdraw />}
     </form>
   );
 }
@@ -685,6 +688,76 @@ function CompanyExit({ company, owner, onDone }) {
 }
 
 /** 알림 설정 칸 (사용자 개인 설정: 내 아이디, 메일로 받을 알림) */
+/** 회원 탈퇴 (#166). 비밀번호를 확인하고 탈퇴 상태로 바꾼다 (30일 보관 뒤 삭제).
+ *  백엔드 DELETE /api/auth/me 가 아직 없으면(404) 메일로 요청하도록 안내한다. 업체정보 화면 form 안에 들어가므로 form 을 쓰지 않는다 */
+function Withdraw() {
+  const { signOut } = useAppState();
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+  const [password, setPassword] = useState("");
+  const [agree, setAgree] = useState(false);
+  const [state, setState] = useState({ busy: false, error: "", missing: false });
+  const close = () => {
+    setOpen(false);
+    setPassword("");
+    setAgree(false);
+    setState({ busy: false, error: "", missing: false });
+  };
+  const run = async () => {
+    if (!window.confirm("정말 탈퇴할까요? 탈퇴하면 바로 로그아웃되고 다시 로그인할 수 없습니다.")) return;
+    setState({ busy: true, error: "", missing: false });
+    try {
+      await api.withdraw(password);
+      window.alert(`탈퇴했습니다. 회원 정보는 ${WITHDRAW_DAYS}일 뒤 삭제됩니다. 그 안에 복구하려면 ${CONTACT_EMAIL}으로 요청해 주세요.`);
+      await signOut();
+      navigate("/", { replace: true });
+    } catch (e) {
+      // 404·405: 서버에 탈퇴 API 가 아직 없다
+      if (e.status === 404 || e.status === 405) setState({ busy: false, error: "", missing: true });
+      else setState({ busy: false, error: e.message, missing: false });
+    }
+  };
+  return (
+    <section className="card card-pad form-section company-exit" aria-labelledby="sec-withdraw">
+      <h2 id="sec-withdraw" className="card-title">회원 탈퇴</h2>
+      {!open ? (
+        <>
+          <p className="small muted">입찰메이트 계정을 없앱니다. 탈퇴 후 {WITHDRAW_DAYS}일 동안은 복구할 수 있습니다.</p>
+          <div><button type="button" className="btn btn-sm btn-danger" onClick={() => setOpen(true)}>회원 탈퇴</button></div>
+        </>
+      ) : (
+        <>
+          <ul className="withdraw-notes small">
+            <li>탈퇴하면 바로 로그아웃되고, 이 계정으로 다시 로그인할 수 없습니다.</li>
+            <li>회원·업체 정보는 {WITHDRAW_DAYS}일 동안 보관한 뒤 삭제합니다. 그동안 같은 이메일로 다시 가입할 수 없습니다.</li>
+            <li>{WITHDRAW_DAYS}일 안에 복구하려면 <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>으로 요청해 주세요.</li>
+            <li>업체 소유자라면 먼저 소유자를 넘기거나 업체를 삭제해야 할 수 있습니다.</li>
+            <li>자세한 내용은 <Link to="/privacy" target="_blank" rel="noreferrer">개인정보처리방침</Link>을 확인하세요.</li>
+          </ul>
+          <label className="field">
+            <span className="field-label">비밀번호 확인</span>
+            <input className="input" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} aria-label="탈퇴 비밀번호 확인" />
+          </label>
+          <label className="auth-check">
+            <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} /> 위 내용을 확인했고 탈퇴합니다.
+          </label>
+          {state.missing && (
+            <NoticeBox tone="warn" icon="!">
+              회원 탈퇴 기능을 준비하고 있습니다. 지금은 가입한 이메일 계정에서 <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>으로 탈퇴를 요청해 주시면 본인 확인 뒤 처리합니다.
+            </NoticeBox>
+          )}
+          {state.error && <NoticeBox tone="danger" icon="!">{state.error}</NoticeBox>}
+          <div className="withdraw-actions">
+            <button type="button" className="btn btn-sm" onClick={close} disabled={state.busy}>취소</button>
+            <button type="button" className="btn btn-sm btn-danger" onClick={run} disabled={state.busy || !password || !agree}>
+              {state.busy ? "처리 중…" : "탈퇴하기"}
+            </button>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
 function NotificationCard() {
   return (
     <section className="card card-pad form-section" aria-labelledby="sec-noti">

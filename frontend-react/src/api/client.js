@@ -128,6 +128,8 @@ export const requestEmailCode = (email, purpose) => request("POST", "/api/auth/e
 export const checkEmailCode = (email, purpose, code) => request("POST", "/api/auth/email-code/check", { email, purpose, code });
 export const resetPassword = (email, code, password) => request("POST", "/api/auth/password/reset", { email, code, password });
 export const logout = () => request("POST", "/api/auth/logout");
+/** 회원 탈퇴 (#166) {password} → 탈퇴 상태로 바꾸고 30일 뒤 삭제. 백엔드 API 준비 중 (없으면 404) */
+export const withdraw = (password) => request("DELETE", "/api/auth/me", { password });
 
 /* ───────── 관심공고 ───────── */
 export const fetchFavorites = () => get("/api/favorites");
