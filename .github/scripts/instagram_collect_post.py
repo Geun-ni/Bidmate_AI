@@ -68,6 +68,10 @@ def main():
     today = os.environ.get("POST_DATE") or datetime.now(KST).strftime("%Y-%m-%d")
     total, construction, service = count_today(fetch_notices(), today)
     print(f"{today} 신규 {total}건 (공사 {construction}, 용역 {service})")
+    if total != construction + service:  # SRM 목록으로 받은 공고는 상세 수집 전까지 공사·용역 구분이 비어 있다
+        print(f"::error::공사·용역 구분이 아직 없는 공고 {total - construction - service}건 (상세 수집 전). "
+              "수집이 끝난 뒤 다시 실행하세요.")
+        return 1
     outputs = {"count": total, "date": today}
     if total:
         image = BASE / "assets" / f"collect-{today}.png"
