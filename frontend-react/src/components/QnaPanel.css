@@ -1,6 +1,6 @@
 /* AI 질문 패널: 오른쪽 하단 버튼 → 오른쪽 패널 (휴대폰은 전체 화면) */
 .qna-fab {
-  position: fixed; right: 20px; bottom: 20px; z-index: 60;
+  position: fixed; right: 20px; bottom: calc(var(--footer-h, 0px) + 14px); z-index: 60; /* 아래 고정 안내 줄 위에 */
   display: inline-flex; align-items: center; gap: 8px; height: 50px; padding: 0 18px 0 16px;
   border: 0; border-radius: var(--pill); background: var(--ink); color: var(--ink-text);
   font-weight: 700; font-size: .92rem; cursor: pointer; box-shadow: 0 10px 28px rgb(0 0 0 / .22);
@@ -11,7 +11,7 @@
 .qna-fab span[aria-hidden] { font-size: 1.15rem; }
 
 .qna-panel {
-  position: fixed; right: 16px; bottom: 16px; top: calc(var(--header-h) + 12px); z-index: 60;
+  position: fixed; right: 16px; bottom: calc(var(--footer-h, 0px) + 10px); top: calc(var(--header-h) + 12px); z-index: 60;
   width: min(420px, calc(100vw - 32px)); display: flex; flex-direction: column;
   background: var(--surface); border: 1px solid var(--border-strong); border-radius: 16px;
   box-shadow: 0 20px 50px rgb(0 0 0 / .2); overflow: hidden;
@@ -68,7 +68,7 @@
 .qna-foot { padding: 0 14px 10px; line-height: 1.45; }
 
 @media (max-width: 560px) {
-  .qna-fab { right: 14px; bottom: 14px; height: 46px; padding: 0 14px; }
+  .qna-fab { right: 14px; bottom: calc(var(--footer-h, 0px) + 10px); height: 46px; padding: 0 14px; }
   .qna-fab-label { font-size: .8rem; }
   .qna-panel { inset: 0; width: 100%; border-radius: 0; border: 0; }
 }

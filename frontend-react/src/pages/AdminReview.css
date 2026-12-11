@@ -44,7 +44,7 @@
 .arv-quote { padding-left: 26px; line-height: 1.5; word-break: break-all; }
 .input-sm { height: 32px; font-size: .84rem; padding: 0 8px; }
 select.input-sm { padding-right: 4px; }
-.arv-actions { position: sticky; bottom: 0; padding: 10px 150px 10px 0; background: var(--bg); } /* 오른쪽 아래 AI 질문 버튼에 가리지 않게 */
+.arv-actions { position: sticky; bottom: var(--footer-h, 0px); padding: 10px 150px 10px 0; background: var(--bg); } /* 오른쪽 아래 AI 질문 버튼에 가리지 않게 */
 
 /* 제출서류: 단계별 칸, 추가 줄, 비슷한 공고 불러오기 */
 .arv-stage { padding: 12px 0 14px; border-top: 1px solid var(--border); }

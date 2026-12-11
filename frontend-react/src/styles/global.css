@@ -163,7 +163,9 @@ a { color: var(--text); text-underline-offset: 3px; }
   .seg button { min-width: 28px; padding: 0 6px; font-size: .78em; }
 }
 
-.site-footer { border-top: 1px solid var(--border); color: var(--text-3); font-size: .82rem; padding-block: 24px 88px; } /* 아래 88px: AI 질문 버튼이 문구를 가리지 않게 */
+.site-footer { position: fixed; left: 0; right: 0; bottom: 0; z-index: 55; border-top: 1px solid var(--border); color: var(--text-3); font-size: .76rem; line-height: 1.45; padding-block: 7px;
+  background: color-mix(in srgb, var(--surface) 94%, transparent); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+body { padding-bottom: calc(var(--footer-h, 0px) + 16px); } /* 고정 하단 줄이 본문 끝을 가리지 않게 */
 
 /* ═════════ 카드·패널 ═════════ */
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
@@ -281,6 +283,7 @@ html.lenis, html.lenis body { height: auto; }
 
 @media print {
   .topbar, .site-footer, .no-print, .devpanel { display: none !important; }
+  body { padding-bottom: 0; }
   body, html { background: #fff; color: #000; }
   .card { box-shadow: none; border-color: #999; }
   [data-reveal] { opacity: 1 !important; transform: none !important; filter: none !important; }
