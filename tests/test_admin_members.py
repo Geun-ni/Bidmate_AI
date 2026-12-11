@@ -88,6 +88,23 @@ class AdminMembersTest(unittest.TestCase):
         self.assertEqual(out["deleted_companies"], ["가상전기(주)"])
         self.assertIsNone(self.db.execute("SELECT 1 FROM company WHERE company_id=?", (self.company,)).fetchone())
 
+    def test_delete_rolls_back_on_failure(self):
+        second = companies_api.create_company(self.db, {**VALID, "company_name": "둘째전기",
+                                                        "business_registration_no": "2208162517"}, self.owner)["company_id"]
+        with self.db:  # 두 번째 업체를 지울 때 실패하게
+            self.db.execute(f"CREATE TEMP TRIGGER boom BEFORE DELETE ON company WHEN OLD.company_id='{second}' "
+                            "BEGIN SELECT RAISE(ABORT, 'boom'); END")
+        with self.assertRaises(Exception):
+            admin_members.delete(self.db, self.admin, self.owner["user_id"])
+        self.assertFalse(self.db.in_transaction)
+        for cid in (self.company, second):  # 첫 번째 업체도 회원도 그대로
+            self.assertIsNotNone(self.db.execute("SELECT 1 FROM company WHERE company_id=?", (cid,)).fetchone())
+        self.assertIsNotNone(self.db.execute("SELECT 1 FROM app_user WHERE user_id=?", (self.owner["user_id"],)).fetchone())
+        with self.db:
+            self.db.execute("DROP TRIGGER boom")
+        out = admin_members.delete(self.db, self.admin, self.owner["user_id"])
+        self.assertEqual(sorted(out["deleted_companies"]), sorted(["가상전기(주)", "둘째전기"]))
+
     def test_make_owner(self):
         with self.assertRaises(admin_members.MemberError):  # 승인 대기는 안 됨
             with self.db:

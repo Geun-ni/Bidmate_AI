@@ -230,19 +230,20 @@ def make_owner(db, user, user_id, body):
 def delete(db, user, user_id):
     """DELETE /api/admin/members/<id> → {"deleted", "deleted_companies"}"""
     _require_admin(user)
-    target = _target(db, user_id)
-    if not target:
-        return None
-    companies = _companies(db, user_id)
-    blocked, _ = _delete_check(target["email"], companies)
-    if blocked:
-        raise MemberError(blocked)
-    owned = [c for c in companies if c["role"] == "OWNER"]
-    _log("admin_member_delete", by=user["email"], before=target, companies=companies)
-    for c in owned:  # 혼자인 업체: 업체 데이터까지 지운다 (구성원 남은 업체는 위에서 막음)
-        companies_api.delete_company(db, c["company_id"], user)
-    with db:
+    with db:  # 확인부터 업체·회원 삭제까지 한 트랜잭션: 중간에 실패하면 전부 되돌린다
+        db.execute("BEGIN IMMEDIATE")  # 확인과 삭제 사이에 다른 요청이 구성원을 바꾸지 못하게
+        target = _target(db, user_id)
+        if not target:
+            return None
+        companies = _companies(db, user_id)
+        blocked, _ = _delete_check(target["email"], companies)
+        if blocked:
+            raise MemberError(blocked)
+        owned = [c for c in companies if c["role"] == "OWNER"]
+        for c in owned:  # 혼자인 업체: 업체 데이터까지 지운다 (구성원 남은 업체는 위에서 막음, 하위 데이터는 FK CASCADE)
+            db.execute("DELETE FROM company WHERE company_id=?", (c["company_id"],))
         db.execute("DELETE FROM app_user WHERE user_id=?", (user_id,))
+    _log("admin_member_delete", by=user["email"], before=target, companies=companies)
     return {"deleted": target["email"], "deleted_companies": [c["company_name"] for c in owned]}
 
 
