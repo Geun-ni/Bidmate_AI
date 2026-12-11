@@ -3,7 +3,9 @@
 관리자만 들어갈 수 있는 회원·업체 관리와 방문자 통계 화면입니다.
 
 - 주소: https://bidmate.kro.kr/api/admin/members/page
-- 관리자 계정(서버 `.env`의 `ADMIN_EMAIL`)으로 로그인해야 열립니다. 그 밖의 계정은 403 오류가 납니다.
+- 관리자 계정(서버 `.env`의 `ADMIN_EMAIL`)으로 로그인해야 열립니다.
+  - 로그인하지 않았으면 이 주소에서 바로 로그인할 수 있습니다 (본사이트와 같은 계정).
+  - 관리자가 아닌 계정으로 로그인돼 있으면 안내가 나오고, 로그아웃한 뒤 관리자 계정으로 다시 로그인할 수 있습니다.
 - 백엔드가 화면 HTML을 직접 내려 줍니다 (`backend/admin_members.py`). 프론트에서는 이 주소로 가는 링크만 걸면 됩니다.
 - 주소 끝에 `#members`나 `#companies`를 붙이면 그 탭이 바로 열립니다.
 
@@ -66,12 +68,12 @@
 
 ## API
 
-화면이 쓰는 API입니다. 모두 관리자만 부를 수 있습니다.
+화면이 쓰는 API입니다. 화면 주소(`/page`)를 빼고는 모두 관리자만 부를 수 있습니다.
 
 | 요청 | 하는 일 |
 |---|---|
 | `GET /api/admin/members?from=YYYY-MM-DD&to=YYYY-MM-DD` | 요약, 회원·업체 목록, 기간별 추이 (기간을 비우면 최근 7일) |
-| `GET /api/admin/members/page` | 관리자 화면 HTML |
+| `GET /api/admin/members/page` | 관리자 화면 HTML (로그인 전이면 로그인 화면, 관리자가 아니면 안내 화면) |
 | `PUT /api/admin/members/<id>` `{"email"}` | 이메일 수정 |
 | `POST /api/admin/members/<id>/unlock` | 잠김 풀기 |
 | `POST /api/admin/members/<id>/owner` `{"company_id"}` | 업체 소유자로 지정 |
