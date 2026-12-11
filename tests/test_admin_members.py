@@ -71,7 +71,7 @@ class AdminMembersTest(unittest.TestCase):
         own = admin_members.render_page({**self.admin, "admin_cookie": True})  # 이 화면에서 로그인
         for tab in ("members", "companies"):  # 표마다 저장 버튼 (드롭다운은 저장을 눌러야 반영)
             self.assertIn(f'id="save-{tab}"', own)
-            self.assertIn(f'id="edit-{tab}"', own)  # 수정을 눌러야 드롭다운
+            self.assertIn(f'id="edit-{tab}"', own)  # 수정을 눌러야 입력칸·드롭다운·삭제
         self.assertIn(admin_members.LOGOUT_BUTTON, own)
         self.assertNotIn('id="site-login"', own)
 
@@ -164,6 +164,16 @@ class AdminMembersTest(unittest.TestCase):
         with self.assertRaises(admin_members.MemberError):  # 관리자 계정 이메일은 .env 로 관리
             admin_members.update_email(self.db, self.admin, self.admin["user_id"], {"email": "x@bidmate.test"})
         self.assertIsNone(admin_members.update_email(self.db, self.admin, "없는-id", {"email": "y@bidmate.test"}))
+
+    def test_rename_company(self):
+        out = admin_members.rename_company(self.db, self.admin, self.company, {"company_name": " 새이름전기 "})
+        self.assertEqual(out["company_name"], "새이름전기")
+        self.assertEqual(self.row("owner@bidmate.test")["companies"][0]["company_name"], "새이름전기")
+        with self.assertRaises(companies_api.InputError):  # 빈 이름
+            admin_members.rename_company(self.db, self.admin, self.company, {"company_name": " "})
+        with self.assertRaises(PermissionError):  # 관리자만
+            admin_members.rename_company(self.db, self.owner, self.company, {"company_name": "x"})
+        self.assertIsNone(admin_members.rename_company(self.db, self.admin, "없는-id", {"company_name": "x"}))
 
     def test_unlock(self):
         with self.db:

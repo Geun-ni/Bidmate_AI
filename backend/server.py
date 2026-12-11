@@ -200,6 +200,8 @@ window.close();</script>""")
                 return (lambda db, b: admin_members.render_page(user)), False  # 로그인 안 했으면 안내 화면
             case ("PUT", ["api", "admin", "members", uid]):           # 이메일 바꾸기 {"email"}
                 return (lambda db, b: admin_members.update_email(db, user, uid, b)), True
+            case ("PUT", ["api", "admin", "members", "companies", cid]):  # 업체 이름 바꾸기 {"company_name"}
+                return (lambda db, b: admin_members.rename_company(db, user, cid, b)), True
             case ("POST", ["api", "admin", "members", uid, "unlock"]):  # 로그인 잠김 풀기
                 return (lambda db, b: admin_members.unlock(db, user, uid)), True
             case ("POST", ["api", "admin", "members", uid, "owner"]):   # 업체 소유자로 지정 {"company_id"} (원래 소유자는 구성원)
