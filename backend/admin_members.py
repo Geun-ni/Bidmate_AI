@@ -588,7 +588,7 @@ function renderMembers() {
     (!q || [m.email, m.display_name, ...m.companies.map(c => c.company_name)].some(x => (x || "").toLowerCase().includes(q))));
   const shown = paged(rows, "members", renderMembers);
   $("rows").innerHTML = shown.map(m => {
-    const comp = m.companies.map(c => `<div class="co">${esc(c.company_name)}</div>`).join("") || '<span class="dim">없음</span>';
+    const comp = m.companies.map(c => `<div class="co">${esc(c.company_name)}</div>`).join("") || '<span class="dim">–</span>';
     const extra = (m.is_admin ? '<span class="t-admin">관리자</span>' : "") +
       (m.locked_at ? `<span class="t-lock" title="${esc(dt(m.locked_at))}">잠김</span>` : "");
     const roles = m.companies.map(c => c.membership_status === "ACTIVE" ? roleSelect(m, c)  // 업체 칸 줄과 같은 순서
@@ -599,7 +599,7 @@ function renderMembers() {
       `<td data-l="이름">${esc(m.display_name) || '<span class="dim">–</span>'}</td>` +
       `<td data-l="업체">${comp}</td><td class="nowrap" data-l="상태">${state}</td><td><div class="acts">` +
       (m.locked_at ? `<button class="btn btn-sm" onclick="unlockUser('${m.user_id}')">잠김 풀기</button>` : "") +
-      `<button class="btn btn-sm" onclick="editEmail('${m.user_id}')" ${m.is_admin ? "disabled title='관리자 이메일은 서버 설정(.env)으로 관리해요'" : ""}>이메일 수정</button>` +
+      `<button class="btn btn-sm" onclick="editEmail('${m.user_id}')" ${m.is_admin ? "disabled" : ""} title="${m.is_admin ? "관리자 이메일은 서버 설정(.env)으로 관리해요" : "이메일(로그인 아이디) 수정"}">수정</button>` +
       `<button class="btn btn-sm btn-danger" onclick="deleteUser('${m.user_id}')" ${m.delete_blocked ? "disabled" : ""} title="${esc(m.delete_blocked || "회원 삭제")}">삭제</button></div></td></tr>`;
   }).join("") || '<tr><td colspan=6 class="dim" style="text-align:center;padding:32px">해당하는 회원이 없어요.</td></tr>';
 }
