@@ -2,7 +2,7 @@
 
 > 기준 문서: [기능명세서 §5](../../docs/planning/기능명세서.md), [업체정보 데이터 정의서 v0.2](../../docs/planning/업체정보_데이터_정의서.md) · 최종 갱신 2026-12-11
 
-SQLite 파일 하나(`bidmate.sqlite3`)에 **테이블 40개와 뷰 1개**가 있습니다 (`schema/*.sql` 기준, 2026-12-11). 운영 DB에는 AI 챗봇 코드가 만드는 표 8개가 더 있어 모두 48개입니다 (§2 아래 참고). SQL 파일은 업무 영역별로 나뉘어 있으며, **초기화 진입점은 `init_db.py` 하나**입니다. 스키마가 언제 어떻게 바뀌었는지는 [SCHEMA_HISTORY.md](SCHEMA_HISTORY.md)에 시간순으로 정리되어 있습니다.
+SQLite 파일 하나(`bidmate.sqlite3`)에 **테이블 40개와 뷰 1개**가 있습니다 (`schema/*.sql` 기준, 2026-12-11). 운영 DB에는 `ai/rag_index.py`가 만드는 챗봇 검색용 표 7개(FTS 내부 표 포함)와 예전 표 `qna_llm_daily` 1개가 더 있어, 40 + 7 + 1 = 48개입니다 (§2 아래 참고). SQL 파일은 업무 영역별로 나뉘어 있으며, **초기화 진입점은 `init_db.py` 하나**입니다. 스키마가 언제 어떻게 바뀌었는지는 [SCHEMA_HISTORY.md](SCHEMA_HISTORY.md)에 시간순으로 정리되어 있습니다.
 
 ## 1. 초기화 순서와 실행 명령
 
@@ -15,7 +15,7 @@ python -m backend.collector.collect --dry-run         # ③ 수집 대상 확인
 python -m backend.collector.collect --limit 5         # ④ 공고 수집
 ```
 
-- 모든 명령은 기본적으로 저장소 루트의 `bidmate.sqlite3`(`.gitignore` 제외)를 사용하며, `--db 경로`로 바꿀 수 있습니다.
+- 모든 명령은 같은 DB 파일을 사용합니다. 환경 변수 `BIDMATE_DB` → 루트 `.env`의 `BIDMATE_DB=` → 저장소 루트의 `bidmate.sqlite3`(`.gitignore` 제외) 순서로 정하며(`resolve_db_path()`), 명령마다 `--db 경로`로 바꿀 수 있습니다.
 - 코드에서 DB를 열 때는 `sqlite3.connect` 대신 아래 방식을 사용합니다. 이렇게 하면 외래키 검사(`PRAGMA foreign_keys = ON`)와 스키마 적용이 함께 이루어집니다.
   ```python
   from backend.db.init_db import DEFAULT_DB_PATH, init_db
@@ -23,7 +23,7 @@ python -m backend.collector.collect --limit 5         # ④ 공고 수집
   ```
 - **다시 실행해도 안전합니다.** 테이블은 `CREATE TABLE IF NOT EXISTS`로 만들기 때문에 기존 데이터가 그대로 유지되며, 뷰(07)만 지운 뒤 다시 만듭니다(뷰에는 데이터가 없습니다). 시드는 UPSERT 방식이라 여러 번 실행해도 결과가 같습니다.
 - **컬럼을 추가할 때는 `init_db.py`의 `COLUMN_MIGRATIONS`에도 등록해야 합니다.** `CREATE TABLE IF NOT EXISTS`는 이미 있는 테이블에 새 컬럼을 추가하지 않습니다. 따라서 SQL 파일에 컬럼을 추가했다면 같은 정의를 이 목록에도 넣어, 기존 DB에도 `ALTER TABLE ADD COLUMN`이 적용되도록 합니다.
-- **표 삭제와 재정의는 `init_db.py`의 `RETIRED_TABLES`·`REDEFINED_TABLES`에서 관리합니다.** 스키마를 적용하기 전에 해당 표를 지우지만, **데이터가 1건이라도 있으면 지우지 않고 멈춥니다.**
+- **표 삭제와 재정의는 `init_db.py`의 `RETIRED_TABLES`·`REDEFINED_TABLES`에서 관리합니다.** 스키마를 적용하기 전에 해당 표를 지우지만, **데이터가 1건이라도 있으면 지우지 않고 멈춥니다.** 데이터를 두고 CHECK 조건만 바꿀 때는 표를 새로 만들어 행을 옮깁니다(`widen_feedback_targets()`, `beta_feedback.target`).
 
 ## 2. 파일 구조 (적용 순서 = 외래키·뷰 의존 순서)
 
@@ -41,11 +41,11 @@ python -m backend.collector.collect --limit 5         # ④ 공고 수집
 
 알림 수신 설정은 사용자 단위이므로 `app_user.email_prefs` 칸에 저장합니다. 관심공고와 알림은 사용자 단위로, 판정·점수 계산·서류 체크는 업체 단위로 관리합니다.
 
-**스키마 파일 밖에서 만드는 표:** `ai/rag_index.py`가 챗봇 검색용 `rag_document`, `rag_chunk`, `rag_chunk_fts`(+ SQLite 내부 표 5개)를 직접 만듭니다. `qna_llm_daily`는 예전에 챗봇 하루 한도를 기록하던 표로, 지금은 사용하지 않으며 운영 DB에만 남아 있습니다.
+**스키마 파일 밖에서 만드는 표:** `ai/rag_index.py`가 챗봇 검색용 `rag_document`, `rag_chunk`, `rag_chunk_fts`와 FTS 내부 표 4개(`rag_chunk_fts_config`, `_data`, `_docsize`, `_idx`), 모두 7개를 직접 만듭니다. `qna_llm_daily`는 예전에 챗봇 하루 한도를 기록하던 표로, 지금은 사용하지 않으며 운영 DB에만 남아 있습니다.
 
 **지금 쓰는 코드가 없는 표:** `company_bid_eligibility`, `company_document_check`, `notice_notification`(→ 알림은 `notification`), `briefing_llm_daily`(하루 한도 해제 뒤 보존용).
 
-**지금 쓰는 코드가 없는 칸:** `bid_notice.work_type` — 공사 종류는 `backend/document_sets.py`의 `classify()`가 공고마다 계산하며, 이 칸에는 저장하지 않습니다.
+**지금 쓰는 코드가 없는 칸:** `bid_notice.work_type` — 공사 종류는 `backend/document_sets.py`의 `classify()`가 공고마다 계산하며, 이 칸에는 저장하지 않습니다. `company.nts_verified_at` — 국세청 사업자 확인을 뺀 뒤로 쓰지 않습니다.
 
 ## 3. 테이블별 쓰는 모듈 / 데이터 출처 / 읽는 모듈 (코드 확인 결과, 2026-12-11)
 
@@ -55,9 +55,9 @@ python -m backend.collector.collect --limit 5         # ④ 공고 수집
 
 | 테이블 | 쓰는 모듈 | 데이터 출처 | 읽는 모듈 |
 |---|---|---|---|
-| `license_master`, `restricted_qualification_master`, `restricted_qualification_equivalence`, `srm_region_group_master`, `srm_region_district_master` | `db/seed_reference` | 참고 엑셀 3종, 업체정보 정의서 §5.3·§6.2 | `companies_api` (선택 목록·검증) |
-| `company`, `company_license`, `company_restricted_qualification` | `companies_api` | 사용자 입력 (사업자번호 중복만 막음) | `companies_api`, `notifications` |
-| `app_user`, `company_user` | `auth`, `companies_api`(합류·소유자), `email_code`(비밀번호 재설정), `notifications`(메일 설정) | 회원가입·업체 합류 | 모든 로그인 API |
+| `license_master`, `restricted_qualification_master`, `restricted_qualification_equivalence`, `srm_region_group_master`, `srm_region_district_master` | `db/seed_reference` | 참고 엑셀 3종, 업체정보 정의서 §5.3·§6.2 | `companies_api` (선택 목록·검증). `restricted_qualification_equivalence`는 읽는 코드 없음 |
+| `company`, `company_license`, `company_restricted_qualification` | `companies_api`, `admin_members`(혼자인 업체 삭제) | 사용자 입력 (사업자번호 중복만 막음) | `companies_api`, `notifications` |
+| `app_user`, `company_user` | `auth`, `companies_api`(합류·소유자), `email_code`(비밀번호 재설정), `notifications`(메일 설정), `admin_members`(관리자 회원관리: 이메일·잠김 풀기·삭제) | 회원가입·업체 합류 | 모든 로그인 API |
 | `email_code` | `email_code` | 회원가입·비밀번호 찾기 인증번호 | `email_code` |
 | `notification`, `notification_job` | `notifications` | 관심공고 일정·새 공고 → 화면 알림·메일 | `notifications` |
 
@@ -65,7 +65,7 @@ python -m backend.collector.collect --limit 5         # ④ 공고 수집
 
 | 테이블 | 쓰는 모듈 | 데이터 출처 | 읽는 모듈 |
 |---|---|---|---|
-| `bid_notice` | `collector/collect`, `db/fill_place_name`, `db/fix_overhead_cost` | Open API + SRM `findBidBasicInfo` | `notices_api`, `favorites`, `schedule`, `briefing`, `scoring`, `admin_review`, `llm_drafts`, `notifications`, `ai/*` |
+| `bid_notice` | `collector/collect`, `db/fill_place_name`, `db/fix_overhead_cost`, `db/init_db`(빈 칸 채우기) | Open API + SRM `findBidBasicInfo` | `notices_api`, `favorites`, `schedule`, `briefing`, `scoring`, `admin_review`, `llm_drafts`, `notifications`, `ai/*` |
 | `bid_restriction_snapshot`, `bid_restriction_category`, `bid_restriction_item` | `collector/collect`, `db/fix_license_main` | SRM `/router` 투찰제한 | `notices_api`, `document_sets`, `db/extract_evaluation_rules` |
 | `bid_attachment` | `collector/collect` | Open API `filenlink` / SRM 첨부 | `notices_api`, `admin_review`, `llm_drafts`, 문서 분석, `ai/*` |
 | `bid_document_content` | `collector/collect`, `db/reparse_documents`, `db/extract_evaluation_rules`(추출 여부) | 다운로드한 HWP/HWPX/PDF 전처리 본문 | 문서 분석, `admin_review`, `llm_drafts`, `ai/*` |
@@ -76,7 +76,7 @@ python -m backend.collector.collect --limit 5         # ④ 공고 수집
 | 테이블 | 쓰는 모듈 | 데이터 출처 | 읽는 모듈 |
 |---|---|---|---|
 | `notice_analysis_cache` | `collector/analyze_documents`, `collector/collect`, `admin_review`, `ai/*` | 제출서류·배점 분석 상태 | `notices_api`, `briefing` |
-| `evaluation_rule` | `db/extract_evaluation_rules`(규칙), `ai/llm_evaluation`(LLM), `admin_review`(관리자 반영) | 적격심사기준 본문·수식·그림 | `notices_api`, `scoring`, `uploaded_criteria`, `ai/qna` |
+| `evaluation_rule` | `db/extract_evaluation_rules`(규칙), `admin_review`(관리자 반영), `collector/collect`(정정 공고의 LLM·관리자 행 삭제), `ai/llm_evaluation`(LLM, 직접 실행할 때만) | 적격심사기준 본문·수식·그림 | `notices_api`, `scoring`, `uploaded_criteria`, `ai/qna` |
 | `company_uploaded_criteria` | `uploaded_criteria` | 업체가 올린 기준서 | `scoring`, `db/extract_evaluation_rules` |
 | `company_evaluation_draft` | `companies_api` | 점수 계산 입력값 + 결과 (업체·공고당 1건) | `companies_api` |
 | `company_bid_eligibility` | — (자격 판정은 화면·AI 쪽에서 계산, 저장 안 함) | — | 07 뷰 |
@@ -85,16 +85,16 @@ python -m backend.collector.collect --limit 5         # ④ 공고 수집
 
 | 테이블 | 쓰는 모듈 | 데이터 출처 | 읽는 모듈 |
 |---|---|---|---|
-| `required_document_item` | `collector/analyze_documents`(규칙), `ai/*`(LLM), `admin_review`(관리자 반영) | 적격심사기준 원문 | `notices_api`, `document_sets`, `briefing`, `ai/qna` |
+| `required_document_item` | `collector/analyze_documents`(규칙), `admin_review`(관리자 반영), `ai/*`(LLM, 직접 실행할 때만) | 적격심사기준 원문 | `notices_api`, `document_sets`, `briefing`, `ai/qna` |
 | `favorite_notice` | `favorites` | 사용자 별표 | `schedule` |
 | `notice_schedule_event` | `schedule` | 공고 일정 | `schedule`, `collector/collect` |
-| `beta_feedback` | `feedback` | 사용자 의견 | `feedback`(관리자 목록·CSV) |
-| `llm_usage_event`, `llm_failure_case` | `llm_usage_store` | LLM 호출 기록·실패 응답 | `llm_usage_store`(관리자 조회), `llm_usage_report` |
+| `beta_feedback` | `feedback` | 사용자 의견 | `feedback`(관리자 목록·CSV), `ai/feedback_report` |
+| `llm_usage_event`, `llm_failure_case` | `llm_usage_store` | LLM 호출 기록·실패 응답 | `llm_usage_store`(관리자 조회). `llm_usage_report`는 표가 아니라 서버 로그를 읽음 |
 | `admin_review` | `admin_review` | 관리자 초안 (사용자에게 안 보임) | `notices_api`(반영 여부), `briefing`, `llm_drafts` |
 | `llm_draft_run` | `llm_drafts` | AI 초안 실행 1건 (최초 응답 원본·읽은 첨부 해시) | `admin_review`(비교·불러오기) |
 | `admin_review_publish`, `admin_review_restore` | `admin_review` | 반영·불러오기 기록 | `admin_review` |
 | `llm_draft_policy` | `db/init_db` (처음 한 번) | 전체 초안 저장 시작 시각 | `llm_drafts` |
-| `notice_briefing` | `briefing` | 공고별 AI 요약 | `briefing`, `llm_usage_report` |
+| `notice_briefing` | `briefing` | 공고별 AI 요약 | `briefing` |
 | `v_recommendation` (뷰) | — | 03·05·06 조인 | 지금 쓰는 코드 없음 |
 
 ## 4. 이름 규칙
@@ -108,7 +108,7 @@ python -m backend.collector.collect --limit 5         # ④ 공고 수집
   - 새 외래키에는 참조 대상이 드러나는 이름을 붙입니다([SCHEMA_HISTORY.md](SCHEMA_HISTORY.md)의 11-19 이름 변경 제안 참고).
 - **코드값은 모두 TEXT로 저장합니다:** 면허 `0041`, 자격 `1`, 시군구 `011013`. 참고 엑셀 `지역제한 목록.xlsx`에는 시군구 162건이 숫자로 저장되어 앞자리 0이 빠져 있으므로(`11013`), `seed_reference.py`가 6자리로 복원합니다.
 - 상태값은 대문자 열거형과 CHECK 제약(`MATCH/MISMATCH/REVIEW/NOT_APPLICABLE` 등)으로 관리합니다. 금액은 원 단위 INTEGER로, 일시는 문자열(KST)로 저장합니다.
-- 운영 DB는 SQLite입니다. 표준 SQL 위주로 작성했으며, SQLite 전용 문법은 `GENERATED` 컬럼(`bid_notice.is_open`)과 `datetime('now')`(07 뷰)뿐입니다.
+- 운영 DB는 SQLite입니다. 표준 SQL 위주로 작성했으며, SQLite 전용 문법은 `GENERATED` 컬럼(`bid_notice.is_open`)과 `datetime('now', 'localtime')`(07 뷰)뿐입니다.
 
 ## 5. 팀 결정 → 컬럼 대응
 
@@ -151,9 +151,9 @@ python -m backend.db.extract_evaluation_rules --apply             # 백업 후 �
 ```
 
 - 괄호 안의 별도 구간(`전기·정보통신·소방공사 등은 …`)은 면허가 전기·정보통신·소방인 공사에 적용합니다. 고시금액은 문서에 금액이 있으면 그 값을, 없으면 공고일에 맞는 공식 고시금액(`OFFICIAL_NOTICE_AMOUNTS`, 2025~2026년 2.3억)을 사용합니다. 기간을 벗어난 공고는 2억~2.6억 사이를 판정 보류로 둡니다 — 2027년 고시가 나오면 값을 추가해야 합니다.
-- 배점 합계가 100이 아니거나, 산식·통과점수를 찾지 못했거나, 구간을 판정할 수 없는 경우에는 그 공고의 행을 `verification_status='REVIEW'`로 저장합니다. `updated_by='LLM'`·`'USER'`로 수정된 행이 있는 공고는 다시 실행해도 건드리지 않습니다.
-- 수집기는 매일 공고를 처리할 때마다 해당 공고만 자동으로 다시 추출합니다(`refresh_notice`). 전체를 다시 추출할 때만 `--apply`를 직접 실행합니다.
-- 파서가 확인할 수 없는 공고(PDF 기준서, 기준서 금액 구간이 공고 추정가격과 맞지 않는 경우 등)는 행을 만들지 않습니다(수집기 확인 불가). 이런 공고는 매일 AI 초안 대상(`backend/llm_drafts.py`)이 되며, AI 초안은 관리자가 검토해 반영(`admin_review`)할 때 `updated_by='USER'`로 저장됩니다. 상한 구간 등은 원문 값을 그대로 사용합니다(E012608225 `88.25% 이상 85점`).
+- 배점 합계가 100이 아니거나, 산식·통과점수를 찾지 못했거나, 구간을 판정할 수 없는 경우에는 그 공고의 행을 `verification_status='REVIEW'`로 저장합니다. `updated_by='LLM'`·`'USER'`로 수정된 행이 있는 공고는 다시 실행해도 건드리지 않습니다. 단, 정정 공고로 첨부가 바뀌면 수집기가 이 행들을 지우고 새 기준서로 다시 추출합니다(`invalidate_edited_rules`).
+- 수집기는 공고를 처리할 때마다 해당 공고만 자동으로 다시 추출합니다(`refresh_notice`). 전체를 다시 추출할 때만 `--apply`를 직접 실행합니다.
+- 파서가 확인할 수 없는 공고(PDF 기준서, 기준서 금액 구간이 공고 추정가격과 맞지 않는 경우 등)는 행을 만들지 않습니다(수집기 확인 불가). 이런 공고는 수집이 끝날 때마다 도는 AI 초안 대상(`backend/llm_drafts.py`)이 되며, AI 초안은 관리자가 검토해 반영(`admin_review`)할 때 `updated_by='USER'`로 저장됩니다. 상한 구간 등은 원문 값을 그대로 사용합니다(E012608225 `88.25% 이상 85점`).
 - `rule_type`에 묶음 행 `GROUP`을 추가했습니다(표가 비어 있으면 `init_db`가 새 정의로 다시 만듭니다).
 
 ### 적격심사 배점 추출 2단계
@@ -171,6 +171,6 @@ python -m backend.db.extract_evaluation_rules --apply             # 백업 후 �
 
 **출처 표시:** 배점 API(`/evaluation`)는 항목마다 출처 기준서의 파일명(`source_file`)만 제공합니다. 근거 문장(`source_quote`)은 DB에만 저장하고 외부로 내보내지 않습니다.
 
-**규칙 추출 여부 (`bid_document_content.rule_extracted`):** 적격심사기준 본문마다 1은 규칙 파서로 모두 추출했다는 뜻이고, 0은 추출하지 못한 항목이 있다는 뜻입니다(LLM 대상). 0인 공고 가운데 항목 하나만 읽지 못한 경우(계산 방법이 문장으로만 된 가감점·양성실적, 기준비율 값 없음)에는 배점 행을 남기고 그 행만 `REVIEW`로 표시합니다. 반면 배점표 자체를 신뢰할 수 없는 경우(PDF·zip, 금액 구간 불일치, 합계 불일치, 표를 찾지 못함)에는 배점 행을 비웁니다. LLM 대상은 `rule_extracted=0`이면서 배점 행이 없거나, 파서가 넣은 `REVIEW` 행이 남아 있는 공고입니다 (`python -m backend.collector.fetch_attachments --llm-targets`). LLM이나 관리자가 저장한 행(`updated_by='LLM'`·`'USER'`)은 파서를 다시 실행해도 덮어쓰지 않습니다.
+**규칙 추출 여부 (`bid_document_content.rule_extracted`):** 적격심사기준 본문마다 1은 규칙 파서로 모두 추출했다는 뜻이고, 0은 추출하지 못한 항목이 있다는 뜻입니다(LLM 대상). 0인 공고 가운데 항목 하나만 읽지 못한 경우(계산 방법이 문장으로만 된 가감점·양성실적, 기준비율 값 없음)에는 배점 행을 남기고 그 행만 `REVIEW`로 표시합니다. 반면 배점표 자체를 신뢰할 수 없는 경우(PDF·zip, 금액 구간 불일치, 합계 불일치, 표를 찾지 못함)에는 배점 행을 비웁니다. `python -m backend.collector.fetch_attachments --llm-targets`는 `rule_extracted=0`이면서 배점 행이 없거나, 파서가 넣은 `REVIEW` 행이 남아 있는 공고를 보여 줍니다. 자동 AI 초안 대상은 `backend/llm_drafts.py`가 따로 정합니다(배점 행이 없는 공고 + 전체 초안 적용 시각 `llm_draft_policy` 이후 처음 본 공고). LLM이나 관리자가 저장한 행(`updated_by='LLM'`·`'USER'`)은 파서를 다시 실행해도 덮어쓰지 않습니다.
 
 신인도 등급표의 `parameters.input_type`은 화면의 입력 방식을 나타냅니다. `count`는 모든 등급에 숫자 범위가 있어 횟수·인원·벌점을 숫자로 입력하는 방식입니다(`unit` 참고). `check`는 숫자 없는 등급이 1개여서 해당/비해당을 고르는 방식이고, `select`는 숫자 없는 등급이 여러 개여서 그중 하나를 고르는 방식입니다(해당 없음 포함). 숫자가 없는 첫 등급('과징금 처분을 받은 사실이 있는 자') 다음 등급이 '2회' 또는 '2회 이상'이면, 첫 등급을 1회로 보고 `inferred: true`를 붙입니다(팀 결정 2026-11-22).
