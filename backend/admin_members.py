@@ -259,12 +259,19 @@ def render_page(user):
     """GET /api/admin/members/page — 데이터는 화면이 위 API 로 불러온다.
     관리자로 로그인 안 돼 있으면 이 화면 전용 로그인 (본사이트에 일반 계정으로 로그인돼 있어도 그대로 둔다)"""
     if user and user.get("is_admin"):
-        return PAGE
+        if user.get("admin_cookie"):  # 이 화면에서 로그인: 로그아웃 버튼으로 이 화면 로그인만 푼다
+            return PAGE
+        # 본사이트 관리자 로그인으로 들어옴: 여기서 로그아웃해도 본사이트 쿠키로 다시 열리므로 버튼 대신 안내
+        return PAGE.replace(LOGOUT_BUTTON, SITE_LOGIN_NOTE)
     message = "회원관리 화면은 관리자만 볼 수 있어요. 관리자 계정으로 로그인해 주세요."
     if user:
         message = (f"본사이트는 지금 {html.escape(user['email'])} 계정 그대로 두고, "
                    "이 화면에만 관리자 계정으로 로그인해요.")
     return _gate("관리자 로그인", message, LOGIN_FORM)
+
+
+LOGOUT_BUTTON = '<button class="btn btn-sm" onclick="adminLogout()">로그아웃</button>'
+SITE_LOGIN_NOTE = '<span class="stamp" id="site-login">본사이트 관리자 로그인으로 접속 중 · 로그아웃은 본사이트에서</span>'
 
 
 LOGIN_FORM = """<form id="login" class="gate-form">

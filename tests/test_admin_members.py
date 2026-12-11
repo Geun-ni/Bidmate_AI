@@ -64,7 +64,13 @@ class AdminMembersTest(unittest.TestCase):
         self.assertIn("/api/admin/members/login", page)
         self.assertNotIn("/api/auth/login", page)  # 본사이트 로그인을 바꾸지 않는다
         self.assertNotIn('id="tabs"', page)  # 회원 화면은 안 보임
-        self.assertIn('id="tabs"', admin_members.render_page(self.admin))
+        site = admin_members.render_page(self.admin)  # 본사이트 관리자 로그인으로 들어옴: 로그아웃 버튼 대신 안내
+        self.assertIn('id="tabs"', site)
+        self.assertNotIn(admin_members.LOGOUT_BUTTON, site)
+        self.assertIn('id="site-login"', site)
+        own = admin_members.render_page({**self.admin, "admin_cookie": True})  # 이 화면에서 로그인
+        self.assertIn(admin_members.LOGOUT_BUTTON, own)
+        self.assertNotIn('id="site-login"', own)
 
     def test_admin_only(self):
         for call in (lambda: admin_members.list_members(self.db, self.owner),
@@ -246,7 +252,9 @@ class AdminLoginApiTest(unittest.TestCase):
         status, body, _ = self.call("", both)  # 두 쿠키를 같이 보내면 회원관리는 관리자로
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body)["me"], ADMIN)
-        self.assertIn('id="tabs"', self.call("/page", both)[1])
+        page = self.call("/page", both)[1]
+        self.assertIn('id="tabs"', page)
+        self.assertIn(admin_members.LOGOUT_BUTTON, page)  # 이 화면 로그인이라 로그아웃 버튼이 보인다
         status, _, cookies = self.call("/logout", both, {})  # 이 화면만 로그아웃
         self.assertEqual(status, 200)
         self.assertTrue(cookies[0].startswith(admin_members.COOKIE + "=;") and "Max-Age=0" in cookies[0])
@@ -264,4 +272,8 @@ class AdminLoginApiTest(unittest.TestCase):
     def test_site_admin_cookie_still_works(self):  # 본사이트에 관리자로 로그인돼 있으면 따로 로그인 안 해도 열림
         status, _, cookies = self.call("/login", "", {"email": ADMIN, "password": "password-0"})
         admin_token = cookies[0].split(";")[0].split("=", 1)[1]
-        self.assertEqual(self.call("", f"{auth.COOKIE}={admin_token}")[0], 200)
+        site_admin = f"{auth.COOKIE}={admin_token}"
+        self.assertEqual(self.call("", site_admin)[0], 200)
+        page = self.call("/page", site_admin)[1]  # 여기서 로그아웃해도 본사이트 쿠키로 다시 열리므로 버튼을 숨긴다
+        self.assertNotIn(admin_members.LOGOUT_BUTTON, page)
+        self.assertIn("로그아웃은 본사이트에서", page)

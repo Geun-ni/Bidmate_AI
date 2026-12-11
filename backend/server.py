@@ -139,7 +139,7 @@ window.close();</script>""")
         if admin_page and admin_members.COOKIE in cookie:
             user = auth.user_from_token(db, cookie[admin_members.COOKIE].value)
             if user and user["is_admin"]:
-                return user
+                return {**user, "admin_cookie": True}  # 화면이 로그아웃 버튼을 보여 줄지 정한다
         return auth.user_from_token(db, cookie[auth.COOKIE].value) if auth.COOKIE in cookie else None
 
     def handle_admin_login(self, action, db, body):
