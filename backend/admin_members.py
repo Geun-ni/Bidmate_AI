@@ -315,7 +315,7 @@ td{padding:10px 12px;border-bottom:1px solid var(--border);vertical-align:middle
 .tabs{display:flex;gap:2px;padding:4px;border-radius:var(--pill);background:var(--soft);width:max-content;max-width:100%}
 .tabs button{height:38px;padding:0 20px;border:0;border-radius:var(--pill);background:transparent;font:inherit;font-size:.92rem;font-weight:650;color:var(--text-2);cursor:pointer;white-space:nowrap;transition:background .25s var(--ease),color .2s}
 .tabs button:hover{color:var(--text)}.tabs button[aria-selected=true]{background:var(--ink);color:var(--ink-text)}
-.tab{display:grid;gap:16px}.tab[hidden]{display:none}
+.tab{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}.tab[hidden]{display:none}
 .pager{display:flex;justify-content:center;gap:4px;margin-top:14px;flex-wrap:wrap}.pager:empty{display:none}
 .pager button{min-width:34px;height:34px;padding:0 8px;border:1px solid var(--border-strong);border-radius:var(--pill);background:var(--surface);font:inherit;font-size:.84rem;font-weight:650;color:var(--text-2);cursor:pointer}
 .pager button[aria-current=true]{background:var(--ink);border-color:var(--ink);color:var(--ink-text)}.pager button:disabled{opacity:.4;cursor:not-allowed}
