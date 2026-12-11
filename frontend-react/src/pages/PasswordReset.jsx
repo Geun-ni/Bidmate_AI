@@ -9,7 +9,7 @@ import "./CompanyForm.css";
 export default function PasswordReset() {
   const navigate = useNavigate();
   const location = useLocation();
-  const [form, setForm] = useState({ email: location.state?.email ?? "", code: "", password: "", password2: "" });
+  const [form, setForm] = useState({ email: location.state?.email ?? "", code: "", codeOk: false, password: "", password2: "" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
@@ -18,6 +18,7 @@ export default function PasswordReset() {
     e.preventDefault();
     setError("");
     if (form.code.length !== 6) return setError("이메일로 받은 인증번호 6자리를 입력하세요.");
+    if (!form.codeOk) return setError("인증번호 옆 [확인]을 눌러 번호를 확인해 주세요.");
     if (form.password.length < 8) return setError("비밀번호는 8자 이상입니다.");
     if (form.password !== form.password2) return setError("비밀번호 확인이 일치하지 않습니다.");
     setBusy(true);
@@ -44,7 +45,7 @@ export default function PasswordReset() {
             <span className="field-label">가입한 이메일<span className="req">*</span></span>
             <input className="input" type="email" autoComplete="email" required value={form.email} onChange={(e) => set({ email: e.target.value })} />
           </label>
-          <EmailCode email={form.email} purpose="reset" code={form.code} onCode={(code) => set({ code })} />
+          <EmailCode email={form.email} purpose="reset" code={form.code} verified={form.codeOk} onCode={(code) => set({ code, codeOk: false })} onVerified={() => set({ codeOk: true })} />
           <label className="field span-2">
             <span className="field-label">새 비밀번호<span className="req">*</span></span>
             <input className="input" type="password" autoComplete="new-password" value={form.password} onChange={(e) => set({ password: e.target.value })} />
@@ -62,7 +63,7 @@ export default function PasswordReset() {
       <div className="form-actions">
         <Link to="/login" className="btn">로그인으로</Link>
         <span className="spacer" />
-        <button type="submit" className="btn btn-primary" disabled={busy || !form.email || !form.code || !form.password}>
+        <button type="submit" className="btn btn-primary" disabled={busy || !form.email || !form.codeOk || !form.password}>
           {busy ? "처리 중…" : "비밀번호 바꾸기"}
         </button>
       </div>

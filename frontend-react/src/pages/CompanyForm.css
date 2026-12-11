@@ -37,6 +37,9 @@
 .join-row { display: flex; gap: 8px; align-items: center; }
 .join-row .input { flex: 1; min-width: 0; }
 .join-row .input[readonly] { cursor: pointer; }
+.email-code-row { flex-wrap: wrap; }
+.email-code-row .input { min-width: 8em; }
+.field-ok { color: var(--ok); font-size: .8rem; font-weight: 600; }
 
 /* 업체 구성원 (합류 요청 승인) */
 .member-list { display: grid; gap: 8px; }
@@ -87,3 +90,7 @@
 .admin-company-owner { overflow-wrap: anywhere; min-width: 9rem; }
 .admin-company-pending { margin-left: 6px; }
 .admin-company-pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 12px; }
+/* 회원 탈퇴 (#166) */
+.withdraw-notes { margin: 0; padding-left: 1.2em; list-style: disc; display: grid; gap: 4px; }
+.withdraw-notes a { color: var(--brand); text-decoration: underline; }
+.withdraw-actions { display: flex; gap: 8px; flex-wrap: wrap; }
