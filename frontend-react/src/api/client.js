@@ -259,5 +259,9 @@ export const fetchAdminReview = (kind, no) => get(`/api/admin/reviews/${enc(kind
 export const saveAdminReview = (kind, no, items) => request("PUT", `/api/admin/reviews/${enc(kind)}/${enc(no)}`, { items });
 /** 서버 반영 (사용자 화면에 바로 나감) */
 export const publishAdminReview = (kind, no) => request("POST", `/api/admin/reviews/${enc(kind)}/${enc(no)}/publish`);
+/** AI 실행·반영 기록, 최초 AI 초안 ↔ 최종 반영본 비교 (#141) */
+export const fetchAdminReviewHistory = (kind, no) => get(`/api/admin/reviews/${enc(kind)}/${enc(no)}/history`);
+/** AI 초안 불러오기 → 상세와 같은 응답. 편집본(DRAFT)만 바뀌고 공개 목록은 그대로 */
+export const restoreAdminReview = (kind, no, runId) => request("POST", `/api/admin/reviews/${enc(kind)}/${enc(no)}/restore`, { run_id: runId });
 
 export const downloadAdminFeedbackCsv = (filters) => downloadFile(`/api/admin/feedback/export?${feedbackQuery(filters)}`);
