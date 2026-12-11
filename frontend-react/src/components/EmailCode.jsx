@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { checkEmailCode, requestEmailCode } from "../api/client.js";
 
 const RESEND_SECONDS = 60; // 서버(email_code.RESEND_SECONDS)와 같게
@@ -17,6 +17,9 @@ export default function EmailCode({ email, purpose, code, onCode, verified, onVe
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [now, setNow] = useState(Date.now());
+  // 지금 입력된 이메일·번호. 확인 응답이 늦게 오면 그사이 바뀐 값에 적용하지 않으려고 쓴다 (#175)
+  const latest = useRef({ email, code });
+  latest.current = { email, code };
 
   useEffect(() => {
     setSent(null);
@@ -53,13 +56,15 @@ export default function EmailCode({ email, purpose, code, onCode, verified, onVe
   };
 
   const check = async () => {
+    const asked = { email, code };
+    const same = () => latest.current.email === asked.email && latest.current.code === asked.code;
     setChecking(true);
     setError("");
     try {
       await checkEmailCode(email.trim(), purpose, code);
-      onVerified();
+      if (same()) onVerified(); // 응답을 기다리는 동안 이메일·번호를 바꿨으면 새 값은 확인 전으로 둔다
     } catch (e) {
-      setError(e.message);
+      if (same()) setError(e.message);
     } finally {
       setChecking(false);
     }

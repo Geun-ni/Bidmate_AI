@@ -5,6 +5,14 @@
 /* 목록 */
 .arv-list { overflow: hidden; }
 .arv-count { padding: 12px 16px; border-bottom: 1px solid var(--border); color: var(--text-2); }
+/* 목록 검색·상태 필터 */
+.arv-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+.arv-filter .input { flex: 1 1 220px; max-width: 320px; }
+.arv-filter-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.arv-chip { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text-2); font: inherit; font-size: .82rem; font-weight: 650; cursor: pointer; }
+.arv-chip:hover { color: var(--text); }
+.arv-chip[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--ink-text); }
+.arv-none { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 16px; }
 .arv-row { width: 100%; display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 12px 16px; border: 0; border-bottom: 1px solid var(--border); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .arv-row:hover, .arv-row:focus-visible { background: var(--surface-2); }
 .arv-row .badge { justify-self: start; }

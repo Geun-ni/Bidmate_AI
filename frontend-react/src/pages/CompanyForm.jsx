@@ -1,14 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import * as api from "../api/client.js";
 import { NoticeBox, Term } from "../components/ui.jsx";
 import Select from "../components/Select.jsx";
 import { toCompanyPayload } from "../lib/adapt.js";
+import { useLeaveGuard } from "../lib/leaveGuard.js";
 import { openPostcode, preloadPostcode } from "../lib/postcode.js";
 import { useAppState } from "../state/AppState.jsx";
 import TestLoginButton from "../components/TestLoginButton.jsx";
 import NotificationSettings from "../components/NotificationSettings.jsx";
-import { CONTACT_EMAIL, WITHDRAW_DAYS } from "./Policy.jsx";
+import { CONTACT_EMAIL, WITHDRAW_DAYS, WITHDRAW_MAILTO, WITHDRAW_READY } from "./Policy.jsx";
 import "./CompanyForm.css";
 
 const EMPTY = { name: "", bizNo: "", representative: "", openingDate: "", address: "", addressDetail: "", juso: null, licenses: [], qualifications: [] };
@@ -58,13 +59,16 @@ export default function CompanyForm({ adminTarget = null, adminMode = "edit", on
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
 
   // 저장된 업체를 칸에 채운다 (업체를 바꾸면 다시)
+  const saved = useMemo(() => (company ? { ...EMPTY, ...company, juso: null, addressDetail: "" } : EMPTY), [company]);
   useEffect(() => {
-    setForm(company ? { ...EMPTY, ...company, juso: null, addressDetail: "" } : EMPTY);
+    setForm(saved);
     setRegion(null);
     setErrors({});
     setServerError("");
     setDup(null);
-  }, [company]);
+  }, [saved]);
+  // 저장하지 않고 다른 화면으로 가면 묻는다 (저장 중·저장 뒤 이동은 제외)
+  useLeaveGuard(!adminView && !saving && JSON.stringify(form) !== JSON.stringify(saved));
 
   // 사업자번호 10자리를 입력하면 이미 등록된 업체인지 바로 확인한다 (저장 전에 합류 안내)
   const [brnDup, setBrnDup] = useState(null);
@@ -689,8 +693,31 @@ function CompanyExit({ company, owner, onDone }) {
 
 /** 알림 설정 칸 (사용자 개인 설정: 내 아이디, 메일로 받을 알림) */
 /** 회원 탈퇴 (#166). 비밀번호를 확인하고 탈퇴 상태로 바꾼다 (30일 보관 뒤 삭제).
- *  백엔드 DELETE /api/auth/me 가 아직 없으면(404) 메일로 요청하도록 안내한다. 업체정보 화면 form 안에 들어가므로 form 을 쓰지 않는다 */
+ *  탈퇴 API(#173)가 배포되기 전(WITHDRAW_READY=false)에는 비밀번호 칸 없이 메일 요청 방법만 보여 준다 (#175).
+ *  배포 뒤에도 서버가 404면 메일로 요청하도록 안내한다. 업체정보 화면 form 안에 들어가므로 form 을 쓰지 않는다 */
 function Withdraw() {
+  if (!WITHDRAW_READY) return <WithdrawByMail />;
+  return <WithdrawForm />;
+}
+
+function WithdrawByMail() {
+  return (
+    <section className="card card-pad form-section company-exit" aria-labelledby="sec-withdraw">
+      <h2 id="sec-withdraw" className="card-title">회원 탈퇴</h2>
+      <p className="small">
+        지금은 메일로 탈퇴를 받습니다. <strong>가입한 이메일 계정에서</strong> <a href={WITHDRAW_MAILTO}>{CONTACT_EMAIL}</a>으로 탈퇴를 요청해 주세요.
+      </p>
+      <ul className="withdraw-notes small">
+        <li>본인 확인 뒤 회원·업체 정보를 바로 삭제합니다. 삭제한 뒤에는 복구할 수 없습니다.</li>
+        <li>구성원이 있는 업체의 소유자라면 먼저 다른 구성원에게 소유자를 넘겨 주세요.</li>
+        <li>자세한 내용은 <Link to="/privacy" target="_blank" rel="noreferrer">개인정보처리방침</Link>을 확인하세요.</li>
+      </ul>
+      <div><a className="btn btn-sm btn-danger" href={WITHDRAW_MAILTO}>탈퇴 요청 메일 쓰기</a></div>
+    </section>
+  );
+}
+
+function WithdrawForm() {
   const { signOut } = useAppState();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
