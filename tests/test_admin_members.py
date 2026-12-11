@@ -51,7 +51,7 @@ class AdminMembersTest(unittest.TestCase):
         return next(m for m in admin_members.list_members(self.db, self.admin)["members"] if m["email"] == email)
 
     def test_page_shows_login_notice(self):
-        self.assertIn("관리자 로그인이 필요해요", admin_members.render_page(None))
+        self.assertIn('id="login"', admin_members.render_page(None))  # 그 자리에서 로그인
         page = admin_members.render_page(self.owner)
         self.assertIn("관리자 계정이 아니에요", page)
         self.assertNotIn('id="tabs"', page)  # 회원 화면은 안 보임
