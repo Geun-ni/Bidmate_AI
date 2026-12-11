@@ -405,9 +405,9 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}
 <div class="range"><label for="from">조회기간</label><input class="input" type="date" id="from"><span class="dim">~</span><input class="input" type="date" id="to">
 <button class="btn btn-primary btn-sm" onclick="load()">조회</button></div></div>
 <p class="totals" id="totals"></p>
-<div class="chart-top"><span class="hint" id="chartnote"></span><div class="seg" id="metric"><button data-m="visitors" aria-pressed="true">방문자</button><button data-m="visits">방문 횟수</button><button data-m="signups">가입자</button><button data-m="companies">업체 등록</button></div></div>
+<div class="chart-top"><span class="hint" id="chartnote"></span><div class="seg" id="metric"><button data-m="visitors" aria-pressed="true">방문자</button><button data-m="visits">방문 횟수</button><button data-m="signups">가입</button><button data-m="companies">업체 등록</button></div></div>
 <div class="chart" id="chart"></div><div class="axis" id="axis"></div>
-<div class="table-wrap"><table><thead><tr><th>날짜</th><th class="num">방문자</th><th class="num">방문 횟수</th><th class="num">재방문자</th><th class="num">재방문율</th><th class="num">가입자</th><th class="num">업체 등록</th></tr></thead><tbody id="trend"></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>날짜</th><th class="num">방문자</th><th class="num">방문 횟수</th><th class="num">재방문자</th><th class="num">재방문율</th><th class="num">가입</th><th class="num">업체 등록</th></tr></thead><tbody id="trend"></tbody></table></div>
 <p class="hint" id="vnote"></p></section>
 </div>
 <section class="card tab" data-tab="members" id="members"><div class="card-head"><h2 class="card-title">회원</h2>
@@ -462,7 +462,7 @@ function render() {
   const u = (n, unit) => `${n}<small>${unit}</small>`;
   $("totals").innerHTML = `<span>${tr.length}일 합계</span><span>방문자<b>${on ? u(sum("visitors"), "명") : "–"}</b></span>` +
     `<span>방문 횟수<b>${on ? u(sum("visits"), "회") : "–"}</b></span><span>재방문율<b>${on ? rate(sum("returning"), sum("visitors")) : "–"}</b></span>` +
-    `<span>가입자<b>${u(sum("signups"), "건")}</b></span><span>업체 등록<b>${u(sum("companies"), "건")}</b></span>`;
+    `<span>가입<b>${u(sum("signups"), "건")}</b></span><span>업체 등록<b>${u(sum("companies"), "건")}</b></span>`;
   $("vnote").textContent = !data.visitors_available ? "방문자는 서버 접속 기록을 읽을 수 없어 비워 뒀어요."
     : !on ? "방문자는 방문자 쿠키를 적용한 날부터 집계돼요."
     : `방문자는 브라우저마다 붙는 익명 번호로 세요 (같은 와이파이여도 따로, 폰·PC는 2명, 봇 제외, 팀원 포함). ` +
