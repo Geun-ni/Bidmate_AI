@@ -174,7 +174,7 @@ window.close();</script>""")
             case ("GET", ["api", "admin", "members"]):                # 회원관리: 회원 목록·요약·기간별 추이 (관리자만, ?from=&to=)
                 return (lambda db, b: admin_members.list_members(db, user, q("from"), q("to"))), True
             case ("GET", ["api", "admin", "members", "page"]):        # 회원관리 화면 (수정·삭제 버튼)
-                return (lambda db, b: admin_members.render_page(user)), True
+                return (lambda db, b: admin_members.render_page(user)), False  # 로그인 안 했으면 안내 화면
             case ("PUT", ["api", "admin", "members", uid]):           # 이메일 바꾸기 {"email"}
                 return (lambda db, b: admin_members.update_email(db, user, uid, b)), True
             case ("POST", ["api", "admin", "members", uid, "unlock"]):  # 로그인 잠김 풀기

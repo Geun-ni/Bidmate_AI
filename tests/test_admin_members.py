@@ -50,9 +50,15 @@ class AdminMembersTest(unittest.TestCase):
     def row(self, email):
         return next(m for m in admin_members.list_members(self.db, self.admin)["members"] if m["email"] == email)
 
+    def test_page_shows_login_notice(self):
+        self.assertIn('id="login"', admin_members.render_page(None))  # 그 자리에서 로그인
+        page = admin_members.render_page(self.owner)
+        self.assertIn("관리자 계정이 아니에요", page)
+        self.assertNotIn('id="tabs"', page)  # 회원 화면은 안 보임
+        self.assertIn('id="tabs"', admin_members.render_page(self.admin))
+
     def test_admin_only(self):
         for call in (lambda: admin_members.list_members(self.db, self.owner),
-                     lambda: admin_members.render_page(None),
                      lambda: admin_members.delete(self.db, self.owner, self.member["user_id"])):
             with self.assertRaises(PermissionError):
                 call()

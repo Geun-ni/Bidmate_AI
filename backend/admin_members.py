@@ -19,6 +19,7 @@
 """
 import glob
 import gzip
+import html
 import json
 import os
 import re
@@ -245,10 +246,54 @@ def delete(db, user, user_id):
     return {"deleted": target["email"], "deleted_companies": [c["company_name"] for c in owned]}
 
 
+SITE = "https://bidmate.kro.kr"
+
+
 def render_page(user):
-    """GET /api/admin/members/page — 데이터는 화면이 위 API 로 불러온다"""
-    _require_admin(user)
+    """GET /api/admin/members/page — 데이터는 화면이 위 API 로 불러온다.
+    로그인 안 했으면 이 화면에서 바로 로그인 (본사이트와 같은 /api/auth/login), 관리자가 아니면 안내"""
+    if not user:
+        return _gate("관리자 로그인", "회원관리 화면은 관리자만 볼 수 있어요. 관리자 계정으로 로그인해 주세요.", LOGIN_FORM)
+    if not user.get("is_admin"):
+        return _gate("관리자 계정이 아니에요",
+                     f"지금 {html.escape(user['email'])} 계정으로 로그인돼 있어요. 관리자 계정으로 다시 로그인해 주세요.",
+                     '<button class="btn btn-primary" id="out">로그아웃하고 다시 로그인</button>'
+                     f'<a class="btn" href="{SITE}/">본사이트로 가기</a>'
+                     '<script>document.getElementById("out").onclick = async () => {'
+                     'await fetch("/api/auth/logout", {method: "POST"}); location.reload(); };</script>')
     return PAGE
+
+
+LOGIN_FORM = """<form id="login" class="gate-form">
+<input class="input" type="email" name="email" placeholder="이메일" autocomplete="username" required>
+<input class="input" type="password" name="password" placeholder="비밀번호" autocomplete="current-password" required>
+<p class="gate-err" id="err" role="alert"></p>
+<button class="btn btn-primary">로그인</button></form>
+<script>
+document.getElementById("login").onsubmit = async e => {
+  e.preventDefault();
+  const f = e.target, btn = f.querySelector("button"), err = document.getElementById("err");
+  btn.disabled = true; err.textContent = "";
+  try {
+    const r = await fetch("/api/auth/login", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({email: f.email.value, password: f.password.value})});
+    if (r.ok) return location.reload();  // 관리자면 회원관리 화면, 아니면 안내
+    err.textContent = (await r.json().catch(() => ({}))).error || "로그인하지 못했어요.";
+  } catch { err.textContent = "서버에 연결하지 못했어요."; }
+  btn.disabled = false;
+};
+</script>"""
+
+
+def _gate(title, message, body):
+    style = PAGE.split("</style>", 1)[0]  # 화면과 같은 글꼴·색
+    return (style + ".gate{min-height:100vh;display:grid;place-items:center;padding:24px}"
+            ".gate-card{width:min(400px,100%);display:grid;gap:14px;padding:32px 28px;border:1px solid var(--border);"
+            "border-radius:var(--radius);background:var(--surface)}"
+            ".gate-card h1{margin:0;font-size:1.3rem;letter-spacing:-.03em}.gate-card>p{margin:0;color:var(--text-2)}"
+            ".gate-form{display:grid;gap:10px}.gate-form .input{width:100%;height:44px}.gate-card .btn{height:44px;text-decoration:none}"
+            ".gate-err{margin:0;color:var(--danger);font-size:.86rem}.gate-err:empty{display:none}</style></head><body>"
+            f'<main class="gate"><section class="gate-card"><h1>{title}</h1><p>{message}</p>{body}</section></main></body></html>')
 
 
 PAGE = """<!doctype html><html lang="ko"><head><meta charset="utf-8">
