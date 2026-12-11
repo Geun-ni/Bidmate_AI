@@ -37,6 +37,9 @@
 .join-row { display: flex; gap: 8px; align-items: center; }
 .join-row .input { flex: 1; min-width: 0; }
 .join-row .input[readonly] { cursor: pointer; }
+.email-code-row { flex-wrap: wrap; }
+.email-code-row .input { min-width: 8em; }
+.field-ok { color: var(--ok); font-size: .8rem; font-weight: 600; }
 
 /* 업체 구성원 (합류 요청 승인) */
 .member-list { display: grid; gap: 8px; }

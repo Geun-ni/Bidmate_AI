@@ -124,6 +124,8 @@ export const login = (email, password, remember) => request("POST", "/api/auth/l
 export const signup = (body) => request("POST", "/api/auth/signup", body);
 /** 인증번호 메일 (purpose: signup | reset) → { message, expires_in } */
 export const requestEmailCode = (email, purpose) => request("POST", "/api/auth/email-code", { email, purpose });
+/** 인증번호만 미리 확인 → { ok: true }. 틀리면 400 (틀린 횟수는 가입·비밀번호 변경과 같이 센다) */
+export const checkEmailCode = (email, purpose, code) => request("POST", "/api/auth/email-code/check", { email, purpose, code });
 export const resetPassword = (email, code, password) => request("POST", "/api/auth/password/reset", { email, code, password });
 export const logout = () => request("POST", "/api/auth/logout");
 
