@@ -137,6 +137,16 @@ def check(db, email, purpose, code):
         raise InputError(f"인증번호가 맞지 않습니다. (남은 횟수 {left}번)" if left else "인증번호를 다시 받아 주세요.")
 
 
+def check_code(db, body):
+    """POST /api/auth/email-code/check {email, purpose: signup|reset, code} — 번호만 미리 확인 (#89).
+    번호는 지우지 않아 가입·비밀번호 변경 때 다시 확인한다. 틀린 횟수는 그쪽과 같이 센다"""
+    purpose = PURPOSES.get(body.get("purpose"))
+    if purpose is None:
+        raise InputError("purpose 는 signup 또는 reset 입니다.")
+    check(db, body.get("email"), purpose, body.get("code"))
+    return {"ok": True}
+
+
 def discard(db, email, purpose):
     with db:
         db.execute("DELETE FROM email_code WHERE email=? AND purpose=?", (_email(email), purpose))
