@@ -98,6 +98,7 @@ COLUMN_MIGRATIONS = [
     ("app_user", "locked_at", "TEXT"),
     ("app_user", "email_prefs", "TEXT"),  # 2026-12-07 메일 받을 알림 종류 (JSON 목록)
     ("admin_review", "llm_run_id", "INTEGER REFERENCES llm_draft_run(id) ON DELETE SET NULL"),  # 2026-12-10 #140
+    ("llm_draft_run", "source_sha", "TEXT"),  # 2026-12-11 #140 2차: 정정공고 확인
 ]
 
 # 시군구 이름을 시/군/구 칸으로 나눈다. region_name 은 'X시', 'X군', 'X구', 'X시 Y구' 네 꼴뿐 (253건 확인)

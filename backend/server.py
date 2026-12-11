@@ -173,10 +173,14 @@ window.close();</script>""")
                 return (lambda db, b: admin_review.list_reviews(db, user, q("kind"))), True
             case ("GET", ["api", "admin", "reviews", kind, no]):     # 공고 1건: 첨부·초안·반영된 내용
                 return (lambda db, b: admin_review.get_review(db, user, kind, no)), True
+            case ("GET", ["api", "admin", "reviews", kind, no, "history"]):  # AI 실행·반영 기록, 최초 초안 ↔ 최종 비교 (#140)
+                return (lambda db, b: admin_review.history(db, user, kind, no)), True
             case ("PUT", ["api", "admin", "reviews", kind, no]):     # 임시 저장 {"items": [...]} (사용자에게 안 보임)
                 return (lambda db, b: admin_review.save_draft(db, user, kind, no, b)), True
             case ("POST", ["api", "admin", "reviews", kind, no, "publish"]):  # 서버 반영 (검토 완료)
                 return (lambda db, b: admin_review.publish(db, user, kind, no)), True
+            case ("POST", ["api", "admin", "reviews", kind, no, "restore"]):  # AI 초안 불러오기 {"run_id"} → 편집본만 (#140)
+                return (lambda db, b: admin_review.restore(db, user, kind, no, b)), True
             case ("GET", ["api", "admin", "llm-failures"]):           # LLM 실패 사례 목록·유형별 건수 (관리자만, ?days=&task=&limit=)
                 return (lambda db, b: llm_usage_store.list_failures(
                     db, user, q("days") or 30, q("task") or None, q("limit") or 100)), True

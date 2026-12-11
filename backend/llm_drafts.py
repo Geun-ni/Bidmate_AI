@@ -91,7 +91,8 @@ def _js(v):
 
 def _new_run(db, kind, notice_no, state, **cols):
     now = admin_review._now()
-    cols = {"notice_no": notice_no, "kind": kind, "state": state, "queued_at": now, "state_updated_at": now, **cols}
+    cols = {"notice_no": notice_no, "kind": kind, "state": state, "queued_at": now, "state_updated_at": now,
+            "source_sha": admin_review.source_fingerprint(db, notice_no), **cols}  # 정정공고 확인용 원문 버전
     with db:
         return db.execute(f"INSERT INTO llm_draft_run ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
                           tuple(cols.values())).lastrowid
