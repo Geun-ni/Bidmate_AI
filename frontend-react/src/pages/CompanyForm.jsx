@@ -4,6 +4,7 @@ import * as api from "../api/client.js";
 import { NoticeBox, Term } from "../components/ui.jsx";
 import Select from "../components/Select.jsx";
 import { toCompanyPayload } from "../lib/adapt.js";
+import { feedbackContext, sendFeedback } from "../lib/feedback.js";
 import { useLeaveGuard } from "../lib/leaveGuard.js";
 import { openPostcode, preloadPostcode } from "../lib/postcode.js";
 import { useAppState } from "../state/AppState.jsx";
@@ -693,26 +694,78 @@ function CompanyExit({ company, owner, onDone }) {
 
 /** 알림 설정 칸 (사용자 개인 설정: 내 아이디, 메일로 받을 알림) */
 /** 회원 탈퇴 (#166). 비밀번호를 확인하고 탈퇴 상태로 바꾼다 (30일 보관 뒤 삭제).
- *  탈퇴 API(#173)가 배포되기 전(WITHDRAW_READY=false)에는 비밀번호 칸 없이 메일 요청 방법만 보여 준다 (#175).
+ *  탈퇴 API(#173)가 배포되기 전(WITHDRAW_READY=false)에는 비밀번호 칸 없이 화면에서 탈퇴 요청을 보낸다 (#175).
  *  배포 뒤에도 서버가 404면 메일로 요청하도록 안내한다. 업체정보 화면 form 안에 들어가므로 form 을 쓰지 않는다 */
 function Withdraw() {
-  if (!WITHDRAW_READY) return <WithdrawByMail />;
+  if (!WITHDRAW_READY) return <WithdrawRequest />;
   return <WithdrawForm />;
 }
 
-function WithdrawByMail() {
+// 탈퇴 API 전: 로그인한 채로 탈퇴 요청을 의견 보내기로 보낸다. 세션 회원으로 기록돼 메일보다 본인 확인이 확실하다.
+// 관리자는 의견 관리(알림)에서 보고 회원관리에서 삭제한 뒤 가입 이메일로 알린다 (#175 후속)
+function WithdrawRequest() {
+  const { user, company } = useAppState();
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const [agree, setAgree] = useState(false);
+  const [state, setState] = useState({ busy: false, error: "", done: false });
+  const send = async () => {
+    if (!window.confirm("탈퇴를 요청할까요? 운영팀이 확인하면 회원·업체 정보가 바로 삭제되고 복구할 수 없습니다.")) return;
+    setState({ busy: true, error: "", done: false });
+    try {
+      await sendFeedback({
+        kind: "general",
+        category: "INCONVENIENT", // 의견 유형에 '탈퇴'가 없어 머리말로 구분한다
+        message: [
+          "[회원 탈퇴 요청]",
+          `가입 이메일: ${user.email}`,
+          `업체: ${company?.name ?? "없음"}`,
+          `사유: ${reason.trim() || "(적지 않음)"}`,
+        ].join("\n"),
+        email: user.email,
+        context: { ...feedbackContext({ user, company }), request: "withdraw" },
+      });
+      setState({ busy: false, error: "", done: true });
+    } catch (e) {
+      setState({ busy: false, error: e.message, done: false });
+    }
+  };
   return (
     <section className="card card-pad form-section company-exit" aria-labelledby="sec-withdraw">
       <h2 id="sec-withdraw" className="card-title">회원 탈퇴</h2>
-      <p className="small">
-        지금은 메일로 탈퇴를 받습니다. <strong>가입한 이메일 계정에서</strong> <a href={WITHDRAW_MAILTO}>{CONTACT_EMAIL}</a>으로 탈퇴를 요청해 주세요.
-      </p>
-      <ul className="withdraw-notes small">
-        <li>본인 확인 뒤 회원·업체 정보를 바로 삭제합니다. 삭제한 뒤에는 복구할 수 없습니다.</li>
-        <li>구성원이 있는 업체의 소유자라면 먼저 다른 구성원에게 소유자를 넘겨 주세요.</li>
-        <li>자세한 내용은 <Link to="/privacy" target="_blank" rel="noreferrer">개인정보처리방침</Link>을 확인하세요.</li>
-      </ul>
-      <div><a className="btn btn-sm btn-danger" href={WITHDRAW_MAILTO}>탈퇴 요청 메일 쓰기</a></div>
+      {state.done ? (
+        <NoticeBox tone="info">
+          탈퇴 요청을 보냈습니다. 운영팀이 확인한 뒤 회원·업체 정보를 삭제하고, 결과를 가입한 이메일({user.email})로 알려 드립니다.
+        </NoticeBox>
+      ) : !open ? (
+        <>
+          <p className="small muted">입찰메이트 계정을 없앱니다. 여기서 탈퇴를 요청하면 운영팀이 확인한 뒤 처리합니다.</p>
+          <div><button type="button" className="btn btn-sm btn-danger" onClick={() => setOpen(true)}>회원 탈퇴</button></div>
+        </>
+      ) : (
+        <>
+          <ul className="withdraw-notes small">
+            <li>운영팀이 확인하면 회원·업체 정보를 바로 삭제합니다. 삭제한 뒤에는 복구할 수 없습니다.</li>
+            <li>구성원이 있는 업체의 소유자라면 먼저 다른 구성원에게 소유자를 넘겨 주세요.</li>
+            <li>처리 결과는 가입한 이메일({user.email})로 알려 드립니다.</li>
+            <li>자세한 내용은 <Link to="/privacy" target="_blank" rel="noreferrer">개인정보처리방침</Link>을 확인하세요.</li>
+          </ul>
+          <label className="field">
+            <span className="field-label">탈퇴 사유 (선택)</span>
+            <textarea className="input" rows={3} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="서비스 개선에 참고합니다." />
+          </label>
+          <label className="auth-check">
+            <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} /> 위 내용을 확인했고 탈퇴를 요청합니다.
+          </label>
+          {state.error && <NoticeBox tone="danger" icon="!">{state.error} 계속 안 되면 가입한 이메일 계정에서 <a href={WITHDRAW_MAILTO}>{CONTACT_EMAIL}</a>으로 요청해 주세요.</NoticeBox>}
+          <div className="withdraw-actions">
+            <button type="button" className="btn btn-sm" onClick={() => { setOpen(false); setAgree(false); setState({ busy: false, error: "", done: false }); }} disabled={state.busy}>취소</button>
+            <button type="button" className="btn btn-sm btn-danger" onClick={send} disabled={state.busy || !agree}>
+              {state.busy ? "보내는 중…" : "탈퇴 요청 보내기"}
+            </button>
+          </div>
+        </>
+      )}
     </section>
   );
 }

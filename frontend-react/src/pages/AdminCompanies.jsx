@@ -104,7 +104,7 @@ export default function AdminCompanies({ mode = "view" }) {
     );
 
   return (
-    <div className="company-form">
+    <div className="company-form admin-company-list">
       <div>
         <h1 className="page-title">{mode === "edit" ? "업체정보 수정 (관리자)" : "전체 업체 조회 (관리자)"}</h1>
         <p className="page-sub">
