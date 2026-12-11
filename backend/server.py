@@ -51,14 +51,15 @@ class DemoHandler(SimpleHTTPRequestHandler):
         ".js": "text/javascript; charset=utf-8",
     }
 
-    def send_json(self, status, payload, cookie=None, keep=True):
+    def send_json(self, status, payload, cookie=None, keep=True, cookie_name=None, cookie_path="/"):
         response = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         if cookie is not None:  # 빈 문자열이면 쿠키 삭제 (로그아웃)
             secure = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""  # nginx 뒤 https 배포
             # 로그인 유지(keep) 안 했으면 Max-Age 없음 → 브라우저를 닫으면 지워진다
             age = f"; Max-Age={auth.SESSION_SECONDS}" if cookie and keep else "" if cookie else "; Max-Age=0"
-            self.send_header("Set-Cookie", f"{auth.COOKIE}={cookie}; Path=/; HttpOnly; SameSite=Lax{age}{secure}")
+            self.send_header("Set-Cookie", f"{cookie_name or auth.COOKIE}={cookie}; Path={cookie_path}; HttpOnly; "
+                                           f"SameSite=Lax{age}{secure}")
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(response)))
         self.send_header("Cache-Control", "no-store")
@@ -132,9 +133,31 @@ window.close();</script>""")
         length = int(self.headers.get("Content-Length") or 0)
         return json.loads(self.rfile.read(length) or b"{}") if length else {}
 
-    def session_user(self, db):
+    def session_user(self, db, admin_page=False):
+        """admin_page(회원관리 화면·API)면 그 화면 전용 관리자 쿠키를 먼저 보고, 없거나 풀렸으면 본사이트 쿠키"""
         cookie = SimpleCookie(self.headers.get("Cookie") or "")
+        if admin_page and admin_members.COOKIE in cookie:
+            user = auth.user_from_token(db, cookie[admin_members.COOKIE].value)
+            if user and user["is_admin"]:
+                return {**user, "admin_cookie": True}  # 화면이 로그아웃 버튼을 보여 줄지 정한다
         return auth.user_from_token(db, cookie[auth.COOKIE].value) if auth.COOKIE in cookie else None
+
+    def handle_admin_login(self, action, db, body):
+        """POST /api/admin/members/login · logout — 회원관리 화면 전용 쿠키만 주고 지운다 (본사이트 로그인은 그대로).
+        로그인은 본사이트와 같은 검사(7번 틀리면 잠김)를 거치고, 관리자 계정만 받는다. 로그인 유지 없음 (12시간)"""
+        cookie = {"cookie_name": admin_members.COOKIE, "cookie_path": admin_members.COOKIE_PATH}
+        if action == "logout":
+            self.send_json(200, {"user": None}, cookie="", **cookie)
+            return
+        try:
+            user, token = auth.login(db, {"email": body.get("email"), "password": body.get("password")})
+        except auth.AuthError as exc:
+            self.send_json(401, {"error": str(exc)})
+            return
+        if not user["is_admin"]:
+            self.send_json(403, {"error": "관리자 계정이 아닙니다."})
+            return
+        self.send_json(200, {"user": user}, cookie=token, keep=False, **cookie)
 
     def route(self, method, parts, query, user):
         """→ (함수, 로그인 필요 여부) 또는 None. 함수(db, body) → 결과(None 이면 404). GET 은 읽기 전용 DB"""
@@ -317,8 +340,10 @@ window.close();</script>""")
             return
         is_auth = method == "POST" and len(parts) == 3 and parts[:2] == ["api", "auth"] and \
             parts[2] in ("signup", "login", "logout")
+        admin_login = method == "POST" and len(parts) == 4 and parts[:3] == ["api", "admin", "members"] and \
+            parts[3] in ("login", "logout")
         try:
-            db = companies_api.connect() if is_auth or method != "GET" else notices_api.connect()
+            db = companies_api.connect() if is_auth or admin_login or method != "GET" else notices_api.connect()
         except notices_api.DatabaseMissing as exc:
             self.send_json(503, {"error": str(exc)})
             return
@@ -326,7 +351,10 @@ window.close();</script>""")
             if is_auth:
                 self.handle_auth(parts[2], db, body)
                 return
-            user = self.session_user(db)
+            if admin_login:
+                self.handle_admin_login(parts[3], db, body)
+                return
+            user = self.session_user(db, admin_page=parts[:3] == ["api", "admin", "members"])
             found = self.route(method, parts, parse_qs(url.query), user)
             if found is None:
                 self.send_json(404, {"error": "없는 경로입니다."})

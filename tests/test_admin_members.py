@@ -3,13 +3,19 @@
     python -m unittest tests.test_admin_members -v
 """
 import gzip
+import json
 import shutil
 import tempfile
+import threading
 import unittest
+import urllib.error
+import urllib.request
+from functools import partial
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-from backend import admin_members, auth, companies_api
+from backend import admin_members, auth, companies_api, notices_api, server
 from backend.db.init_db import DEFAULT_DB_PATH, init_db
 from tests.test_companies import VALID
 
@@ -52,10 +58,19 @@ class AdminMembersTest(unittest.TestCase):
 
     def test_page_shows_login_notice(self):
         self.assertIn('id="login"', admin_members.render_page(None))  # 그 자리에서 로그인
-        page = admin_members.render_page(self.owner)
-        self.assertIn("관리자 계정이 아니에요", page)
+        page = admin_members.render_page(self.owner)  # 본사이트에 일반 계정: 이 화면에만 관리자 로그인
+        self.assertIn('id="login"', page)
+        self.assertIn("owner@bidmate.test 계정 그대로", page)
+        self.assertIn("/api/admin/members/login", page)
+        self.assertNotIn("/api/auth/login", page)  # 본사이트 로그인을 바꾸지 않는다
         self.assertNotIn('id="tabs"', page)  # 회원 화면은 안 보임
-        self.assertIn('id="tabs"', admin_members.render_page(self.admin))
+        site = admin_members.render_page(self.admin)  # 본사이트 관리자 로그인으로 들어옴: 로그아웃 버튼 대신 안내
+        self.assertIn('id="tabs"', site)
+        self.assertNotIn(admin_members.LOGOUT_BUTTON, site)
+        self.assertIn('id="site-login"', site)
+        own = admin_members.render_page({**self.admin, "admin_cookie": True})  # 이 화면에서 로그인
+        self.assertIn(admin_members.LOGOUT_BUTTON, own)
+        self.assertNotIn('id="site-login"', own)
 
     def test_admin_only(self):
         for call in (lambda: admin_members.list_members(self.db, self.owner),
@@ -180,3 +195,85 @@ class AdminMembersTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(DEFAULT_DB_PATH.exists(), "수집 DB 없음")
+class AdminLoginApiTest(unittest.TestCase):
+    """회원관리 화면 전용 로그인: 본사이트에 일반 계정으로 로그인한 채로 이 화면에만 관리자로 로그인"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        path = Path(cls.tmp) / "t.sqlite3"
+        shutil.copy(DEFAULT_DB_PATH, path)
+        init_db(path).close()
+        cls.patches = [mock.patch.object(notices_api, "DEFAULT_DB_PATH", path),
+                       mock.patch.object(companies_api, "DEFAULT_DB_PATH", path),
+                       mock.patch.dict("os.environ", {"ADMIN_EMAIL": ADMIN})]
+        for p in cls.patches:
+            p.start()
+        db = companies_api.connect(path)
+        auth.signup(db, {"email": ADMIN, "password": "password-0"})
+        _, token = auth.signup(db, {"email": "user@bidmate.test", "password": "password-1"})
+        db.close()
+        cls.site = f"{auth.COOKIE}={token}"  # 본사이트: 일반 계정
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), partial(server.DemoHandler, directory=cls.tmp))
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.base = f"http://127.0.0.1:{cls.server.server_port}/api/admin/members"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+        for p in cls.patches:
+            p.stop()
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def call(self, path, cookie, data=None):
+        req = urllib.request.Request(self.base + path, method="POST" if data is not None else "GET",
+                                     data=None if data is None else json.dumps(data).encode(),
+                                     headers={"Content-Type": "application/json", "Cookie": cookie})
+        try:
+            with urllib.request.urlopen(req) as res:
+                return res.status, res.read().decode(), res.headers.get_all("Set-Cookie") or []
+        except urllib.error.HTTPError as exc:
+            return exc.code, exc.read().decode(), exc.headers.get_all("Set-Cookie") or []
+
+    def test_admin_login_keeps_site_login(self):
+        status, _, _ = self.call("", self.site)
+        self.assertEqual(status, 403)  # 본사이트 일반 계정으로는 회원 목록 못 봄
+        status, body, cookies = self.call("/login", self.site, {"email": ADMIN, "password": "password-0"})
+        self.assertEqual(status, 200)
+        self.assertEqual(len(cookies), 1)  # 이 화면 쿠키만, 본사이트 쿠키(bidmate_session)는 안 건드림
+        self.assertTrue(cookies[0].startswith(admin_members.COOKIE + "="))
+        self.assertIn("Path=/api/admin/members;", cookies[0])
+        self.assertNotIn("Max-Age", cookies[0])  # 로그인 유지 없음
+        both = self.site + "; " + cookies[0].split(";")[0]
+        status, body, _ = self.call("", both)  # 두 쿠키를 같이 보내면 회원관리는 관리자로
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["me"], ADMIN)
+        page = self.call("/page", both)[1]
+        self.assertIn('id="tabs"', page)
+        self.assertIn(admin_members.LOGOUT_BUTTON, page)  # 이 화면 로그인이라 로그아웃 버튼이 보인다
+        status, _, cookies = self.call("/logout", both, {})  # 이 화면만 로그아웃
+        self.assertEqual(status, 200)
+        self.assertTrue(cookies[0].startswith(admin_members.COOKIE + "=;") and "Max-Age=0" in cookies[0])
+        req = urllib.request.Request(self.base.replace("/admin/members", "/auth/me"), headers={"Cookie": self.site})
+        with urllib.request.urlopen(req) as res:
+            self.assertEqual(json.loads(res.read())["user"]["email"], "user@bidmate.test")  # 본사이트 로그인 그대로
+
+    def test_regular_account_cannot_use_admin_login(self):
+        status, body, cookies = self.call("/login", self.site, {"email": "user@bidmate.test", "password": "password-1"})
+        self.assertEqual((status, cookies), (403, []))
+        self.assertIn("관리자 계정이 아닙니다", body)
+        status, _, cookies = self.call("/login", "", {"email": ADMIN, "password": "wrong-password"})
+        self.assertEqual((status, cookies), (401, []))
+
+    def test_site_admin_cookie_still_works(self):  # 본사이트에 관리자로 로그인돼 있으면 따로 로그인 안 해도 열림
+        status, _, cookies = self.call("/login", "", {"email": ADMIN, "password": "password-0"})
+        admin_token = cookies[0].split(";")[0].split("=", 1)[1]
+        site_admin = f"{auth.COOKIE}={admin_token}"
+        self.assertEqual(self.call("", site_admin)[0], 200)
+        page = self.call("/page", site_admin)[1]  # 여기서 로그아웃해도 본사이트 쿠키로 다시 열리므로 버튼을 숨긴다
+        self.assertNotIn(admin_members.LOGOUT_BUTTON, page)
+        self.assertIn("로그아웃은 본사이트에서", page)

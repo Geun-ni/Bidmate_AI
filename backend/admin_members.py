@@ -2,11 +2,15 @@
 
     GET    /api/admin/members              회원·업체 목록 + 요약 + 기간별 추이 (?from=&to=, 기본 최근 7일, from=all 은 전체)
     GET    /api/admin/members/page         위 내용을 화면으로 (수정·삭제 버튼, 의존 파일 없음)
+    POST   /api/admin/members/login        {"email", "password"} 이 화면에만 관리자 로그인 (본사이트 로그인은 그대로)
+    POST   /api/admin/members/logout       이 화면 로그인만 풀기
     PUT    /api/admin/members/<id>         {"email"} 이메일(로그인 아이디) 바꾸기
     POST   /api/admin/members/<id>/unlock  로그인 7번 실패로 잠긴 계정 풀기
     DELETE /api/admin/members/<id>         회원 삭제
     POST   /api/admin/members/<id>/owner   {"company_id"} 이 회원을 그 업체 소유자로 (원래 소유자는 구성원이 된다)
 
+- 로그인: 이 화면 전용 쿠키(COOKIE, 경로 COOKIE_PATH 아래에만 감)가 있으면 그 계정, 없으면 본사이트 쿠키.
+  본사이트에 일반 계정으로 로그인한 채로 이 화면에서 관리자로 로그인해도 본사이트 로그인은 안 바뀐다.
 - 관리자 계정(.env ADMIN_EMAIL)은 삭제·이메일 수정 불가. 다른 회원을 관리자 이메일로 바꾸는 것도 막는다.
 - 업체 소유자는 그 업체에 승인된 구성원이 남아 있으면 삭제 불가. 혼자인 업체는 업체도 같이 지운다.
 - 회원에 딸린 업체 소속·알림·관심공고 등은 DB 외래키(ON DELETE CASCADE / SET NULL)로 정리된다.
@@ -35,6 +39,10 @@ LOG_LINE = re.compile(r'^\S+ \S+ \S+ \[(\d{2}/\w{3}/\d{4}:\d{2}:\d{2}:\d{2})[^\]
                       r'\d+ \S+ "[^"]*" "([^"]*)" "([^"]*)" "([^"]*)"')
 SESSION_GAP = timedelta(minutes=30)  # 이만큼 쉬었다 오면 새 방문
 BOT = re.compile(r"bot|crawl|spider|slurp|preview|monitor|curl|python|wget|headless", re.I)
+
+
+COOKIE = "bidmate_admin_session"   # 이 화면 전용 로그인 쿠키
+COOKIE_PATH = "/api/admin/members"  # 본사이트에는 안 보낸다
 
 
 class MemberError(ValueError):
@@ -247,22 +255,23 @@ def delete(db, user, user_id):
     return {"deleted": target["email"], "deleted_companies": [c["company_name"] for c in owned]}
 
 
-SITE = "https://bidmate.kro.kr"
-
-
 def render_page(user):
     """GET /api/admin/members/page — 데이터는 화면이 위 API 로 불러온다.
-    로그인 안 했으면 이 화면에서 바로 로그인 (본사이트와 같은 /api/auth/login), 관리자가 아니면 안내"""
-    if not user:
-        return _gate("관리자 로그인", "회원관리 화면은 관리자만 볼 수 있어요. 관리자 계정으로 로그인해 주세요.", LOGIN_FORM)
-    if not user.get("is_admin"):
-        return _gate("관리자 계정이 아니에요",
-                     f"지금 {html.escape(user['email'])} 계정으로 로그인돼 있어요. 관리자 계정으로 다시 로그인해 주세요.",
-                     '<button class="btn btn-primary" id="out">로그아웃하고 다시 로그인</button>'
-                     f'<a class="btn" href="{SITE}/">본사이트로 가기</a>'
-                     '<script>document.getElementById("out").onclick = async () => {'
-                     'await fetch("/api/auth/logout", {method: "POST"}); location.reload(); };</script>')
-    return PAGE
+    관리자로 로그인 안 돼 있으면 이 화면 전용 로그인 (본사이트에 일반 계정으로 로그인돼 있어도 그대로 둔다)"""
+    if user and user.get("is_admin"):
+        if user.get("admin_cookie"):  # 이 화면에서 로그인: 로그아웃 버튼으로 이 화면 로그인만 푼다
+            return PAGE
+        # 본사이트 관리자 로그인으로 들어옴: 여기서 로그아웃해도 본사이트 쿠키로 다시 열리므로 버튼 대신 안내
+        return PAGE.replace(LOGOUT_BUTTON, SITE_LOGIN_NOTE)
+    message = "회원관리 화면은 관리자만 볼 수 있어요. 관리자 계정으로 로그인해 주세요."
+    if user:
+        message = (f"본사이트는 지금 {html.escape(user['email'])} 계정 그대로 두고, "
+                   "이 화면에만 관리자 계정으로 로그인해요.")
+    return _gate("관리자 로그인", message, LOGIN_FORM)
+
+
+LOGOUT_BUTTON = '<button class="btn btn-sm" onclick="adminLogout()">로그아웃</button>'
+SITE_LOGIN_NOTE = '<span class="stamp" id="site-login">본사이트 관리자 로그인으로 접속 중 · 로그아웃은 본사이트에서</span>'
 
 
 LOGIN_FORM = """<form id="login" class="gate-form">
@@ -276,9 +285,9 @@ document.getElementById("login").onsubmit = async e => {
   const f = e.target, btn = f.querySelector("button"), err = document.getElementById("err");
   btn.disabled = true; err.textContent = "";
   try {
-    const r = await fetch("/api/auth/login", {method: "POST", headers: {"Content-Type": "application/json"},
+    const r = await fetch("/api/admin/members/login", {method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({email: f.email.value, password: f.password.value})});
-    if (r.ok) return location.reload();  // 관리자면 회원관리 화면, 아니면 안내
+    if (r.ok) return location.reload();  // 이 화면 전용 쿠키가 생겨 회원관리 화면이 열린다
     err.textContent = (await r.json().catch(() => ({}))).error || "로그인하지 못했어요.";
   } catch { err.textContent = "서버에 연결하지 못했어요."; }
   btn.disabled = false;
@@ -395,7 +404,7 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}
 }
 </style></head><body>
 <header class="topbar"><div class="wrap topbar-inner"><a class="brand" href="https://bidmate.kro.kr/"><svg class="logo" viewBox="0 0 100 100" aria-hidden="true"><defs><clipPath id="t"><rect x="5" y="5" width="90" height="90" rx="19"/></clipPath></defs><g clip-path="url(#t)"><rect width="100" height="100" fill="#101010"/><g transform="rotate(-35 50 50)"><rect x="23" y="24" width="54" height="27" rx="4" fill="#fff"/><rect x="44" y="48" width="12" height="33" rx="2" fill="#fff"/></g><path d="M93 -5 L26 53 L50 53 L5 105 L77 42 L55 42 Z" fill="#FF6B16" stroke="#101010" stroke-width="3"/></g></svg>입찰메이트</a><span class="tag-admin" id="me">관리자</span>
-<div class="tools"><span class="stamp" id="loaded"></span><button class="btn btn-sm" onclick="load()">새로고침</button></div></div></header>
+<div class="tools"><span class="stamp" id="loaded"></span><button class="btn btn-sm" onclick="load()">새로고침</button><button class="btn btn-sm" onclick="adminLogout()">로그아웃</button></div></div></header>
 <main class="wrap page">
 <h1 class="page-title">회원관리</h1>
 <nav class="tabs" id="tabs" role="tablist"><button role="tab" data-t="dashboard">대시보드</button><button role="tab" data-t="members">회원</button><button role="tab" data-t="companies">업체</button></nav>
@@ -405,9 +414,9 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}
 <div class="range"><label for="from">조회기간</label><input class="input" type="date" id="from"><span class="dim">~</span><input class="input" type="date" id="to">
 <button class="btn btn-primary btn-sm" onclick="load()">조회</button></div></div>
 <p class="totals" id="totals"></p>
-<div class="chart-top"><span class="hint" id="chartnote"></span><div class="seg" id="metric"><button data-m="visitors" aria-pressed="true">방문자</button><button data-m="visits">방문 횟수</button><button data-m="signups">가입자</button><button data-m="companies">업체 등록</button></div></div>
+<div class="chart-top"><span class="hint" id="chartnote"></span><div class="seg" id="metric"><button data-m="visitors" aria-pressed="true">방문자</button><button data-m="visits">방문 횟수</button><button data-m="signups">가입</button><button data-m="companies">업체 등록</button></div></div>
 <div class="chart" id="chart"></div><div class="axis" id="axis"></div>
-<div class="table-wrap"><table><thead><tr><th>날짜</th><th class="num">방문자</th><th class="num">방문 횟수</th><th class="num">재방문자</th><th class="num">재방문율</th><th class="num">가입자</th><th class="num">업체 등록</th></tr></thead><tbody id="trend"></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>날짜</th><th class="num">방문자</th><th class="num">방문 횟수</th><th class="num">재방문자</th><th class="num">재방문율</th><th class="num">가입</th><th class="num">업체 등록</th></tr></thead><tbody id="trend"></tbody></table></div>
 <p class="hint" id="vnote"></p></section>
 </div>
 <section class="card tab" data-tab="members" id="members"><div class="card-head"><h2 class="card-title">회원</h2>
@@ -444,6 +453,11 @@ function ask(title, message, {input, ok = "확인", no = "취소", danger} = {})
   return new Promise(res => dlg.addEventListener("close", () => {
     const v = dlg.returnValue; res(!v ? null : input === undefined ? true : v.slice(3)); }, {once: true}));
 }
+async function adminLogout() {  // 이 화면 로그인만 푼다 (본사이트 로그인은 그대로)
+  await fetch("/api/admin/members/logout", {method: "POST", credentials: "same-origin"});
+  location.reload();
+}
+
 async function load() {
   try {
     data = await call("GET", "?" + new URLSearchParams({from: $("from").value, to: $("to").value}));
@@ -462,7 +476,7 @@ function render() {
   const u = (n, unit) => `${n}<small>${unit}</small>`;
   $("totals").innerHTML = `<span>${tr.length}일 합계</span><span>방문자<b>${on ? u(sum("visitors"), "명") : "–"}</b></span>` +
     `<span>방문 횟수<b>${on ? u(sum("visits"), "회") : "–"}</b></span><span>재방문율<b>${on ? rate(sum("returning"), sum("visitors")) : "–"}</b></span>` +
-    `<span>가입자<b>${u(sum("signups"), "건")}</b></span><span>업체 등록<b>${u(sum("companies"), "건")}</b></span>`;
+    `<span>가입<b>${u(sum("signups"), "건")}</b></span><span>업체 등록<b>${u(sum("companies"), "건")}</b></span>`;
   $("vnote").textContent = !data.visitors_available ? "방문자는 서버 접속 기록을 읽을 수 없어 비워 뒀어요."
     : !on ? "방문자는 방문자 쿠키를 적용한 날부터 집계돼요."
     : `방문자는 브라우저마다 붙는 익명 번호로 세요 (같은 와이파이여도 따로, 폰·PC는 2명, 봇 제외, 팀원 포함). ` +
