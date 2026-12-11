@@ -81,6 +81,21 @@ class LlmDraftsTest(unittest.TestCase):
         llm_drafts.run(self.db, self.drafters(lambda no: None, lambda no: None), now="2000-01-01", log=lambda s: None)
         self.assertNotIn(("documents", self.ok), self.calls)
 
+    def test_not_collected_is_skipped_without_record(self):  # 12-11: 상세 수집 전 공고가 '원문 없음' 실패로 남던 문제
+        with self.db:
+            self.db.execute("UPDATE bid_notice SET last_collected_at=NULL WHERE notice_no=?", (self.empty,))
+        before = self.db.execute("SELECT count(*) FROM llm_draft_run WHERE notice_no=?", (self.empty,)).fetchone()[0]
+        out = llm_drafts.run(self.db, self.drafters(lambda no: None, lambda no: None), now="2000-01-01", log=lambda s: None)
+        self.assertIn(self.empty, out["documents"]["not_collected"])
+        self.assertNotIn(self.empty, out["documents"]["skipped"])
+        after = self.db.execute("SELECT count(*) FROM llm_draft_run WHERE notice_no=?", (self.empty,)).fetchone()[0]
+        self.assertEqual(before, after)  # 실패 기록 없음 → 상세 수집 뒤 같은 날에도 대상
+        with self.db:
+            self.db.execute("UPDATE bid_notice SET last_collected_at='2000-01-01T00:00:00+09:00' WHERE notice_no=?",
+                            (self.empty,))
+        out = llm_drafts.run(self.db, self.drafters(lambda no: None, lambda no: None), now="2000-01-01", log=lambda s: None)
+        self.assertIn(self.empty, out["documents"]["skipped"])  # 수집했는데 원문이 없으면 지금처럼 '원문 없음'
+
     def test_none_and_failure_retry_next_day(self):
         def boom(no):
             raise ValueError("검증 실패")

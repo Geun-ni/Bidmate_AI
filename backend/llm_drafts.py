@@ -45,6 +45,12 @@ def readable(db, kind, notice_no):
     return NEEDS[kind] <= kinds
 
 
+def collected(db, notice_no):
+    """SRM 상세 수집을 한 공고인가 (last_collected_at). 안 했으면 원문이 없어도 실패가 아니라 아직 전이다"""
+    row = db.execute("SELECT last_collected_at FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone()
+    return bool(row and row[0])
+
+
 def keeps_list(db, kind, notice_no):
     if kind != "documents":
         return False
@@ -118,15 +124,18 @@ def _result_columns(result, key):
 
 
 def run(db, drafters=None, now=None, log=print, all_notices=False, notices=None):
-    """→ {kind: {"saved": [...], "skipped": [...], "failed": [(공고번호, 이유)], "waiting": n}}"""
+    """→ {kind: {"saved": [...], "skipped": [...], "failed": [(공고번호, 이유)], "waiting": n, "not_collected": [...]}}"""
     drafters = drafters or _drafters()
     now = now or datetime.now(admin_review.KST).strftime("%Y-%m-%d %H:%M:%S")  # 검토 목록과 같은 기준 시각
     out = {}
     for kind, (draft, key) in drafters.items():
-        res = out[kind] = {"saved": [], "skipped": [], "failed": [], "waiting": 0}
+        res = out[kind] = {"saved": [], "skipped": [], "failed": [], "waiting": 0, "not_collected": []}
         queued = []
         for r in targets(db, kind, now, all_notices, notices):
             no = r["notice_no"]
+            if not collected(db, no):  # 상세 수집 전: 기록 없이 넘기고 원문을 받은 뒤 대상이 된다
+                res["not_collected"].append(no)
+                continue
             if not readable(db, kind, no):
                 res["skipped"].append(no)
                 _new_run(db, kind, no, "FAILED", ai_status="source_unavailable", reason="읽은 원문 없음",
@@ -164,7 +173,7 @@ def run(db, drafters=None, now=None, log=print, all_notices=False, notices=None)
             _update_run(db, run_id, "DONE", **cols)  # 생성 완료 = 관리자 초안 준비됨
             res["saved"].append(no)
         log(f"{kind}: 임시 저장 {len(res['saved'])}건 {res['saved']}, 다음에 {res['waiting']}건, "
-            f"본문 없음 {len(res['skipped'])}건, 실패 {len(res['failed'])}건")
+            f"본문 없음 {len(res['skipped'])}건, 상세 수집 전 {len(res['not_collected'])}건, 실패 {len(res['failed'])}건")
         for no, why in res["failed"]:
             log(f"  {no}: {why}")
     return out
