@@ -23,8 +23,8 @@ jobs:
       - name: Install font and Pillow
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q python3-pil
-          curl -fsSL -o Pretendard-ExtraBold.otf \
-            https://raw.githubusercontent.com/orioncactus/pretendard/v1.3.9/packages/pretendard/dist/public/static/Pretendard-ExtraBold.otf
+          curl -fsSL -o Pretendard-Black.otf \
+            https://raw.githubusercontent.com/orioncactus/pretendard/v1.3.9/packages/pretendard/dist/public/static/Pretendard-Black.otf
       - name: Make post request
         id: post
         run: python3 .github/scripts/instagram_collect_post.py
