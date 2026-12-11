@@ -93,6 +93,18 @@ class EmailCodeTest(unittest.TestCase):
         self.assertIn(code, signup_html)
 
     # 공통 제한
+    def test_check_api_then_signup(self):  # #89 확인 버튼: 미리 확인해도 번호가 남아 가입 때 다시 통과
+        code = self.code("new@b.com", "signup")
+        body = {"email": "new@b.com", "purpose": "signup"}
+        with self.assertRaisesRegex(InputError, "남은 횟수 4번"):
+            email_code.check_code(self.db, {**body, "code": self.wrong(code)})
+        self.assertEqual(email_code.check_code(self.db, {**body, "code": code}), {"ok": True})
+        email_code.check(self.db, "new@b.com", "SIGNUP", code)
+        with self.assertRaisesRegex(InputError, "남은 횟수 3번"):            # 틀린 횟수는 가입 확인과 같이 센다
+            email_code.check(self.db, "new@b.com", "SIGNUP", self.wrong(code))
+        with self.assertRaises(InputError):
+            email_code.check_code(self.db, {**body, "purpose": "x", "code": code})
+
     def test_wrong_code_limited(self):
         code = self.code("new@b.com", "signup")
         for left in (4, 3, 2, 1):

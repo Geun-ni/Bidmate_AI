@@ -154,6 +154,8 @@ window.close();</script>""")
                 return (lambda db, b: qna.answer(db, b, user)), True
             case ("POST", ["api", "auth", "email-code"]):             # 인증번호 메일 {email, purpose: signup|reset}
                 return (lambda db, b: email_code.request_code(db, b)), False
+            case ("POST", ["api", "auth", "email-code", "check"]):    # 인증번호만 확인 {email, purpose, code} → {ok}
+                return (lambda db, b: email_code.check_code(db, b)), False
             case ("POST", ["api", "auth", "password", "reset"]):      # 비밀번호 찾기 {email, code, password}
                 return (lambda db, b: email_code.reset_password(db, b)), False
             case ("POST", ["api", "feedback"]):                       # 베타 의견 저장 (로그인 없이도 가능)
