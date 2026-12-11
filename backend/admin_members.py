@@ -170,6 +170,13 @@ def list_members(db, user, start="", end="", today=None):
                (SELECT count(*) FROM company_user o WHERE o.company_id = c.company_id
                  AND o.membership_status = 'PENDING') AS pending
         FROM company c ORDER BY c.created_at DESC""")]
+    people = defaultdict(list)  # 업체 탭 소유자 드롭다운: 승인된 구성원 중에서 고른다
+    for r in db.execute("""SELECT o.company_id, o.user_id, u.email, o.role FROM company_user o
+                           JOIN app_user u ON u.user_id = o.user_id WHERE o.membership_status = 'ACTIVE'
+                           ORDER BY o.role = 'OWNER' DESC, u.email"""):
+        people[r["company_id"]].append({"user_id": r["user_id"], "email": r["email"], "role": r["role"]})
+    for c in company_list:
+        c["people"] = people[c["company_id"]]
     return {"me": user["email"], "today": today, "from": days[0], "to": days[-1], "members": members, "company_list": company_list, "trend": trend,
             "visitors_available": stats is not None, "visitors_since": since,
             "summary": {"members": len(members), "companies": len(company_list),
@@ -337,6 +344,7 @@ PAGE = """<!doctype html><html lang="ko"><head><meta charset="utf-8">
 .btn-primary{background:var(--ink);border-color:var(--ink);color:var(--ink-text)}.btn-primary:hover{background:var(--ink);opacity:.88}
 .btn-danger{color:var(--danger)}.btn-danger.solid{background:var(--danger);border-color:var(--danger);color:#fff}
 .btn-sm{height:32px;padding:0 12px;font-size:.8rem}.btn:disabled{opacity:.4;cursor:not-allowed;transform:none;background:var(--surface)}
+.btn-primary:disabled{background:var(--ink)}
 .input{height:40px;padding:0 12px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);background:var(--surface);font:inherit;font-size:.9rem;color:var(--text)}
 .input:focus{outline:none;border-color:var(--text);box-shadow:var(--focus)}
 .range{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.range label{font-size:.82rem;font-weight:700;color:var(--text-2);margin-right:2px}
@@ -364,8 +372,11 @@ td{padding:10px 12px;border-bottom:1px solid var(--border);vertical-align:middle
 .weekend{color:var(--text-3)}
 .badge{display:inline-flex;align-items:center;height:22px;padding:0 9px;border-radius:var(--pill);font-size:.74rem;font-weight:700;white-space:nowrap;margin-right:4px}
 .b-ok{color:var(--ok);background:var(--ok-soft)}.b-warn{color:var(--warn);background:var(--warn-soft)}.b-danger{color:var(--danger);background:var(--danger-soft)}
-.b-muted{color:var(--text-2);background:var(--soft)}.b-accent{color:var(--accent);background:var(--accent-soft)}
-.co{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:2px 0}.acts{display:flex;gap:6px;justify-content:flex-end}
+.b-muted{color:var(--text-2);background:var(--soft)}
+[data-tab=dashboard] :is(th,td){text-align:center}@media (min-width:721px){#members :is(th,td),#companies :is(th,td){text-align:center}#members :is(.co,.st,.acts){justify-content:center}}.t-admin{font-weight:700}.t-lock{color:var(--danger);font-weight:700}.t-member{color:var(--text-2)}.t-wait{color:var(--warn);font-weight:600}
+.co,.st{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-height:34px}
+.pick{height:32px;padding:0 8px;border:1px solid var(--border-strong);border-radius:var(--pill);background:var(--surface);font:inherit;font-size:.8rem;font-weight:650;color:var(--text);cursor:pointer}
+.pick:disabled{color:var(--text);opacity:1;background:var(--surface-2);cursor:not-allowed}.pick.changed{border-color:var(--ink);box-shadow:var(--focus)}.acts{display:flex;gap:6px;justify-content:flex-end}
 .search{width:280px}
 .tabs{display:flex;gap:2px;padding:4px;border-radius:var(--pill);background:var(--soft);width:max-content;max-width:100%}
 .tabs button{height:38px;padding:0 20px;border:0;border-radius:var(--pill);background:transparent;font:inherit;font-size:.92rem;font-weight:650;color:var(--text-2);cursor:pointer;white-space:nowrap;transition:background .25s var(--ease),color .2s}
@@ -421,10 +432,10 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}
 </div>
 <section class="card tab" data-tab="members" id="members"><div class="card-head"><h2 class="card-title">회원</h2>
 <div class="range"><input class="input search" type="search" id="q" placeholder="이메일·이름·업체 검색">
-<div class="seg" id="filters"><button data-f="all" aria-pressed="true">전체</button><button data-f="locked">잠긴 계정</button><button data-f="nocomp">업체 없음</button><button data-f="admin">관리자</button></div></div></div>
+<div class="seg" id="filters"><button data-f="all" aria-pressed="true">전체</button><button data-f="locked">잠긴 계정</button><button data-f="nocomp">업체 없음</button><button data-f="admin">관리자</button></div><button class="btn btn-sm" id="edit-members" onclick="toggleEdit('members')">수정</button><button class="btn btn-sm btn-primary" id="save-members" onclick="saveOwners('members')" disabled>저장</button></div></div>
 <div class="table-wrap"><table><thead><tr><th>가입일</th><th>이메일</th><th>이름</th><th>업체</th><th>상태</th><th></th></tr></thead><tbody id="rows"></tbody></table></div><div class="pager" id="pg-members"></div></section>
 <section class="card tab" data-tab="companies" id="companies"><div class="card-head"><h2 class="card-title">업체</h2>
-<div class="range"><input class="input search" type="search" id="cq" placeholder="업체명·사업자번호·소유자 검색"></div></div>
+<div class="range"><input class="input search" type="search" id="cq" placeholder="업체명·사업자번호·소유자 검색"><button class="btn btn-sm" id="edit-companies" onclick="toggleEdit('companies')">수정</button><button class="btn btn-sm btn-primary" id="save-companies" onclick="saveOwners('companies')" disabled>저장</button></div></div>
 <div class="table-wrap"><table><thead><tr><th>등록일</th><th>업체명</th><th>사업자번호</th><th>대표자</th><th>소유자</th><th class="num">구성원</th></tr></thead><tbody id="crows"></tbody></table></div><div class="pager" id="pg-companies"></div></section>
 </main>
 <dialog id="dlg"><h3 id="dt"></h3><p id="dm"></p><input class="input" id="di" type="email" autocomplete="off"><div class="row"><button class="btn" id="dno" onclick="dlg.close('')">취소</button><button class="btn btn-primary" id="dok">확인</button></div></dialog>
@@ -461,12 +472,63 @@ async function adminLogout() {  // 이 화면 로그인만 푼다 (본사이트 
 async function load() {
   try {
     data = await call("GET", "?" + new URLSearchParams({from: $("from").value, to: $("to").value}));
+    pending.members = {}; pending.companies = {}; editing.members = editing.companies = false;  // 새로 불러오면 저장 안 한 변경은 버린다
+    saveButtons();
     $("me").textContent = `관리자 (${data.me})`;
     $("from").value = data.from; $("to").value = data.to; $("to").max = $("from").max = data.today; render();
     $("loaded").textContent = new Date().toLocaleTimeString("ko-KR", {hour: "2-digit", minute: "2-digit"}) + " 기준";
   } catch (e) { toast("불러오기 실패: " + e.message, true); }
 }
 const STATUS = {PENDING: "승인 대기", REJECTED: "거절됨"};
+// 드롭다운으로 바꾼 것은 저장을 눌러야 서버에 반영된다. 회원 탭: "회원|업체" → OWNER, 업체 탭: 업체 → 새 소유자 회원
+const pending = {members: {}, companies: {}}, editing = {members: false, companies: false};  // 수정을 눌러야 드롭다운
+const ROLE_TEXT = {OWNER: "<span>소유자</span>", MEMBER: '<span class="t-member">구성원</span>'};
+function toggleEdit(tab) {  // 수정 ↔ 취소. 취소하면 저장 안 한 변경은 버린다
+  editing[tab] = !editing[tab]; if (!editing[tab]) pending[tab] = {};
+  tab === "members" ? renderMembers() : renderCompanies(); saveButtons();
+}
+function roleSelect(m, c) {  // 소유자는 못 내린다 (업체에 소유자가 없어짐) → 다른 구성원을 소유자로 고르면 자동으로 구성원
+  if (!editing.members) return ROLE_TEXT[c.role];
+  const key = m.user_id + "|" + c.company_id, v = pending.members[key] || c.role;
+  return `<select class="pick${pending.members[key] ? " changed" : ""}" aria-label="${esc(c.company_name)} 역할" ` +
+    `onchange="pick('members','${key}',this,'${c.role}')" ${c.role === "OWNER" ? "disabled title='다른 구성원을 소유자로 고르면 구성원이 돼요'" : ""}>` +
+    `<option value="OWNER" ${v === "OWNER" ? "selected" : ""}>소유자</option><option value="MEMBER" ${v === "MEMBER" ? "selected" : ""}>구성원</option></select>`;
+}
+function ownerSelect(c) {
+  const cur = (c.people.find(p => p.role === "OWNER") || {}).user_id || "", v = pending.companies[c.company_id] || cur;
+  if (!c.people.length) return '<span class="dim">없음</span>';
+  if (!editing.companies) return esc(c.owner_email) || '<span class="dim">없음</span>';
+  return `<select class="pick${pending.companies[c.company_id] ? " changed" : ""}" aria-label="${esc(c.company_name)} 소유자" ` +
+    `onchange="pick('companies','${c.company_id}',this,'${cur}')">` + (cur ? "" : '<option value="" selected disabled>없음</option>') +
+    c.people.map(p => `<option value="${p.user_id}" ${p.user_id === v ? "selected" : ""}>${esc(p.email)}</option>`).join("") + "</select>";
+}
+function pick(tab, key, el, original) {
+  if (el.value === original) delete pending[tab][key]; else pending[tab][key] = el.value;
+  el.classList.toggle("changed", el.value !== original); saveButtons();
+}
+function saveButtons() {
+  for (const tab of ["members", "companies"]) {
+    const n = Object.keys(pending[tab]).length;
+    $("save-" + tab).disabled = !n; $("save-" + tab).textContent = n ? `저장 (${n})` : "저장";
+    $("edit-" + tab).textContent = editing[tab] ? "취소" : "수정";
+  }
+}
+async function saveOwners(tab) {
+  const name = cid => (data.company_list.find(c => c.company_id === cid) || {}).company_name || cid;
+  const email = uid => (byId(uid) || {}).email || uid;
+  const changes = Object.entries(pending[tab]).map(([k, v]) =>
+    tab === "members" ? {uid: k.split("|")[0], cid: k.split("|")[1]} : {uid: v, cid: k});
+  const twice = changes.map(x => x.cid).filter((cid, i, all) => all.indexOf(cid) !== i);
+  if (twice.length) return toast(`${name(twice[0])}: 소유자는 한 명만 고를 수 있어요.`, true);
+  const list = changes.map(x => `· ${name(x.cid)}: ${email(x.uid)} → 소유자`).join(`\n`);
+  if (!await ask("소유자 바꾸기", `${list}\n\n지금 소유자는 구성원이 돼요.`, {ok: "저장"})) return;
+  let done = 0;
+  try {
+    for (const x of changes) { await call("POST", "/" + x.uid + "/owner", {company_id: x.cid}); done++; }
+    toast(`소유자 ${done}건을 바꿨어요.`);
+  } catch (e) { toast(`${done}건 저장 후 실패: ${e.message}`, true); }
+  await load();
+}
 function render() {
   const s = data.summary;
   $("cards").innerHTML = [["전체 회원", s.members, "명"], ["업체", s.companies, "곳"], ["총 방문자", s.visitors, "명"]]
@@ -526,17 +588,18 @@ function renderMembers() {
     (!q || [m.email, m.display_name, ...m.companies.map(c => c.company_name)].some(x => (x || "").toLowerCase().includes(q))));
   const shown = paged(rows, "members", renderMembers);
   $("rows").innerHTML = shown.map(m => {
-    const comp = m.companies.map(c => `<div class="co">${esc(c.company_name)}` +
-      (STATUS[c.membership_status] ? `<span class="badge b-warn">${STATUS[c.membership_status]}</span>` : "") +
-      (c.role === "MEMBER" && c.membership_status === "ACTIVE" ? `<button class="btn btn-sm" onclick="makeOwner('${m.user_id}','${c.company_id}')">소유자로</button>` : "") +
-      `</div>`).join("") || '<span class="dim">없음</span>';
-    const state = (m.is_admin ? '<span class="badge b-accent">관리자</span>' : "") +
-      (m.locked_at ? `<span class="badge b-danger" title="${esc(dt(m.locked_at))}">잠김</span>` : "") || '<span class="dim">정상</span>';
+    const comp = m.companies.map(c => `<div class="co">${esc(c.company_name)}</div>`).join("") || '<span class="dim">–</span>';
+    const extra = (m.is_admin ? '<span class="t-admin">관리자</span>' : "") +
+      (m.locked_at ? `<span class="t-lock" title="${esc(dt(m.locked_at))}">잠김</span>` : "");
+    const roles = m.companies.map(c => c.membership_status === "ACTIVE" ? roleSelect(m, c)  // 업체 칸 줄과 같은 순서
+      : `<span class="t-wait">${STATUS[c.membership_status] || ""}</span>`);
+    const state = !extra && !roles.join("") ? '<span class="dim">–</span>'
+      : (roles.length ? roles : [""]).map((r, i) => `<div class="st">${i ? "" : extra}${r}</div>`).join("");
     return `<tr><td class="nowrap dim" data-l="가입일">${esc(dt(m.created_at))}</td><td class="nowrap email">${esc(m.email)}</td>` +
       `<td data-l="이름">${esc(m.display_name) || '<span class="dim">–</span>'}</td>` +
       `<td data-l="업체">${comp}</td><td class="nowrap" data-l="상태">${state}</td><td><div class="acts">` +
       (m.locked_at ? `<button class="btn btn-sm" onclick="unlockUser('${m.user_id}')">잠김 풀기</button>` : "") +
-      `<button class="btn btn-sm" onclick="editEmail('${m.user_id}')" ${m.is_admin ? "disabled title='관리자 이메일은 서버 설정(.env)으로 관리해요'" : ""}>이메일 수정</button>` +
+      `<button class="btn btn-sm" onclick="editEmail('${m.user_id}')" ${m.is_admin ? "disabled" : ""} title="${m.is_admin ? "관리자 이메일은 서버 설정(.env)으로 관리해요" : "이메일(로그인 아이디) 수정"}">수정</button>` +
       `<button class="btn btn-sm btn-danger" onclick="deleteUser('${m.user_id}')" ${m.delete_blocked ? "disabled" : ""} title="${esc(m.delete_blocked || "회원 삭제")}">삭제</button></div></td></tr>`;
   }).join("") || '<tr><td colspan=6 class="dim" style="text-align:center;padding:32px">해당하는 회원이 없어요.</td></tr>';
 }
@@ -549,7 +612,7 @@ function renderCompanies() {
   $("crows").innerHTML = shown.map(c => `<tr><td class="nowrap dim" data-l="등록일">${esc(dt(c.created_at))}</td>` +
     `<td class="cname">${esc(c.company_name)}</td><td class="nowrap" data-l="사업자번호">${esc(brn(c.business_registration_no)) || '<span class="dim">–</span>'}</td>` +
     `<td data-l="대표자">${esc(c.representative_name) || '<span class="dim">–</span>'}</td>` +
-    `<td class="nowrap" data-l="소유자">${esc(c.owner_email) || '<span class="dim">없음</span>'}</td>` +
+    `<td class="nowrap" data-l="소유자">${ownerSelect(c)}</td>` +
     `<td class="num" data-l="구성원">${c.members}명${c.pending ? ` <span class="badge b-warn">승인 대기 ${c.pending}</span>` : ""}</td></tr>`).join("")
     || '<tr><td colspan=6 class="dim" style="text-align:center;padding:32px">해당하는 업체가 없어요.</td></tr>';
 }
@@ -576,11 +639,6 @@ async function unlockUser(id) {
   const m = byId(id);
   if (await ask("잠김 풀기", `${m.email}\n로그인 7번 실패로 잠긴 계정을 풀어요.`, {ok: "풀기"}))
     act(() => call("POST", "/" + id + "/unlock"), `${m.email} 잠김을 풀었어요.`);
-}
-async function makeOwner(id, cid) {
-  const m = byId(id), c = m.companies.find(x => x.company_id === cid);
-  if (await ask("소유자 바꾸기", `${c.company_name}\n${m.email} 을(를) 소유자로 바꿔요. 지금 소유자는 구성원이 돼요.`, {ok: "바꾸기"}))
-    act(() => call("POST", "/" + id + "/owner", {company_id: cid}), `${c.company_name} 소유자를 ${m.email} 로 바꿨어요.`);
 }
 async function deleteUser(id) {
   const m = byId(id), who = m.display_name ? `${m.display_name}(${m.email})` : m.email;
