@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from ai.summary import summarize_notice
 from ai import qna
-from backend import (admin_review, auth, briefing, companies_api, email_code, favorites, feedback, llm_usage_store, notices_api, notifications, schedule,
+from backend import (admin_members, admin_review, auth, briefing, companies_api, email_code, favorites, feedback, llm_usage_store, notices_api, notifications, schedule,
                      scoring, uploaded_criteria)
 from backend.matching import match_notice
 
@@ -171,6 +171,18 @@ window.close();</script>""")
                 return (lambda db, b: feedback.set_status(db, user, fid, b)), True
             case ("GET", ["api", "admin", "companies"]):              # 전체 업체 목록 (관리자만, ?q=&limit=&offset=)
                 return (lambda db, b: companies_api.admin_companies(db, user, q("q"), q("limit") or 50, q("offset") or 0)), True
+            case ("GET", ["api", "admin", "members"]):                # 회원관리: 회원 목록·요약·기간별 추이 (관리자만, ?from=&to=)
+                return (lambda db, b: admin_members.list_members(db, user, q("from"), q("to"))), True
+            case ("GET", ["api", "admin", "members", "page"]):        # 회원관리 화면 (수정·삭제 버튼)
+                return (lambda db, b: admin_members.render_page(user)), True
+            case ("PUT", ["api", "admin", "members", uid]):           # 이메일 바꾸기 {"email"}
+                return (lambda db, b: admin_members.update_email(db, user, uid, b)), True
+            case ("POST", ["api", "admin", "members", uid, "unlock"]):  # 로그인 잠김 풀기
+                return (lambda db, b: admin_members.unlock(db, user, uid)), True
+            case ("POST", ["api", "admin", "members", uid, "owner"]):   # 업체 소유자로 지정 {"company_id"} (원래 소유자는 구성원)
+                return (lambda db, b: admin_members.make_owner(db, user, uid, b)), True
+            case ("DELETE", ["api", "admin", "members", uid]):        # 회원 삭제 (관리자·구성원 남은 업체 소유자는 불가)
+                return (lambda db, b: admin_members.delete(db, user, uid)), True
             case ("GET", ["api", "admin", "reviews"]):               # 검토 대상 공고 (관리자만, ?kind=documents|rules)
                 return (lambda db, b: admin_review.list_reviews(db, user, q("kind"))), True
             case ("GET", ["api", "admin", "reviews", kind, no]):     # 공고 1건: 첨부·초안·반영된 내용
@@ -346,7 +358,8 @@ window.close();</script>""")
             self.send_json(403, {"error": str(exc)})
         except companies_api.DuplicateCompany as exc:  # 이미 등록된 사업자번호 → 그 업체로 합류 안내
             self.send_json(409, {"error": str(exc), "company": exc.company})
-        except (companies_api.InputError, uploaded_criteria.UploadError, admin_review.ReviewError) as exc:
+        except (companies_api.InputError, uploaded_criteria.UploadError, admin_review.ReviewError,
+                admin_members.MemberError) as exc:
             self.send_json(400, {"error": str(exc)})
         except (TypeError, ValueError, IndexError, KeyError) as exc:  # 입력값 형식 오류
             self.send_json(400, {"error": f"입력값을 확인하세요: {exc}"})
