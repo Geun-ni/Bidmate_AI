@@ -468,6 +468,8 @@ def get_evaluation_draft(db, company_id, notice_no, user):
         {"CALCULATED": "CALCULATED", "IN_PROGRESS": "IN_PROGRESS"}.get((result or {}).get("status"), "ON_HOLD")
     draft.update(item_scores=[] if changed else items, total_score=None if changed else result["total"],
                  calculation_status=status, rules_changed=changed)
+    if changed:  # 화면이 예전 입력을 새 항목에 채워 자동 계산하지 않게 빈 입력을 준다 (예전 입력은 참고로 따로)
+        draft.update(inputs={}, previous_inputs=draft["inputs"])
     return draft
 
 

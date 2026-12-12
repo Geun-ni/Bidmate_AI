@@ -100,6 +100,7 @@ COLUMN_MIGRATIONS = [
     ("admin_review", "llm_run_id", "INTEGER REFERENCES llm_draft_run(id) ON DELETE SET NULL"),  # 2026-12-10 #140
     ("llm_draft_run", "source_sha", "TEXT"),  # 2026-12-11 #140 2차: 정정공고 확인
     ("admin_review", "reopened_at", "TEXT"),  # 2026-12-12 정정공고 재검토
+    ("admin_review", "reopen_seen_at", "TEXT"),  # 2026-12-12 정정 전에 열어 둔 화면의 저장 거부
     ("app_user", "withdrawn_at", "TEXT"),  # 2026-12-12 #173 회원 탈퇴
     ("beta_feedback", "author_withdrawn", "INTEGER NOT NULL DEFAULT 0"),  # 2026-12-12 #173
 ]

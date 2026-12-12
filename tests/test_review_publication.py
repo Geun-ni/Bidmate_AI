@@ -222,7 +222,10 @@ class ReviewPublicationTest(unittest.TestCase):
         user, rule = self.reopen_published_rules()
         with self.assertRaises(admin_review.ReviewError):
             admin_review.publish(self.db, user, "rules", "N1")
+        with self.assertRaises(admin_review.ReviewError):  # 정정 전에 열어 둔 화면에서 저장
+            admin_review.save_draft(self.db, user, "rules", "N1", {"items": [rule]})
         self.assert_hidden()
+        admin_review.get_review(self.db, user, "rules", "N1")  # 검토 화면을 새로 연다
         admin_review.save_draft(self.db, user, "rules", "N1", {"items": [{**rule, "item_name": "새 기준점수"}]})
         admin_review.publish(self.db, user, "rules", "N1")
         self.assertEqual(notices_api.get_evaluation(self.db, "N1")["summary"]["pass_score"], 90)
@@ -237,6 +240,7 @@ class ReviewPublicationTest(unittest.TestCase):
             return {"status": "ready", "rows": [ai_row]}
 
         def admin_first(db, no):
+            admin_review.get_review(db, user, "rules", no)
             admin_review.save_draft(db, user, "rules", no, {"items": [{**rule, "item_name": "관리자 편집"}]})
             return {"status": "ready", "rows": [ai_row]}
 
@@ -249,6 +253,10 @@ class ReviewPublicationTest(unittest.TestCase):
                 self.assertEqual(res["saved"], [])
                 last = self.db.execute("SELECT state, ai_status FROM llm_draft_run ORDER BY id DESC LIMIT 1").fetchone()
                 self.assertEqual(tuple(last), ("FAILED", status))
+                finished = self.db.execute("SELECT finished_at FROM llm_draft_run ORDER BY id DESC LIMIT 1").fetchone()[0]
+                today = llm_drafts.datetime.fromisoformat(finished).astimezone(admin_review.KST).strftime("%Y-%m-%d")
+                # 원문이 바뀐 실패는 같은 날 새 원문으로 다시 시도, 그 밖의 실패는 다음 날
+                self.assertEqual(llm_drafts._failed_today(self.db, "rules", "N1", today), status != "source_changed")
                 draft = admin_review.get_review(self.db, user, "rules", "N1")["draft"]
                 self.assertNotIn("AI 기준점수", [d["item_name"] for d in draft])
         self.assertEqual(admin_review.get_review(self.db, user, "rules", "N1")["draft"][0]["item_name"], "관리자 편집")

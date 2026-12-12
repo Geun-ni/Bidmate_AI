@@ -187,6 +187,10 @@ def get_review(db, user, kind, notice_no):
     if n is None:
         return None
     r = db.execute("SELECT * FROM admin_review WHERE notice_no=? AND kind=?", (notice_no, kind)).fetchone()
+    if r is not None and r["reopened_at"] and not r["reopen_seen_at"]:
+        # 정정 뒤 검토 화면을 새로 열었다 → 이 뒤 저장은 새 원문을 본 화면에서 한 것 (save_draft)
+        with db:
+            db.execute("UPDATE admin_review SET reopen_seen_at=? WHERE notice_no=? AND kind=?", (_now(), notice_no, kind))
     current = _live(db, kind, notice_no)
     live = [] if awaiting_publication(db, kind, notice_no) else current
     return {"kind": kind, **dict(n), "status": _state(r),
@@ -293,12 +297,18 @@ def save_draft(db, user, kind, notice_no, body, source="ADMIN", llm_run_id=None)
     items = (body or {}).get("items")
     if not isinstance(items, list):
         raise ReviewError("items 는 목록이어야 합니다.")
+    r = db.execute("SELECT reopened_at, reopen_seen_at FROM admin_review WHERE notice_no=? AND kind=?",
+                   (notice_no, kind)).fetchone()
+    if source != "LLM" and r is not None and r["reopened_at"] and not r["reopen_seen_at"]:
+        # 정정 전에 열어 둔 화면의 저장 → 옛 산식·서류가 새 원문 이름으로 다시 반영될 수 있다
+        raise ReviewError("정정공고로 첨부 원문이 바뀌었습니다. 검토 화면을 새로 열어 새 원문을 확인한 뒤 저장하세요.")
     draft = CHECK[kind](db, notice_no, items)
     with db:
         db.execute("""INSERT INTO admin_review (notice_no, kind, status, draft, draft_source, updated_at, updated_by,
                       llm_run_id) VALUES (?,?,'DRAFT',?,?,?,?,?) ON CONFLICT(notice_no, kind) DO UPDATE SET
                       status='DRAFT', draft=excluded.draft, draft_source=excluded.draft_source,
                       updated_at=excluded.updated_at, updated_by=excluded.updated_by, reopened_at=NULL,
+                      reopen_seen_at=NULL,
                       llm_run_id=coalesce(excluded.llm_run_id, admin_review.llm_run_id)""",
                    (notice_no, kind, json.dumps(draft, ensure_ascii=False), source, _now(), user.get("user_id"),
                     llm_run_id))

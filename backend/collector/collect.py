@@ -421,7 +421,8 @@ def reopen_review(db, notice_no, kind):
     기록을 지우면 AI 실행 이력이 없는 옛 공고는 AI 초안·검토 목록에서 빠지고 새 규칙 결과가 승인 없이 보인다.
     반영 이력(admin_review_publish)은 그대로 둔다. 관리자가 저장하거나 AI 초안이 들어오면 표시가 풀린다"""
     db.execute("""UPDATE admin_review SET status='DRAFT', published_at=NULL, published_by=NULL, llm_run_id=NULL,
-                  reopened_at=?, updated_at=? WHERE notice_no=? AND kind=?""", (now(), now(), notice_no, kind))
+                  reopened_at=?, reopen_seen_at=NULL, updated_at=? WHERE notice_no=? AND kind=?""",
+               (now(), now(), notice_no, kind))
 
 
 def settle_reopened(db, notice_no):

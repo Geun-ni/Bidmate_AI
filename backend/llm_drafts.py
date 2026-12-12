@@ -65,9 +65,11 @@ def keeps_list(db, kind, notice_no):
 
 
 def _failed_today(db, kind, notice_no, today):
-    r = db.execute("SELECT state, finished_at FROM llm_draft_run WHERE notice_no=? AND kind=? ORDER BY id DESC LIMIT 1",
-                   (notice_no, kind)).fetchone()
+    r = db.execute("SELECT state, finished_at, ai_status FROM llm_draft_run WHERE notice_no=? AND kind=? "
+                   "ORDER BY id DESC LIMIT 1", (notice_no, kind)).fetchone()
     if not r or r[0] != "FAILED" or not r[1]:
+        return False
+    if r[2] == "source_changed":  # 옛 원문 실패라 새 원문으로는 같은 날 다시 만든다
         return False
     return datetime.fromisoformat(r[1]).astimezone(admin_review.KST).strftime("%Y-%m-%d") == today
 

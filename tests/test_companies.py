@@ -85,7 +85,10 @@ class CompanyTest(unittest.TestCase):
         self.db.execute("UPDATE company_evaluation_draft SET item_scores=? WHERE company_id=? AND notice_no=?",
                         (json.dumps(swapped), cid, no))
         draft = companies_api.get_evaluation_draft(self.db, cid, no, self.user)
-        self.assertEqual(draft["inputs"], inputs)
+        self.assertEqual(draft["inputs"], {})  # 화면이 예전 입력을 새 항목에 채우지 않게
+        self.assertEqual(draft["previous_inputs"], inputs)
+        self.assertEqual(self.db.execute("SELECT inputs FROM company_evaluation_draft WHERE company_id=?",
+                                         (cid,)).fetchone()[0], json.dumps(inputs))  # 저장된 입력은 그대로
         self.assertEqual(draft["item_scores"], [])
         self.assertIsNone(draft["total_score"])
         self.assertEqual(draft["calculation_status"], "ON_HOLD")
