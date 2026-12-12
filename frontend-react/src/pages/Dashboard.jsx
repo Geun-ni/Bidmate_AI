@@ -6,7 +6,7 @@ import CompanyCard from "../components/dashboard/CompanyCard.jsx";
 import FavoritesCalendar from "../components/dashboard/FavoritesCalendar.jsx";
 import NoticeCard from "../components/dashboard/NoticeCard.jsx";
 import Select from "../components/Select.jsx";
-import { Disclaimer, EmptyState, Highlight, Money, isInactive } from "../components/ui.jsx";
+import { Disclaimer, EmptyState, Highlight, Money, isInactive, useEscape } from "../components/ui.jsx";
 import { nextDeadline, trackStage } from "../lib/notice.js";
 import { load, save } from "../lib/storage.js";
 import { fullDateTime, shortDateTime } from "../lib/format.js";
@@ -696,6 +696,7 @@ const orderDates = (from, to) => (from && to && from > to ? { dateFrom: to, date
 
 /** 상세 필터 패널: 보기 범위 · 지역 · 면허·제한 조건 · 금액. personal(업체 있음)이 아니면 우리 업체 기준 항목은 뺀다 */
 function FilterPanel({ filters, update, onReset, onClose, personal, signedIn, dated }) {
+  useEscape(onClose);
   const [min, setMin] = useState(filters.priceMin != null ? String(filters.priceMin / EOK) : "");
   const [max, setMax] = useState(filters.priceMax != null ? String(filters.priceMax / EOK) : "");
   useEffect(() => {

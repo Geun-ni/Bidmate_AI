@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { downloadAttachment, fetchAdminReview, fetchAdminReviewHistory, fetchAdminReviewRun, fetchAdminReviews, fetchEvaluation, publishAdminReview, restoreAdminReview, saveAdminReview, uploadAdminAttachment } from "../api/client.js";
-import { EmptyState, NoticeBox } from "../components/ui.jsx";
+import { EmptyState, NoticeBox, useEscape } from "../components/ui.jsx";
 import { fullDateTime, shortDateTime } from "../lib/format.js";
 import { useLeaveGuard } from "../lib/leaveGuard.js";
 import { useAppState } from "../state/AppState.jsx";
@@ -1125,6 +1125,7 @@ function AddDoc({ stage, names, onAdd }) {
 
 /** 비슷한 공고 고르기: 공고명 낱말이 많이 겹치는 순. 검색어로 좁힐 수 있다 */
 function ImportPanel({ sources, title, onPick, onClose }) {
+  useEscape(onClose);
   const [q, setQ] = useState("");
   const mine = words(title);
   const list = useMemo(() => {
@@ -1262,6 +1263,7 @@ function toDraftRows(rules) {
 const IMPORT_MAX = 20; // 가져오기 목록에 보이는 공고 수
 function RulesImport({ noticeNo, title, hasItems, onApply, onClose }) {
   const { notices } = useAppState();
+  useEscape(onClose);
   const [no, setNo] = useState("");
   const [st, setSt] = useState({ loading: false, error: "", found: null });
   // 검색어(공고명·공고번호)에 맞는 공고. 비우면 이 공고와 이름이 비슷한 순. 기준서가 있는 공고만 (PQ 제외)

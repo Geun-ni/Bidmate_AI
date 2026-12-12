@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { askQna, fetchEvaluation, fetchNotice, fetchNoticeSchedule } from "../api/client.js";
 import { answer as localAnswer } from "../lib/qna.js";
@@ -103,6 +103,40 @@ export function QnaProvider({ children }) {
   return <QnaContext.Provider value={value}>{children}</QnaContext.Provider>;
 }
 
+/** 답변 기다리는 말풍선. 2초가 넘으면 글로도 알리고, 오래 걸리면 한 번 더 바꾼다 */
+function PendingBubble() {
+  const [sec, setSec] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setSec((x) => x + 1), 1000);
+    return () => clearInterval(t);
+  }, []);
+  return (
+    <p className="qna-bubble qna-typing" role="status" aria-label="답변 작성 중">
+      <span /><span /><span />
+      {sec >= 2 && <em className="qna-typing-text">{sec >= 15 ? "조금 더 걸리고 있어요. 잠시만 기다려 주세요…" : "답변을 만들고 있어요…"}</em>}
+    </p>
+  );
+}
+
+/** 답변 복사 (근거 번호 표시까지 화면 글 그대로) */
+function CopyButton({ text }) {
+  const [state, setState] = useState("");
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setState("복사했어요");
+    } catch {
+      setState("복사하지 못했어요");
+    }
+    setTimeout(() => setState(""), 2000);
+  };
+  return (
+    <button type="button" className="qna-copy" onClick={copy} aria-label="답변 복사">
+      {state || "복사"}
+    </button>
+  );
+}
+
 /** 오른쪽 하단 고정 버튼 + 패널 */
 export default function QnaPanel() {
   const { open, setOpen, openQna, pinned, setPinned, messages, setMessages, consent, agree } = useQna();
@@ -115,34 +149,43 @@ export default function QnaPanel() {
   const fabRef = useRef(null);
   const pinnedTitle = pinned ? notices.find((n) => n.id === pinned)?.title : null;
 
-  // 스크롤 위치 (#192). 열 때·질문을 보낼 때는 맨 아래로.
-  // 답변이 도착하면(대기 말풍선이 답변으로 바뀜) 방금 보낸 질문과 답변 첫 부분이 보이게 질문을 위쪽에 맞춘다.
-  // 기다리는 동안 위로 올려 이전 대화를 읽고 있었으면 움직이지 않는다
-  const atBottom = useRef(true);
+  // 스크롤 위치 (#192, Claude 대화처럼).
+  // 질문을 보내면 그 질문을 목록 맨 위로 올리고 아래에서 답을 기다린다. 마지막 대화 아래에 빈 공간(tail)을 둬서
+  // 짧은 대화도 질문이 위에 머문다. 답이 와도 화면을 움직이지 않으므로 긴 답은 첫 부분부터 읽는다.
+  // 아래에 내용이 더 있으면 ↓ 버튼을 보여 준다. 열 때·저장된 대화를 불러올 때는 맨 아래로
+  const tailRef = useRef(null);
   const prevCount = useRef(0);
-  const onListScroll = (e) => {
-    const el = e.currentTarget;
-    atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
-  };
-  useEffect(() => {
+  const [showDown, setShowDown] = useState(false);
+  const contentEnd = (el) => el.scrollHeight - (tailRef.current?.offsetHeight ?? 0) - el.clientHeight; // 빈 공간 빼고 맨 아래
+  const updateDown = () => {
     const el = listRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-    atBottom.current = true;
-  }, [open]);
-  useEffect(() => {
+    if (el) setShowDown(contentEnd(el) - el.scrollTop > 40);
+  };
+  const toBottom = () => {
+    const el = listRef.current;
+    if (el) el.scrollTo({ top: Math.max(contentEnd(el), 0), behavior: "smooth" });
+  };
+  useLayoutEffect(() => {
     const el = listRef.current;
     const grew = messages.length > prevCount.current;
     prevCount.current = messages.length;
-    if (!el) return;
+    if (!el || !tailRef.current) return;
+    const lastUser = [...messages].reverse().find((m) => m.role === "user");
+    const q = lastUser && el.querySelector(`[data-msg-id="${lastUser.id}"]`);
+    const msgs = el.querySelectorAll(".qna-msg");
+    const end = msgs[msgs.length - 1];
+    // 마지막 질문부터 끝까지가 목록 높이보다 짧으면 그만큼 빈 공간을 둔다
+    tailRef.current.style.height = q && end ? `${Math.max(0, el.clientHeight - (end.getBoundingClientRect().bottom - q.getBoundingClientRect().top) - 24)}px` : "0px";
     const last = messages[messages.length - 1];
-    if (grew || last?.role !== "assistant" || last.kind === "pending") {
-      el.scrollTop = el.scrollHeight;
-      return;
-    }
-    if (!atBottom.current) return;
-    const q = el.querySelector(`[data-msg-id="${messages[messages.length - 2]?.id}"]`);
-    if (q) el.scrollTop += q.getBoundingClientRect().top - el.getBoundingClientRect().top - 8;
-  }, [messages]);
+    if (grew && last?.kind === "pending" && q) el.scrollTop += q.getBoundingClientRect().top - el.getBoundingClientRect().top - 8;
+    else if (grew) el.scrollTop = el.scrollHeight;
+    updateDown();
+  }, [messages]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const el = listRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+    updateDown();
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 열리면 입력창에 커서, Esc로 닫기
   useEffect(() => {
@@ -277,7 +320,8 @@ export default function QnaPanel() {
                 {company && <span className="xsmall muted">· 업체: {company.name}</span>}
               </div>
 
-              <div ref={listRef} className="qna-list" data-lenis-prevent aria-live="polite" onScroll={onListScroll}>
+              <div className="qna-list-wrap">
+              <div ref={listRef} className="qna-list" data-lenis-prevent aria-live="polite" onScroll={updateDown}>
                 {messages.length === 0 && (
                   <div className="qna-empty">
                     <p className="small muted">이런 걸 물어볼 수 있어요</p>
@@ -298,7 +342,7 @@ export default function QnaPanel() {
                   ) : (
                     <div key={m.id} className={`qna-msg bot ${m.kind}`}>
                       {m.kind === "pending" ? (
-                        <p className="qna-bubble qna-typing" aria-label="답변 작성 중"><span /><span /><span /></p>
+                        <PendingBubble />
                       ) : (
                         <>
                           <div className={`qna-bubble${m.note ? ` qna-note qna-note-${m.note.key}` : ""}`}>
@@ -310,6 +354,7 @@ export default function QnaPanel() {
                             <>
                               <p className="xsmall qna-warn">
                                 {m.kind === "local" ? "데이터 기반 자동 답변 · " : ""}참고용 답변 · 공고 원문 확인 필요
+                                <CopyButton text={m.text} />
                               </p>
                               <FeedbackReaction
                                 compact
@@ -337,6 +382,11 @@ export default function QnaPanel() {
                     </div>
                   ),
                 )}
+                <div ref={tailRef} className="qna-tail" aria-hidden="true" />
+              </div>
+              {showDown && (
+                <button type="button" className="qna-down" onClick={toBottom} aria-label="맨 아래로">↓</button>
+              )}
               </div>
 
               <form
