@@ -3,8 +3,9 @@
 수집 실행이 끝날 때마다 돈다 (서버 수집 반복 /root/collect_loop.sh, deploy/bidmate-daily.service).
 - 대상: 관리자 검토에서 아직 손대지 않은(TODO) 공고, 마감 안 지난 것만, 마감 빠른 순.
   · 규칙으로 하나도 못 만든 공고 (예전부터 대상)
-  · 규칙 행이 있어도 전체 초안을 만드는 공고: 전체 초안 적용(llm_draft_policy) 이후 처음 본 공고만 자동.
-    그 전 공고는 --all (호출량 확인 후) 또는 --notice 로 직접.
+  · 제출서류는 규칙 행이 있어도 전체 초안 적용(llm_draft_policy) 이후 처음 본 공고면 자동.
+    그 전 서류 공고는 --all (호출량 확인 후) 또는 --notice 로 직접.
+  · 배점은 완전 추출된 파서 결과를 바로 공개하고, 나머지만 시각 제한 없이 초안 대상으로 삼는다.
   · 제출서류는 등록 유형(15개) 목록이 나가는 공고를 뺀다 (정해 둔 목록이 정답). 유형이어도 그 추정가격 구간에
     목록이 없거나 추정가격이 없어 목록을 못 고른 공고는 대상
 - 본문이 안 읽힌 공고는 AI 를 안 부르고 실행 기록 없이 넘긴다 (AI 실패가 아니라 원문이 없는 것, #181).
@@ -13,7 +14,7 @@
 - 실패한 공고는 다음 날 다시 (같은 날 반복 호출 안 함).
 - 최초 AI 응답(original_result)과 검증 통과 목록을 이력에 그대로 남긴다. 관리자가 고쳐도 이력은 안 바뀐다.
 - 실제 표(required_document_item·evaluation_rule)에는 안 넣는다. 관리자가 반영해야 사용자에게 보인다.
-  그때까지 사용자 화면에는 규칙으로 만든 목록이 그대로 보인다.
+  그때까지 미승인 규칙 결과도 숨긴다. 완전 추출 산식·이미 승인한 공개본·등록 유형 서류 목록은 유지한다.
 
     python -m backend.llm_drafts                      # 자동 대상
     python -m backend.llm_drafts --notice E012608553  # 이 공고만 (오늘 실패했어도)
@@ -64,9 +65,11 @@ def keeps_list(db, kind, notice_no):
 
 
 def _failed_today(db, kind, notice_no, today):
-    r = db.execute("SELECT state, finished_at FROM llm_draft_run WHERE notice_no=? AND kind=? ORDER BY id DESC LIMIT 1",
-                   (notice_no, kind)).fetchone()
+    r = db.execute("SELECT state, finished_at, ai_status FROM llm_draft_run WHERE notice_no=? AND kind=? "
+                   "ORDER BY id DESC LIMIT 1", (notice_no, kind)).fetchone()
     if not r or r[0] != "FAILED" or not r[1]:
+        return False
+    if r[2] == "source_changed":  # 옛 원문 실패라 새 원문으로는 같은 날 다시 만든다
         return False
     return datetime.fromisoformat(r[1]).astimezone(admin_review.KST).strftime("%Y-%m-%d") == today
 
@@ -76,24 +79,43 @@ def targets(db, kind, now, all_notices=False, notices=None):
     legacy = {r[0] for r in db.execute(admin_review.TARGETS[kind], {"now": now})}  # 규칙으로 하나도 못 만든 공고
     since = db.execute("SELECT full_draft_since FROM llm_draft_policy WHERE id=1").fetchone()
     since = since[0] if since else "9999"
+    # 정정으로 다시 검토해야 하는 공고 (collect.reopen_review): 검토 기록이 있어도 처음 본 시각과 상관없이 대상
+    reopened = {r[0] for r in db.execute("SELECT notice_no FROM admin_review WHERE kind=? AND reopened_at IS NOT NULL",
+                                         (kind,))}
     rows = db.execute(f"""
         SELECT n.notice_no, n.attend_req_close_at, n.first_seen_at FROM bid_notice n
         WHERE coalesce(n.attend_req_close_at, '') > :now AND {admin_review._NOT_PQ}
-          AND NOT EXISTS (SELECT 1 FROM admin_review r WHERE r.notice_no = n.notice_no AND r.kind = :kind)
+          AND NOT EXISTS (SELECT 1 FROM admin_review r WHERE r.notice_no = n.notice_no AND r.kind = :kind
+                           AND r.reopened_at IS NULL)
         ORDER BY n.attend_req_close_at, n.notice_no""", {"now": now, "kind": kind}).fetchall()
     out = []
     for no, close, first_seen in rows:
         if notices is not None:
             if no not in notices:
                 continue
-        elif not (no in legacy or all_notices or (first_seen or "") >= since):
+        elif kind != "rules" and not (no in legacy or no in reopened or all_notices or (first_seen or "") >= since):
             continue
         elif _failed_today(db, kind, no, now[:10]):
             continue
         if keeps_list(db, kind, no):
             continue
+        if kind == "rules" and admin_review.rules_complete(db, no):
+            continue
         out.append({"notice_no": no, "attend_req_close_at": close})
     return out
+
+
+def _stale(db, kind, notice_no, run_id):
+    """저장 직전 확인 → (ai_status, 이유) 또는 None.
+    AI 호출은 오래 걸려 그사이 원문이 바뀌거나(정정공고) 관리자가 초안을 저장했을 수 있다.
+    저장하면 옛 원문 초안이 올라가거나 관리자 편집본을 덮어쓴다"""
+    run = db.execute("SELECT source_sha FROM llm_draft_run WHERE id=?", (run_id,)).fetchone()
+    if run and run[0] != admin_review.source_fingerprint(db, notice_no):
+        return "source_changed", "AI 초안을 만드는 동안 첨부 원문이 바뀜 (정정공고). 다음 실행에서 새 원문으로 다시 만든다"
+    review = db.execute("SELECT reopened_at FROM admin_review WHERE notice_no=? AND kind=?", (notice_no, kind)).fetchone()
+    if review and not review[0]:
+        return "admin_saved", "AI 초안을 만드는 동안 관리자가 먼저 저장함"
+    return None
 
 
 def _js(v):
@@ -167,6 +189,11 @@ def run(db, drafters=None, now=None, log=print, all_notices=False, notices=None)
                 _update_run(db, run_id, "FAILED", **{**cols, "ai_status": status if status not in SAVED else "empty",
                                                      "reason": why})
                 res["failed"].append((no, f"{status}: {why}"))
+                continue
+            stale = _stale(db, kind, no, run_id)
+            if stale:  # AI 를 부르는 동안 정정공고가 들어왔거나 관리자가 먼저 저장함 → 초안을 넣지 않는다
+                _update_run(db, run_id, "FAILED", **{**cols, "ai_status": stale[0], "reason": stale[1]})
+                res["failed"].append((no, f"{stale[0]}: {stale[1]}"))
                 continue
             try:
                 admin_review.save_draft(db, SYSTEM, kind, no, {"items": items}, source="LLM", llm_run_id=run_id)

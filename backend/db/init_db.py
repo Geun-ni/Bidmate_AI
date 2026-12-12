@@ -99,6 +99,10 @@ COLUMN_MIGRATIONS = [
     ("app_user", "email_prefs", "TEXT"),  # 2026-12-07 메일 받을 알림 종류 (JSON 목록)
     ("admin_review", "llm_run_id", "INTEGER REFERENCES llm_draft_run(id) ON DELETE SET NULL"),  # 2026-12-10 #140
     ("llm_draft_run", "source_sha", "TEXT"),  # 2026-12-11 #140 2차: 정정공고 확인
+    ("admin_review", "reopened_at", "TEXT"),  # 2026-12-12 정정공고 재검토
+    ("company_evaluation_draft", "rules_version", "TEXT"),  # 2026-12-12 산식이 바뀌면 저장 입력 다시 받기
+    ("bid_notice", "source_changed_at", "TEXT"),  # 2026-12-12 정정된 공고는 관리자 저장·반영에 원문 확인
+    ("admin_review", "draft_source_sha", "TEXT"),  # 2026-12-12 옛 원문으로 만든 초안 반영 거부
     ("app_user", "withdrawn_at", "TEXT"),  # 2026-12-12 #173 회원 탈퇴
     ("beta_feedback", "author_withdrawn", "INTEGER NOT NULL DEFAULT 0"),  # 2026-12-12 #173
 ]

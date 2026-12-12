@@ -93,6 +93,7 @@ CREATE TABLE IF NOT EXISTS company_evaluation_draft (
     total_score         REAL,                           -- 모든 필수 항목 산정 시에만
     calculation_status  TEXT NOT NULL DEFAULT 'IN_PROGRESS'
                             CHECK (calculation_status IN ('IN_PROGRESS', 'CALCULATED', 'ON_HOLD')),
+    rules_version       TEXT,                           -- 계산에 쓴 산식 지문 (scoring.rules_version). 달라지면 다시 입력
     updated_by          TEXT REFERENCES app_user(user_id) ON DELETE SET NULL,  -- 마지막으로 돌린 사용자
     updated_at          TEXT NOT NULL,
     PRIMARY KEY (company_id, notice_no)

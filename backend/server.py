@@ -219,7 +219,7 @@ window.close();</script>""")
             case ("PUT", ["api", "admin", "reviews", kind, no]):     # 임시 저장 {"items": [...]} (사용자에게 안 보임)
                 return (lambda db, b: admin_review.save_draft(db, user, kind, no, b)), True
             case ("POST", ["api", "admin", "reviews", kind, no, "publish"]):  # 서버 반영 (검토 완료)
-                return (lambda db, b: admin_review.publish(db, user, kind, no)), True
+                return (lambda db, b: admin_review.publish(db, user, kind, no, b)), True
             case ("POST", ["api", "admin", "reviews", kind, no, "restore"]):  # AI 초안 불러오기 {"run_id"} → 편집본만 (#140)
                 return (lambda db, b: admin_review.restore(db, user, kind, no, b)), True
             case ("PUT", ["api", "admin", "notices", no, "attachments"]):  # 원문 파일 올리기 (본문=파일, ?kind=&filename=) → AI 초안 (#181)

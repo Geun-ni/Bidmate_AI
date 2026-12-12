@@ -30,6 +30,7 @@ import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from backend import admin_review
 from backend.collector import analyze_documents, clients
 from backend.collector.doc_reader import PARSER_VERSION, document_problem, detect_ext, read_document
 from backend.db.extract_evaluation_rules import refresh_notice as refresh_evaluation_rules, top_tables
@@ -415,11 +416,49 @@ def collect_srm(db, srm, notice_no, found_kinds):
     return found_kinds
 
 
+def reopen_review(db, notice_no, kind):
+    """정정 전에 검토를 시작·반영한 공고: 반영 상태를 풀고 다시 검토 표시(reopened_at).
+    기록을 지우면 AI 실행 이력이 없는 옛 공고는 AI 초안·검토 목록에서 빠지고 새 규칙 결과가 승인 없이 보인다.
+    반영 이력(admin_review_publish)은 그대로 둔다. 관리자가 저장하거나 AI 초안이 들어오면 표시가 풀린다"""
+    db.execute("""UPDATE admin_review SET status='DRAFT', published_at=NULL, published_by=NULL, llm_run_id=NULL,
+                  reopened_at=?, updated_at=? WHERE notice_no=? AND kind=?""",
+               (now(), now(), notice_no, kind))
+
+
+def settle_reopened(db, notice_no):
+    """정정 뒤 규칙을 다시 돌린 결과가 검토 없이 공개되는 것(완전 추출 산식, 등록 유형 서류 목록)이면
+    '다시 검토' 기록을 지운다. 남겨 두면 할 일 없는 공고가 관리자 목록에 '검토 전'으로 계속 쌓인다.
+    반영 이력(admin_review_publish)은 남는다. 실패해도 수집은 계속한다"""
+    factory, db.row_factory = db.row_factory, sqlite3.Row
+    try:
+        for kind in ("rules", "documents"):
+            if (db.execute("SELECT 1 FROM admin_review WHERE notice_no=? AND kind=? AND reopened_at IS NOT NULL",
+                           (notice_no, kind)).fetchone() and admin_review.publishes_without_review(db, kind, notice_no)):
+                db.execute("DELETE FROM admin_review WHERE notice_no=? AND kind=?", (notice_no, kind))
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        print(f"    다시 검토 정리 실패: {type(exc).__name__}: {exc}"[:300])
+    finally:
+        db.row_factory = factory
+
+
 def invalidate_edited_rules(db, notice_no):
     """정정으로 첨부(기준서)가 바뀐 공고: LLM·사용자가 옛 기준서로 넣은 배점 행을 지운다.
     지우지 않으면 파서가 이 공고를 '고친 공고'로 보고 건드리지 않아 옛 배점이 계속 쓰인다.
-    바로 뒤 refresh_evaluation_rules 가 새 기준서로 다시 뽑고, 못 뽑으면 rule_extracted=0 으로 남는다. → 지운 행 수"""
+    바로 뒤 refresh_evaluation_rules 가 새 기준서로 다시 뽑고, 못 뽑으면 rule_extracted=0 으로 남는다.
+    관리자 검토 기록은 '다시 검토'로 돌린다 (reopen_review). → 지운 행 수"""
+    reopen_review(db, notice_no, "rules")
     return db.execute("DELETE FROM evaluation_rule WHERE notice_no=? AND updated_by <> 'PARSER'", (notice_no,)).rowcount
+
+
+def invalidate_edited_documents(db, notice_no):
+    """정정으로 첨부가 바뀐 공고: LLM·관리자가 옛 원문으로 넣은 제출서류와 검토 기록을 지운다.
+    지우지 않으면 analyze_documents 가 '고친 공고'로 보고 건너뛰어 옛 목록이 계속 쓰인다.
+    바로 뒤 analyze_now 가 새 원문으로 규칙을 다시 돌린다. 검토 기록은 '다시 검토'로 돌린다. → 지운 행 수"""
+    reopen_review(db, notice_no, "documents")
+    return db.execute("DELETE FROM required_document_item WHERE notice_no=? AND coalesce(updated_by, '') <> 'PARSER'",
+                      (notice_no,)).rowcount
 
 
 def process_notice(db, srm, row):
@@ -456,6 +495,9 @@ def process_notice(db, srm, row):
             db.execute("UPDATE notice_analysis_cache SET analysis_status='INVALIDATED', invalidated_at=? "
                        "WHERE notice_no=? AND analysis_status <> 'INVALIDATED'", (now(), notice_no))
             invalidate_edited_rules(db, notice_no)
+            invalidate_edited_documents(db, notice_no)
+            # 다시 검토 표시(reopened_at)는 AI 초안이 들어오면 풀리므로, 정정된 사실은 공고에 따로 남긴다 (admin_review)
+            db.execute("UPDATE bid_notice SET source_changed_at=? WHERE notice_no=?", (now(), notice_no))
         db.execute("UPDATE bid_notice SET needs_recollect=0, recollect_reason=NULL, last_collected_at=? "
                    "WHERE notice_no=?", (now(), notice_no))
         db.commit()
@@ -470,6 +512,7 @@ def process_notice(db, srm, row):
             db.rollback()
             print(f"    배점·일정 갱신 실패: {type(exc).__name__}: {exc}"[:300])
         analyze_now(db, notice_no)
+        settle_reopened(db, notice_no)
     return found
 
 

@@ -19,6 +19,8 @@
     FIXED → true/false (필수장비는 보유 장비 이름 목록)
     세부 표가 없는 GROUP → 직접 점수 (배점 범위 안으로 자름)
 """
+import hashlib
+import json
 import math
 from decimal import ROUND_DOWN, ROUND_HALF_UP, ROUND_UP, Decimal
 
@@ -301,13 +303,26 @@ def _price(node, inputs, ctx):
     return _result(node, round(score, 4), note=note, ratio=ratio, a_amount=a if p.get("subtract_a") else None)
 
 
+_VERSION_FIELDS = ("key", "category", "name", "rule_type", "max_score", "formula", "parameters", "input_key",
+                   "rounding")
+
+
+def rules_version(rules):
+    """계산에 쓴 산식의 지문. 입력은 항목 순번·선택지 순서로 저장되므로, 이 값이 달라지면 저장한 입력을 다시 쓰면 안 된다
+    (정정공고, 관리자 재반영, 룰 보강, 업체 기준서 → 공식 산식 등 이유와 상관없이)"""
+    def strip(node):
+        return {**{f: node.get(f) for f in _VERSION_FIELDS}, "children": [strip(c) for c in node.get("children") or []]}
+    raw = json.dumps([strip(n) for n in rules], ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
 def calculate(db, notice_no, inputs, company_id=None):
     """→ {status, total, pass_score, gap, items:[…]} 또는 None(공고 없음).
     company_id: 공용 배점이 없을 때 그 업체가 올린 기준서(company_uploaded_criteria) 배점을 쓴다 (권한 확인은 호출자)."""
     ev = notices_api.get_evaluation(db, notice_no)
     if ev is None:
         return None
-    if not ev["rules"] and company_id and not ev.get("pq"):  # PQ 는 올린 기준서로도 계산 안 함
+    if not ev["rules"] and company_id and not ev.get("pq") and not ev.get("under_review"):
         from backend import uploaded_criteria
         ev = uploaded_criteria.evaluation(db, company_id, notice_no) or ev
     if not ev["rules"]:
@@ -326,7 +341,7 @@ def calculate(db, notice_no, inputs, company_id=None):
     total = None if pending else round(sum(i["score"] for i in items), 4)
     out = {"notice_no": notice_no, "pass_score": pass_score, "total": total,
            "status": "CALCULATED" if total is not None else "IN_PROGRESS",
-           "pending": pending, "items": items,
+           "pending": pending, "items": items, "rules_version": rules_version(ev["rules"]),
            "notice": "참고용 시뮬레이션입니다. 실제 점수·낙찰 여부는 공고문·적격심사기준과 발주기관 심사를 따릅니다."}
     if total is not None and pass_score is not None:
         out["gap"] = round(total - pass_score, 4)
