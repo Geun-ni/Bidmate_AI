@@ -17,7 +17,7 @@ import re
 
 from backend import participation
 
-RULES_VERSION = "2026-12-12.2"  # 목록·판정 규칙을 바꾸면 올린다 → 저장된 공고를 다시 분석한다
+RULES_VERSION = "2026-12-12.3"  # 목록·판정 규칙을 바꾸면 올린다 → 저장된 공고를 다시 분석한다
 
 GUIDE = "그 밖에 필요한 서류는 공고의 적격심사기준과 입찰공고문을 직접 확인하세요."
 
@@ -374,8 +374,8 @@ def _distribution_experience_line(db, notice_no):
     return None
 
 
-# 감리업 용역 중 공고명으로 송변전감리를 가른다. '배전철탑'은 배전이다
-TRANSMISSION_TITLE = re.compile(r"책임|T\s*/\s*L|(?<!배전)철탑")
+# 감리업 용역 중 공고명으로 송변전감리를 가른다: 책임·T/L·철탑(배전철탑 포함)·345/765kV (영래 12-06, 12-12)
+TRANSMISSION_TITLE = re.compile(r"책임|T\s*/\s*L|철탑")
 EHV_TITLE = re.compile(r"(?:345|765)\s*kV")
 TELECOM_SUPERVISION_LICENSES = {"기술사사무소(정보통신)", "엔지니어링사업(정보통신)"}
 FIRE_LICENSES = ("전문소방시설공사업", "일반소방시설공사업")  # 일반소방시설공사업(기계)·(전기) 포함
