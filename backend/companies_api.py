@@ -14,7 +14,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from backend import admin_review, auth, notices_api, nts, scoring
+from backend import auth, notices_api, nts, scoring
 from backend.db.init_db import DEFAULT_DB_PATH
 
 
@@ -458,6 +458,10 @@ def get_evaluation_draft(db, company_id, notice_no, user):
     draft = dict(row)
     draft["inputs"] = json.loads(draft["inputs"])
     draft["item_scores"] = json.loads(draft["item_scores"])
-    if admin_review.awaiting_publication(db, "rules", notice_no):
-        draft.update(item_scores=[], total_score=None, calculation_status="ON_HOLD")
+    # 저장한 점수는 저장 당시 산식 기준이라, 입력값은 두고 지금 공개된 산식으로 다시 계산해 준다
+    # (검토 중이면 보류, 관리자가 새 산식을 반영하면 새 산식 점수)
+    result = scoring.calculate(db, notice_no, draft["inputs"], company_id=company_id)
+    status = {"CALCULATED": "CALCULATED", "IN_PROGRESS": "IN_PROGRESS"}.get((result or {}).get("status"), "ON_HOLD")
+    draft.update(item_scores=result["items"] if result else [], total_score=result["total"] if result else None,
+                 calculation_status=status)
     return draft

@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from backend import auth, companies_api, email_code, favorites, nts, schedule
+from backend import auth, companies_api, email_code, favorites, nts, schedule, scoring
 from backend.db.init_db import DEFAULT_DB_PATH, init_db
 
 VALID = {"company_name": "가상전기(주)", "business_registration_no": "123-45-67890",
@@ -55,6 +55,21 @@ class CompanyTest(unittest.TestCase):
         self.assertEqual(draft["item_scores"], [])
         self.assertIsNone(draft["total_score"])
         self.assertEqual(draft["calculation_status"], "ON_HOLD")
+
+    def test_saved_scores_follow_current_rules(self):
+        """저장 점수는 저장 당시 산식 기준 → 조회할 때 입력값으로 지금 산식에 맞춰 다시 계산"""
+        c = companies_api.create_company(self.db, self.body, self.user)
+        cid, no = c["company_id"], "E012608220"
+        inputs = {"bid_price": 1}
+        companies_api.save_evaluation(self.db, cid, no, inputs, self.user)
+        self.db.execute("UPDATE company_evaluation_draft SET item_scores='[{\"score\":95}]', total_score=95, "
+                        "calculation_status='CALCULATED' WHERE company_id=? AND notice_no=?", (cid, no))
+        draft = companies_api.get_evaluation_draft(self.db, cid, no, self.user)
+        expected = scoring.calculate(self.db, no, inputs, company_id=cid)
+        self.assertEqual(draft["inputs"], inputs)
+        self.assertEqual(draft["item_scores"], expected["items"])
+        self.assertEqual(draft["total_score"], expected["total"])
+        self.assertNotEqual(draft["total_score"], 95)
 
     def test_create_and_get(self):
         c = companies_api.create_company(self.db, self.body, self.user)

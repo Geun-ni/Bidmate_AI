@@ -144,7 +144,8 @@ class ReviewPublicationTest(unittest.TestCase):
         self.assertEqual(llm_drafts.targets(self.db, "documents", "2000-01-01"), [])
 
     def test_correction_after_publish_returns_both_kinds_to_review(self):
-        """정정으로 첨부가 바뀌면 이미 반영한 공고도 다시 검토·AI 초안 대상 (반영·실행 이력은 남김)"""
+        """정정으로 첨부가 바뀌면 이미 반영한 공고도 다시 검토·AI 초안 대상 (반영 이력은 남김).
+        AI 실행 이력 없이 관리자가 직접 반영한 옛 공고도 새 규칙 결과가 승인 없이 보이면 안 된다"""
         from backend.collector.collect import invalidate_edited_documents, invalidate_edited_rules
         self.db.execute("UPDATE bid_notice SET first_seen_at='2026-12-01T09:00:00+09:00', "
                         "attend_req_close_at='2099-01-01 18:00:00'")
@@ -153,7 +154,6 @@ class ReviewPublicationTest(unittest.TestCase):
         rule = {"category": "PASS_SCORE", "item_name": "승인 기준점수", "rule_type": "THRESHOLD",
                 "parameters": {"pass_score": 90}}
         for kind, item in (("documents", doc), ("rules", rule)):
-            self.run_state(kind, "DONE")
             admin_review.save_draft(self.db, user, kind, "N1", {"items": [item]})
             admin_review.publish(self.db, user, kind, "N1")
             self.assertEqual(llm_drafts.targets(self.db, kind, "2000-01-01"), [])
@@ -168,15 +168,20 @@ class ReviewPublicationTest(unittest.TestCase):
             verification_status,updated_by,extracted_at,updated_at) VALUES ('N1',1,'PASS_SCORE','기준점수','THRESHOLD',
             '{"pass_score":95}','REVIEW','PARSER','now','now')""")
 
-        self.assertEqual(self.db.execute("SELECT count(*) FROM admin_review").fetchone()[0], 0)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM admin_review WHERE reopened_at IS NOT NULL "
+                                         "AND published_at IS NULL").fetchone()[0], 2)
         self.assertEqual(self.db.execute("SELECT count(*) FROM admin_review_publish").fetchone()[0], 2)
-        self.assertEqual(self.db.execute("SELECT count(*) FROM llm_draft_run").fetchone()[0], 2)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM llm_draft_run").fetchone()[0], 0)
         self.assert_hidden()
         for kind in ("documents", "rules"):
             with self.subTest(kind=kind):
                 self.assertEqual([r["notice_no"] for r in llm_drafts.targets(self.db, kind, "2000-01-01")], ["N1"])
                 listed = admin_review.list_reviews(self.db, user, kind, "2000-01-01")["reviews"]
                 self.assertEqual([(r["notice_no"], r["status"]) for r in listed], [("N1", "TODO")])
+        # AI 초안이나 관리자 저장이 들어오면 다시 검토 표시가 풀려 AI 를 또 부르지 않는다
+        admin_review.save_draft(self.db, llm_drafts.SYSTEM, "documents", "N1", {"items": [doc]}, source="LLM")
+        self.assertEqual(llm_drafts.targets(self.db, "documents", "2000-01-01"), [])
+        self.assert_hidden()  # 반영 전까지는 계속 숨김
 
     def test_uncollected_notice_without_parser_results_keeps_existing_pending_state(self):
         self.db.execute("DELETE FROM required_document_item")

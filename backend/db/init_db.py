@@ -99,6 +99,7 @@ COLUMN_MIGRATIONS = [
     ("app_user", "email_prefs", "TEXT"),  # 2026-12-07 메일 받을 알림 종류 (JSON 목록)
     ("admin_review", "llm_run_id", "INTEGER REFERENCES llm_draft_run(id) ON DELETE SET NULL"),  # 2026-12-10 #140
     ("llm_draft_run", "source_sha", "TEXT"),  # 2026-12-11 #140 2차: 정정공고 확인
+    ("admin_review", "reopened_at", "TEXT"),  # 2026-12-12 정정공고 재검토
     ("app_user", "withdrawn_at", "TEXT"),  # 2026-12-12 #173 회원 탈퇴
     ("beta_feedback", "author_withdrawn", "INTEGER NOT NULL DEFAULT 0"),  # 2026-12-12 #173
 ]

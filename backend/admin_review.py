@@ -78,8 +78,9 @@ LIVE_COUNT = {"documents": "SELECT count(*) FROM required_document_item WHERE no
 
 
 def _state(row):
-    """검토 전(TODO) / 임시 저장(DRAFT) / 반영됨(PUBLISHED). 반영 후 다시 저장하면 DRAFT + published_at 있음"""
-    return row["status"] if row else "TODO"
+    """검토 전(TODO) / 임시 저장(DRAFT) / 반영됨(PUBLISHED). 반영 후 다시 저장하면 DRAFT + published_at 있음.
+    정정공고로 다시 검토해야 하는 공고(reopened_at)는 검토 전"""
+    return "TODO" if row is None or row["reopened_at"] else row["status"]
 
 
 def list_reviews(db, user, kind, now=None):
@@ -295,7 +296,7 @@ def save_draft(db, user, kind, notice_no, body, source="ADMIN", llm_run_id=None)
         db.execute("""INSERT INTO admin_review (notice_no, kind, status, draft, draft_source, updated_at, updated_by,
                       llm_run_id) VALUES (?,?,'DRAFT',?,?,?,?,?) ON CONFLICT(notice_no, kind) DO UPDATE SET
                       status='DRAFT', draft=excluded.draft, draft_source=excluded.draft_source,
-                      updated_at=excluded.updated_at, updated_by=excluded.updated_by,
+                      updated_at=excluded.updated_at, updated_by=excluded.updated_by, reopened_at=NULL,
                       llm_run_id=coalesce(excluded.llm_run_id, admin_review.llm_run_id)""",
                    (notice_no, kind, json.dumps(draft, ensure_ascii=False), source, _now(), user.get("user_id"),
                     llm_run_id))

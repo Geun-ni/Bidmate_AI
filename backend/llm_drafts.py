@@ -77,19 +77,21 @@ def targets(db, kind, now, all_notices=False, notices=None):
     legacy = {r[0] for r in db.execute(admin_review.TARGETS[kind], {"now": now})}  # 규칙으로 하나도 못 만든 공고
     since = db.execute("SELECT full_draft_since FROM llm_draft_policy WHERE id=1").fetchone()
     since = since[0] if since else "9999"
-    # 전에 AI 초안을 만든 적 있는데 검토 기록이 없는 공고 = 정정으로 검토 기록을 지운 공고 (collect.invalidate_edited_*)
-    ran = {r[0] for r in db.execute("SELECT DISTINCT notice_no FROM llm_draft_run WHERE kind=?", (kind,))}
+    # 정정으로 다시 검토해야 하는 공고 (collect.reopen_review): 검토 기록이 있어도 처음 본 시각과 상관없이 대상
+    reopened = {r[0] for r in db.execute("SELECT notice_no FROM admin_review WHERE kind=? AND reopened_at IS NOT NULL",
+                                         (kind,))}
     rows = db.execute(f"""
         SELECT n.notice_no, n.attend_req_close_at, n.first_seen_at FROM bid_notice n
         WHERE coalesce(n.attend_req_close_at, '') > :now AND {admin_review._NOT_PQ}
-          AND NOT EXISTS (SELECT 1 FROM admin_review r WHERE r.notice_no = n.notice_no AND r.kind = :kind)
+          AND NOT EXISTS (SELECT 1 FROM admin_review r WHERE r.notice_no = n.notice_no AND r.kind = :kind
+                           AND r.reopened_at IS NULL)
         ORDER BY n.attend_req_close_at, n.notice_no""", {"now": now, "kind": kind}).fetchall()
     out = []
     for no, close, first_seen in rows:
         if notices is not None:
             if no not in notices:
                 continue
-        elif kind != "rules" and not (no in legacy or no in ran or all_notices or (first_seen or "") >= since):
+        elif kind != "rules" and not (no in legacy or no in reopened or all_notices or (first_seen or "") >= since):
             continue
         elif _failed_today(db, kind, no, now[:10]):
             continue
