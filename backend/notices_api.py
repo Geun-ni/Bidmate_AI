@@ -162,7 +162,9 @@ def _required_documents(db, notice_no):
             "analyzed_at": cache["analyzed_at"] if cache else None,
             "band": cache["document_band"] if cache and not under_review else None,
             "note": cache["document_note"] if cache and not under_review else None,
-            "items": [] if under_review else items, "under_review": under_review}
+            "items": [] if under_review else items, "under_review": under_review,
+            # 검토 이유: corrected = 공고가 정정되어 다시 확인 중 (화면 안내 문구용), 그 밖에는 null
+            "review_reason": admin_review.review_reason(db, "documents", notice_no) if under_review else None}
 
 
 FILES_ROOT = Path(__file__).resolve().parents[1]  # 수집기가 local_path 를 이 폴더 기준 상대경로로 저장
@@ -208,7 +210,8 @@ def get_evaluation(db, notice_no):
                 "pq": True}
     if admin_review.awaiting_publication(db, "rules", notice_no):
         return {"notice_no": notice_no, "status": "확인 필요", "reason": "관리자 검토 중",
-                "summary": None, "rules": [], "under_review": True}
+                "summary": None, "rules": [], "under_review": True,
+                "review_reason": admin_review.review_reason(db, "rules", notice_no)}
     rows = db.execute("""SELECT e.*, a.filename FROM evaluation_rule e LEFT JOIN bid_attachment a ON a.id = e.attachment_id
                          WHERE e.notice_no=? ORDER BY e.position""", (notice_no,)).fetchall()
     if not rows:

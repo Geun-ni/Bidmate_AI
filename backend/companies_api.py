@@ -437,14 +437,14 @@ def save_evaluation(db, company_id, notice_no, inputs, user):
     status ={"CALCULATED": "CALCULATED", "IN_PROGRESS": "IN_PROGRESS"}.get(result["status"], "ON_HOLD")
     with db:
         db.execute("""INSERT INTO company_evaluation_draft (company_id, notice_no, inputs, item_scores, total_score,
-                      calculation_status, updated_at, updated_by) VALUES (?,?,?,?,?,?,?,?)
+                      calculation_status, rules_version, updated_at, updated_by) VALUES (?,?,?,?,?,?,?,?,?)
                       ON CONFLICT(company_id, notice_no) DO UPDATE SET inputs=excluded.inputs,
                       item_scores=excluded.item_scores, total_score=excluded.total_score,
-                      calculation_status=excluded.calculation_status, updated_at=excluded.updated_at,
-                      updated_by=excluded.updated_by""",
+                      calculation_status=excluded.calculation_status, rules_version=excluded.rules_version,
+                      updated_at=excluded.updated_at, updated_by=excluded.updated_by""",
                    (company_id, notice_no, json.dumps(inputs, ensure_ascii=False),
-                    json.dumps(result["items"], ensure_ascii=False), result["total"], status, _now(),
-                    user["user_id"]))
+                    json.dumps(result["items"], ensure_ascii=False), result["total"], status,
+                    result.get("rules_version"), _now(), user["user_id"]))
     return result
 
 
@@ -459,23 +459,18 @@ def get_evaluation_draft(db, company_id, notice_no, user):
     draft["inputs"] = json.loads(draft["inputs"])
     draft["item_scores"] = json.loads(draft["item_scores"])
     # 저장한 점수는 저장 당시 산식 기준이라 지금 공개된 산식으로 다시 계산해 준다 (검토 중이면 보류).
-    # 입력은 항목 순번(key)으로 저장돼 있어, 항목 구성(순번·이름·배점)이 바뀌었으면 다른 항목에 들어갈 수 있다
-    # → 계산하지 않고 다시 입력하라고 알린다 (입력값은 그대로 둔다)
+    # 입력은 항목 순번·선택지 순서로 저장돼 있어, 산식이 바뀌었으면(rules_version 이 다르면) 다른 항목·등급에 들어간다
+    # → 빈 입력을 주고 산식이 바뀌었다고 알린다. 저장한 입력은 DB 에 그대로 두고 참고로 따로 준다.
+    #   버전 기록 전에 저장한 입력(rules_version 없음)도 같은 산식인지 알 수 없어 다시 입력받는다
     result = scoring.calculate(db, notice_no, draft["inputs"], company_id=company_id)
-    items = result["items"] if result else []
-    changed = bool(items) and _shape(items) != _shape(draft["item_scores"])
-    status = "ON_HOLD" if changed else \
-        {"CALCULATED": "CALCULATED", "IN_PROGRESS": "IN_PROGRESS"}.get((result or {}).get("status"), "ON_HOLD")
-    draft.update(item_scores=[] if changed else items, total_score=None if changed else result["total"],
-                 calculation_status=status, rules_changed=changed)
-    if changed:  # 화면이 예전 입력을 새 항목에 채워 자동 계산하지 않게 빈 입력을 준다 (예전 입력은 참고로 따로)
-        draft.update(inputs={}, previous_inputs=draft["inputs"])
+    version = (result or {}).get("rules_version")
+    saved = draft.pop("rules_version", None)
+    changed = bool(version) and saved != version
+    if changed:
+        draft.update(inputs={}, previous_inputs=draft["inputs"], item_scores=[], total_score=None,
+                     calculation_status="ON_HOLD", rules_changed=True)
+        return draft
+    status = {"CALCULATED": "CALCULATED", "IN_PROGRESS": "IN_PROGRESS"}.get((result or {}).get("status"), "ON_HOLD")
+    draft.update(item_scores=result["items"] if result else [], total_score=result["total"] if result else None,
+                 calculation_status=status, rules_changed=False)
     return draft
-
-
-def _shape(items):
-    """점수 항목 구성 (순번·이름·분류·배점, 하위 항목 포함). 같으면 저장한 입력을 그대로 써도 된다"""
-    if not isinstance(items, list):
-        return None
-    return [(i.get("key"), i.get("name"), i.get("category"), i.get("max_score"), _shape(i.get("children") or []))
-            for i in items if isinstance(i, dict)]

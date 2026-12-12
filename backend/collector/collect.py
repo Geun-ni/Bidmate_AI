@@ -421,7 +421,7 @@ def reopen_review(db, notice_no, kind):
     기록을 지우면 AI 실행 이력이 없는 옛 공고는 AI 초안·검토 목록에서 빠지고 새 규칙 결과가 승인 없이 보인다.
     반영 이력(admin_review_publish)은 그대로 둔다. 관리자가 저장하거나 AI 초안이 들어오면 표시가 풀린다"""
     db.execute("""UPDATE admin_review SET status='DRAFT', published_at=NULL, published_by=NULL, llm_run_id=NULL,
-                  reopened_at=?, reopen_seen_at=NULL, updated_at=? WHERE notice_no=? AND kind=?""",
+                  reopened_at=?, updated_at=? WHERE notice_no=? AND kind=?""",
                (now(), now(), notice_no, kind))
 
 
@@ -496,6 +496,8 @@ def process_notice(db, srm, row):
                        "WHERE notice_no=? AND analysis_status <> 'INVALIDATED'", (now(), notice_no))
             invalidate_edited_rules(db, notice_no)
             invalidate_edited_documents(db, notice_no)
+            # 다시 검토 표시(reopened_at)는 AI 초안이 들어오면 풀리므로, 정정된 사실은 공고에 따로 남긴다 (admin_review)
+            db.execute("UPDATE bid_notice SET source_changed_at=? WHERE notice_no=?", (now(), notice_no))
         db.execute("UPDATE bid_notice SET needs_recollect=0, recollect_reason=NULL, last_collected_at=? "
                    "WHERE notice_no=?", (now(), notice_no))
         db.commit()

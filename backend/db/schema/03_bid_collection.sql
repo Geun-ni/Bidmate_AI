@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS bid_notice (
     -- 정정 공고 감지 (init_db.py 마이그레이션이 기존 DB에도 같은 컬럼을 추가함)
     api_created_at                TEXT,                 -- Open API createDatetime. 정정되면 더 늦은 값이 새로 옴
     srm_revision                  TEXT,                 -- SRM 정정 차수 (findBidBasicInfo, 수집 시점 기록)
+    source_changed_at             TEXT,                 -- 정정으로 첨부 원문이 바뀐 적 있는 시각 (지우지 않음, 관리자 저장·반영에 원문 확인)
     needs_recollect               INTEGER NOT NULL DEFAULT 0 CHECK (needs_recollect IN (0, 1)),
     recollect_reason              TEXT,
     last_collected_at             TEXT,                 -- 투찰제한·첨부를 마지막으로 수집한 시각

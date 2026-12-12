@@ -54,6 +54,8 @@ class ReviewPublicationTest(unittest.TestCase):
 
     def test_hidden_before_worker_and_through_all_run_states(self):
         self.assert_hidden()
+        self.assertIsNone(notices_api.get_evaluation(self.db, "N1")["review_reason"])  # 처음 확인 중 (정정 아님)
+        self.assertIsNone(notices_api._required_documents(self.db, "N1")["review_reason"])
         for state in ("QUEUED", "RUNNING", "DONE", "FAILED"):
             with self.subTest(state=state):
                 for kind in ("documents", "rules"):
@@ -91,7 +93,8 @@ class ReviewPublicationTest(unittest.TestCase):
 
     def complete_rules(self):
         self.db.execute("UPDATE bid_document_content SET rule_extracted=1")
-        self.db.execute("UPDATE evaluation_rule SET attachment_id=1, source_sha256='h'")
+        self.db.execute("UPDATE evaluation_rule SET attachment_id=1, "
+                        "source_sha256=(SELECT sha256 FROM bid_attachment WHERE id=1)")
         self.db.execute("UPDATE bid_notice SET attend_req_close_at='2099-01-01 18:00:00'")
 
     def test_complete_rules_are_public_and_never_call_llm(self):
@@ -175,6 +178,8 @@ class ReviewPublicationTest(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT count(*) FROM admin_review_publish").fetchone()[0], 2)
         self.assertEqual(self.db.execute("SELECT count(*) FROM llm_draft_run").fetchone()[0], 0)
         self.assert_hidden()
+        self.assertEqual(notices_api._required_documents(self.db, "N1")["review_reason"], "corrected")
+        self.assertEqual(notices_api.get_evaluation(self.db, "N1")["review_reason"], "corrected")
         for kind in ("documents", "rules"):
             with self.subTest(kind=kind):
                 self.assertEqual([r["notice_no"] for r in llm_drafts.targets(self.db, kind, "2000-01-01")], ["N1"])
@@ -188,18 +193,67 @@ class ReviewPublicationTest(unittest.TestCase):
     def reopen_published_rules(self):
         from backend.collector.collect import reopen_review
         self.db.execute("UPDATE bid_notice SET attend_req_close_at='2099-01-01 18:00:00'")
-        user = {"is_admin": True}
+        self.db.execute("INSERT INTO app_user (user_id, email, created_at, updated_at) VALUES ('admin1', 'admin@example.test', 'now', 'now')")
+        user = {"is_admin": True, "user_id": "admin1"}
         rule = {"category": "PASS_SCORE", "item_name": "승인 기준점수", "rule_type": "THRESHOLD",
                 "parameters": {"pass_score": 90}}
         self.run_state("rules", "DONE")
         admin_review.save_draft(self.db, user, "rules", "N1", {"items": [rule]})
         admin_review.publish(self.db, user, "rules", "N1")
+        self.old_version = admin_review.get_review(self.db, user, "rules", "N1")["source_version"]  # 정정 전에 연 화면
+        self.db.execute("UPDATE bid_attachment SET sha256='h2' WHERE id=1")  # 정정공고: 기준서가 바뀜
         self.db.execute("DELETE FROM evaluation_rule")  # 정정 → 관리자 행 삭제, 새 원문으로 파서가 다시 넣음
         self.db.execute("""INSERT INTO evaluation_rule (notice_no,position,category,item_name,rule_type,parameters,
             verification_status,updated_by,extracted_at,updated_at) VALUES ('N1',1,'PASS_SCORE','기준점수','THRESHOLD',
             '{"pass_score":95}','VERIFIED','PARSER','now','now')""")
         reopen_review(self.db, "N1", "rules")
+        self.db.execute("UPDATE bid_notice SET source_changed_at='now' WHERE notice_no='N1'")  # 수집기가 남기는 정정 표시
         return user, rule
+
+    def test_corrected_ai_draft_is_not_published_without_admin_check(self):
+        """정정 뒤 AI 초안이 들어와 '다시 검토' 표시가 풀려도, 정정 전에 열어 둔 화면에서 저장·반영하면 안 된다.
+        AI 초안은 관리자가 확인(새 화면에서 열거나 'AI 초안 불러오기')한 뒤에만 반영"""
+        user, rule = self.reopen_published_rules()
+        admin_review.save_draft(self.db, llm_drafts.SYSTEM, "rules", "N1",
+                                {"items": [{**rule, "item_name": "AI 새 초안"}]}, source="LLM")
+        self.assertIsNone(self.db.execute("SELECT reopened_at FROM admin_review WHERE kind='rules'").fetchone()[0])
+        for body in ({"items": [rule]}, {"items": [rule], "source_version": self.old_version}):  # 옛 탭에서 저장
+            with self.subTest(save=sorted(body)), self.assertRaises(admin_review.ReviewError):
+                admin_review.save_draft(self.db, user, "rules", "N1", body)
+        for body in (None, {"source_version": self.old_version}):  # 옛 탭에서 바로 반영 (AI 초안을 안 봄)
+            with self.subTest(publish=body), self.assertRaises(admin_review.ReviewError):
+                admin_review.publish(self.db, user, "rules", "N1", body)
+        self.assert_hidden()
+        opened = admin_review.get_review(self.db, user, "rules", "N1")  # 새 화면에서 AI 초안을 열어 본다
+        admin_review.save_draft(self.db, llm_drafts.SYSTEM, "rules", "N1",  # 그사이 AI 초안이 또 바뀌면
+                                {"items": [{**rule, "item_name": "AI 다른 초안"}]}, source="LLM")
+        with self.assertRaises(admin_review.ReviewError):
+            admin_review.publish(self.db, user, "rules", "N1",
+                                 {"source_version": opened["source_version"], "draft_version": opened["draft_version"]})
+        self.assert_hidden()
+        opened = admin_review.get_review(self.db, user, "rules", "N1")
+        admin_review.publish(self.db, user, "rules", "N1",
+                             {"source_version": opened["source_version"], "draft_version": opened["draft_version"]})
+        self.assertEqual(notices_api.get_evaluation(self.db, "N1")["summary"]["pass_score"], 90)
+
+    def test_corrected_ai_draft_publishes_after_admin_loads_it(self):
+        """버전을 안 보내는 지금 화면: 관리자가 'AI 초안 불러오기'를 하면 반영할 수 있다"""
+        user, rule = self.reopen_published_rules()
+        admin_review.save_draft(self.db, llm_drafts.SYSTEM, "rules", "N1", {"items": [rule]}, source="LLM")
+        admin_review.save_draft(self.db, user, "rules", "N1", {"items": [rule]}, source="LLM")  # restore 와 같은 저장
+        admin_review.publish(self.db, user, "rules", "N1")
+        self.assertEqual(notices_api.get_evaluation(self.db, "N1")["summary"]["pass_score"], 90)
+
+    def test_corrected_notice_without_review_row_needs_source_version(self):
+        """정정 전에 검토한 적 없는 공고도 정정됐으면 버전 없는 관리자 저장을 거부"""
+        user = {"is_admin": True}
+        rule = {"category": "PASS_SCORE", "item_name": "기준점수", "rule_type": "THRESHOLD",
+                "parameters": {"pass_score": 90}}
+        self.db.execute("UPDATE bid_notice SET source_changed_at='now' WHERE notice_no='N1'")
+        with self.assertRaises(admin_review.ReviewError):
+            admin_review.save_draft(self.db, user, "rules", "N1", {"items": [rule]})
+        version = admin_review.get_review(self.db, user, "rules", "N1")["source_version"]
+        admin_review.save_draft(self.db, user, "rules", "N1", {"items": [rule], "source_version": version})
 
     def test_reopened_notice_that_now_publishes_directly_leaves_review_list(self):
         """정정 뒤 완전 추출이면 '다시 검토'를 지우고, 예전 AI 실행 기록만으로 목록에 남지 않는다"""
@@ -222,11 +276,16 @@ class ReviewPublicationTest(unittest.TestCase):
         user, rule = self.reopen_published_rules()
         with self.assertRaises(admin_review.ReviewError):
             admin_review.publish(self.db, user, "rules", "N1")
-        with self.assertRaises(admin_review.ReviewError):  # 정정 전에 열어 둔 화면에서 저장
-            admin_review.save_draft(self.db, user, "rules", "N1", {"items": [rule]})
+        self.assertEqual(notices_api.get_evaluation(self.db, "N1")["review_reason"], "corrected")
+        new_version = admin_review.get_review(self.db, user, "rules", "N1")["source_version"]  # 새 탭에서 연다
+        self.assertNotEqual(new_version, self.old_version)
+        for body in ({"items": [rule], "source_version": self.old_version},  # 정정 전에 열어 둔 탭에서 저장
+                     {"items": [rule]}):  # 버전을 안 보내는 화면 (다시 검토 중인 공고는 거부)
+            with self.subTest(body=sorted(body)), self.assertRaises(admin_review.ReviewError):
+                admin_review.save_draft(self.db, user, "rules", "N1", body)
         self.assert_hidden()
-        admin_review.get_review(self.db, user, "rules", "N1")  # 검토 화면을 새로 연다
-        admin_review.save_draft(self.db, user, "rules", "N1", {"items": [{**rule, "item_name": "새 기준점수"}]})
+        admin_review.save_draft(self.db, user, "rules", "N1",
+                                {"items": [{**rule, "item_name": "새 기준점수"}], "source_version": new_version})
         admin_review.publish(self.db, user, "rules", "N1")
         self.assertEqual(notices_api.get_evaluation(self.db, "N1")["summary"]["pass_score"], 90)
 
@@ -240,8 +299,9 @@ class ReviewPublicationTest(unittest.TestCase):
             return {"status": "ready", "rows": [ai_row]}
 
         def admin_first(db, no):
-            admin_review.get_review(db, user, "rules", no)
-            admin_review.save_draft(db, user, "rules", no, {"items": [{**rule, "item_name": "관리자 편집"}]})
+            version = admin_review.get_review(db, user, "rules", no)["source_version"]
+            admin_review.save_draft(db, user, "rules", no, {"items": [{**rule, "item_name": "관리자 편집"}],
+                                                            "source_version": version})
             return {"status": "ready", "rows": [ai_row]}
 
         for drafter, status in ((correction, "source_changed"), (admin_first, "admin_saved")):

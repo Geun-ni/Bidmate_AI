@@ -10,6 +10,7 @@
     python -m backend.admin_review import --kind rules <초안 파일…>                # LLM 초안 → 임시 저장(DRAFT)
 """
 import argparse
+import hashlib
 import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -187,16 +188,15 @@ def get_review(db, user, kind, notice_no):
     if n is None:
         return None
     r = db.execute("SELECT * FROM admin_review WHERE notice_no=? AND kind=?", (notice_no, kind)).fetchone()
-    if r is not None and r["reopened_at"] and not r["reopen_seen_at"]:
-        # 정정 뒤 검토 화면을 새로 열었다 → 이 뒤 저장은 새 원문을 본 화면에서 한 것 (save_draft)
-        with db:
-            db.execute("UPDATE admin_review SET reopen_seen_at=? WHERE notice_no=? AND kind=?", (_now(), notice_no, kind))
     current = _live(db, kind, notice_no)
     live = [] if awaiting_publication(db, kind, notice_no) else current
     return {"kind": kind, **dict(n), "status": _state(r),
             "draft": json.loads(r["draft"]) if r else current, "draft_source": r["draft_source"] if r else None,
             "live": live, "updated_at": r["updated_at"] if r else None,
             "published_at": r["published_at"] if r else None,
+            # 화면이 저장할 때 그대로 돌려보낸다 (save_draft). 그사이 정정공고로 원문이 바뀌면 저장을 거부
+            "source_version": source_fingerprint(db, notice_no),
+            "draft_version": _draft_version(r),  # 반영할 때 돌려보낸다 (publish). 그사이 AI 초안 등으로 초안이 바뀌면 거부
             "llm": llm_state(db, kind, notice_no, detail=True), "source": source_state(db, kind, notice_no),
             "attachments": [{**dict(a), "url": f"/api/attachments/{a['id']}"} for a in db.execute(
                 """SELECT id, filename, doc_kind, source FROM bid_attachment WHERE notice_no=? AND download_status='SUCCESS'
@@ -288,6 +288,32 @@ CHECK = {"documents": check_documents, "rules": check_rules}
 
 
 # ------------------------------------------------------------------ 저장·반영
+def _check_source_version(db, kind, notice_no, version):
+    """관리자 화면이 연 때의 원문 버전(get_review 의 source_version)과 지금 원문이 같은지.
+    정정 전에 열어 둔 화면(다른 탭 포함)에서 저장하면 옛 산식·서류가 새 원문 이름으로 다시 반영될 수 있다.
+    화면이 버전을 보내면 항상 비교하고, 정정된 적 있는 공고(bid_notice.source_changed_at)는 버전이 꼭 있어야 한다"""
+    if version is not None:
+        if version != source_fingerprint(db, notice_no):
+            raise ReviewError("검토 화면을 연 뒤 첨부 원문이 바뀌었습니다(정정공고). 화면을 새로고침해 새 원문으로 다시 작성하세요.")
+        return
+    if _corrected(db, notice_no):
+        raise ReviewError("정정공고로 첨부 원문이 바뀐 공고라 원문 버전 확인이 필요합니다. "
+                          "지금은 'AI 초안 불러오기'로 진행해 주세요.")
+
+
+def _draft_version(r):
+    """저장된 초안의 지문 (내용·저장 시각·저장한 사람). 초 단위 시각만으로는 같은 초에 바뀐 걸 못 가린다"""
+    if r is None:
+        return None
+    raw = json.dumps([r["draft"], r["updated_at"], r["updated_by"], r["draft_source"]], ensure_ascii=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def _corrected(db, notice_no):
+    row = db.execute("SELECT source_changed_at FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone()
+    return bool(row and row[0])
+
+
 def save_draft(db, user, kind, notice_no, body, source="ADMIN", llm_run_id=None):
     """PUT /api/admin/reviews/<kind>/<공고번호> {"items": [...]} — 임시 저장 (사용자에게 안 보임)"""
     _require_admin(user)
@@ -297,21 +323,18 @@ def save_draft(db, user, kind, notice_no, body, source="ADMIN", llm_run_id=None)
     items = (body or {}).get("items")
     if not isinstance(items, list):
         raise ReviewError("items 는 목록이어야 합니다.")
-    r = db.execute("SELECT reopened_at, reopen_seen_at FROM admin_review WHERE notice_no=? AND kind=?",
-                   (notice_no, kind)).fetchone()
-    if source != "LLM" and r is not None and r["reopened_at"] and not r["reopen_seen_at"]:
-        # 정정 전에 열어 둔 화면의 저장 → 옛 산식·서류가 새 원문 이름으로 다시 반영될 수 있다
-        raise ReviewError("정정공고로 첨부 원문이 바뀌었습니다. 검토 화면을 새로 열어 새 원문을 확인한 뒤 저장하세요.")
+    if source != "LLM":  # AI 초안은 저장 직전에 원문 버전을 따로 확인한다 (llm_drafts._stale, restore)
+        _check_source_version(db, kind, notice_no, (body or {}).get("source_version"))
     draft = CHECK[kind](db, notice_no, items)
     with db:
         db.execute("""INSERT INTO admin_review (notice_no, kind, status, draft, draft_source, updated_at, updated_by,
-                      llm_run_id) VALUES (?,?,'DRAFT',?,?,?,?,?) ON CONFLICT(notice_no, kind) DO UPDATE SET
+                      llm_run_id, draft_source_sha) VALUES (?,?,'DRAFT',?,?,?,?,?,?) ON CONFLICT(notice_no, kind) DO UPDATE SET
                       status='DRAFT', draft=excluded.draft, draft_source=excluded.draft_source,
                       updated_at=excluded.updated_at, updated_by=excluded.updated_by, reopened_at=NULL,
-                      reopen_seen_at=NULL,
+                      draft_source_sha=excluded.draft_source_sha,
                       llm_run_id=coalesce(excluded.llm_run_id, admin_review.llm_run_id)""",
                    (notice_no, kind, json.dumps(draft, ensure_ascii=False), source, _now(), user.get("user_id"),
-                    llm_run_id))
+                    llm_run_id, source_fingerprint(db, notice_no)))
     return get_review(db, user, kind, notice_no)
 
 
@@ -353,8 +376,9 @@ def _publish_rules(db, notice_no, rows, now):
         ids.append(cur.lastrowid)
 
 
-def publish(db, user, kind, notice_no):
-    """POST /api/admin/reviews/<kind>/<공고번호>/publish — 임시 저장한 초안을 사용자 화면에 반영"""
+def publish(db, user, kind, notice_no, body=None):
+    """POST /api/admin/reviews/<kind>/<공고번호>/publish — 임시 저장한 초안을 사용자 화면에 반영.
+    body {"source_version", "draft_version"}: 화면이 연 원문·초안 (get_review). 보내면 지금과 같아야 반영한다"""
     _require_admin(user)
     kind = _kind(kind)
     r = db.execute("SELECT * FROM admin_review WHERE notice_no=? AND kind=?", (notice_no, kind)).fetchone()
@@ -362,8 +386,21 @@ def publish(db, user, kind, notice_no):
         if not db.execute("SELECT 1 FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone():
             return None
         raise ReviewError("저장한 초안이 없습니다. 먼저 저장하세요.")
+    stale = ReviewError("정정공고로 첨부 원문이 바뀌었습니다. 새 원문으로 초안을 다시 저장한 뒤 반영하세요.")
     if r["reopened_at"]:  # 정정 전에 열어 둔 화면에서 옛 초안을 반영하는 것을 막는다
-        raise ReviewError("정정공고로 첨부 원문이 바뀌었습니다. 새 원문으로 초안을 다시 저장한 뒤 반영하세요.")
+        raise stale
+    if r["draft_source_sha"] and r["draft_source_sha"] != source_fingerprint(db, notice_no):
+        raise stale  # 옛 원문으로 저장한 초안
+    body = body or {}
+    if body.get("draft_version") is not None and body["draft_version"] != _draft_version(r):
+        raise ReviewError("화면을 연 뒤 초안이 바뀌었습니다(AI 초안 등). 화면을 새로고침해 확인한 뒤 반영하세요.")
+    if body.get("source_version") is not None:
+        _check_source_version(db, kind, notice_no, body["source_version"])
+    elif _corrected(db, notice_no) and r["updated_by"] is None:
+        # 정정된 공고에서 AI 가 새로 만든 초안을 관리자가 열어 보지 않고(예: 정정 전에 열어 둔 화면) 반영하는 것을 막는다.
+        # 관리자가 'AI 초안 불러오기'나 저장을 하면 updated_by 가 관리자로 바뀌어 반영할 수 있다
+        raise ReviewError("정정공고로 AI 가 새로 만든 초안은 관리자가 확인해야 합니다. "
+                          "화면을 새로고침한 뒤 'AI 초안 불러오기'로 확인하고 반영하세요.")
     draft = CHECK[kind](db, notice_no, json.loads(r["draft"]))  # 저장 뒤 첨부가 바뀌었을 수도 있어 다시 검사
     now = _now()
     with db:
@@ -584,6 +621,16 @@ def awaiting_publication(db, kind, notice_no):
         return first >= since and db.execute(LIVE_COUNT[kind], (notice_no,)).fetchone()[0] > 0
     except ValueError:
         return False
+
+
+def review_reason(db, kind, notice_no):
+    """검토 중인 이유 → "corrected"(정정공고로 다시 확인 중) 또는 None(처음 확인 중).
+    한 번 반영한 뒤 다시 숨겨지는 건 정정으로 다시 검토할 때뿐이다 (collect.reopen_review)"""
+    if db.execute("SELECT 1 FROM admin_review_publish WHERE notice_no=? AND kind=? LIMIT 1", (notice_no, kind)).fetchone():
+        return "corrected"
+    row = db.execute("SELECT srm_revision FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone()
+    revision = row[0] if row else None
+    return "corrected" if revision and str(revision).isdigit() and int(revision) > 1 else None
 
 
 def documents_under_review(db, notice_no, items, status):
