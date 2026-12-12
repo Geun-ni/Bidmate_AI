@@ -71,7 +71,7 @@ class AdminMembersTest(unittest.TestCase):
         own = admin_members.render_page({**self.admin, "admin_cookie": True})  # 이 화면에서 로그인
         for tab in ("members", "companies"):  # 표마다 저장 버튼 (드롭다운은 저장을 눌러야 반영)
             self.assertIn(f'id="save-{tab}"', own)
-            self.assertIn(f'id="edit-{tab}"', own)  # 수정을 눌러야 드롭다운
+            self.assertIn(f'id="edit-{tab}"', own)  # 수정을 눌러야 입력칸·드롭다운·삭제
         self.assertIn(admin_members.LOGOUT_BUTTON, own)
         self.assertNotIn('id="site-login"', own)
 
@@ -93,7 +93,7 @@ class AdminMembersTest(unittest.TestCase):
         self.assertEqual(self.row(ADMIN)["delete_blocked"], "관리자 계정은 삭제할 수 없습니다.")
         self.assertEqual(self.row("owner@bidmate.test")["delete_companies"], ["가상전기(주)"])  # 혼자인 업체는 같이 삭제
         self.join()
-        self.assertIn("구성원이 남아 있는", self.row("owner@bidmate.test")["delete_blocked"])
+        self.assertIn("구성원이 있는 업체의 소유자", self.row("owner@bidmate.test")["delete_blocked"])
         company = next(c for c in admin_members.list_members(self.db, self.admin)["company_list"]
                        if c["company_id"] == self.company)  # 업체 탭 소유자 드롭다운: 승인된 구성원, 소유자 먼저
         self.assertEqual([(p["email"], p["role"]) for p in company["people"]],
@@ -107,6 +107,8 @@ class AdminMembersTest(unittest.TestCase):
         self.assertEqual(out["deleted"], "member@bidmate.test")
         self.assertIsNone(self.db.execute("SELECT 1 FROM company_user WHERE user_id=?",
                                           (self.member["user_id"],)).fetchone())  # 소속도 같이 정리
+        self.assertIsNotNone(self.db.execute("SELECT withdrawn_at FROM app_user WHERE user_id=?",
+                                             (self.member["user_id"],)).fetchone()[0])  # 회원은 720시간 보관 (#173)
         out = admin_members.delete(self.db, self.admin, self.owner["user_id"])  # 이제 혼자 → 업체도 삭제
         self.assertEqual(out["deleted_companies"], ["가상전기(주)"])
         self.assertIsNone(self.db.execute("SELECT 1 FROM company WHERE company_id=?", (self.company,)).fetchone())
@@ -165,6 +167,16 @@ class AdminMembersTest(unittest.TestCase):
             admin_members.update_email(self.db, self.admin, self.admin["user_id"], {"email": "x@bidmate.test"})
         self.assertIsNone(admin_members.update_email(self.db, self.admin, "없는-id", {"email": "y@bidmate.test"}))
 
+    def test_rename_company(self):
+        out = admin_members.rename_company(self.db, self.admin, self.company, {"company_name": " 새이름전기 "})
+        self.assertEqual(out["company_name"], "새이름전기")
+        self.assertEqual(self.row("owner@bidmate.test")["companies"][0]["company_name"], "새이름전기")
+        with self.assertRaises(companies_api.InputError):  # 빈 이름
+            admin_members.rename_company(self.db, self.admin, self.company, {"company_name": " "})
+        with self.assertRaises(PermissionError):  # 관리자만
+            admin_members.rename_company(self.db, self.owner, self.company, {"company_name": "x"})
+        self.assertIsNone(admin_members.rename_company(self.db, self.admin, "없는-id", {"company_name": "x"}))
+
     def test_unlock(self):
         with self.db:
             self.db.execute("UPDATE app_user SET failed_logins=7, locked_at='2026-12-11T10:00:00' WHERE user_id=?",
@@ -200,6 +212,15 @@ class AdminMembersTest(unittest.TestCase):
             out = admin_members.list_members(self.db, self.admin, "2026-12-09", "2026-12-11", today="2026-12-12")
         self.assertEqual([t["visitors"] for t in out["trend"]], [None, 2, 2])  # 쿠키 적용 전 날은 비움
         self.assertEqual((out["visitors_since"], out["summary"]["visitors"]), ("2026-12-10", 3))
+
+        # 지난 로그(.gz)는 다시 안 읽고, 지금 쓰는 로그가 늘면 다시 읽는다
+        with mock.patch.object(admin_members.gzip, "open", side_effect=AssertionError("gz 다시 읽음")):
+            with open(log, "a", encoding="utf-8") as f:
+                f.write("\n" + line("5.5.5.5", "12/Dec/2026:09:00:00", "bm_vid=A"))
+            got = admin_members.visitor_stats(str(Path(self.tmp) / "access.log*"))
+        self.assertEqual(got["days"]["2026-12-12"], {"visitors": 1, "visits": 1, "returning": 1})
+        (Path(self.tmp) / "access.log.2.gz").unlink()  # 회전으로 지워진 파일은 빠진다
+        self.assertNotIn("2026-12-11", admin_members.visitor_stats(str(Path(self.tmp) / "access.log*"))["days"])
 
 if __name__ == "__main__":
     unittest.main()

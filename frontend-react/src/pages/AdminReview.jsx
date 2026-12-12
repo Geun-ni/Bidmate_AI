@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { downloadAttachment, fetchAdminReview, fetchAdminReviews, fetchEvaluation, publishAdminReview, saveAdminReview } from "../api/client.js";
+import { downloadAttachment, fetchAdminReview, fetchAdminReviewHistory, fetchAdminReviews, fetchEvaluation, publishAdminReview, restoreAdminReview, saveAdminReview } from "../api/client.js";
 import { EmptyState, NoticeBox } from "../components/ui.jsx";
 import { fullDateTime, shortDateTime } from "../lib/format.js";
 import { useAppState } from "../state/AppState.jsx";
@@ -32,12 +32,114 @@ const LLM = {
 // 실패 종류 (ai_status). 모르는 값은 그대로 보여 준다
 const AI_STATUS = {
   source_unavailable: "원문 없음",
+  preflight_failed: "AI 호출 전 확인 실패",
+  api_failed: "AI 호출 오류",
   error: "AI 호출 오류",
+  invalid_response: "AI 응답 형식 오류",
+  validation_failed: "AI 결과 검증 실패",
   waiting: "오늘 호출 한도",
   empty: "결과 0개",
   save_failed: "저장 검사 실패",
+  already_reviewed: "이미 관리자가 검토함",
+  failed: "실패",
 };
-const llmWhy = (llm) => (llm?.state === "FAILED" ? [AI_STATUS[llm.ai_status] ?? llm.ai_status, llm.reason].filter(Boolean).join(" · ") : "");
+/* AI 실패 사유(백엔드 ai/llm_evaluation.py·llm_documents.py 의 영어 문구) → 한국어 설명. 원문은 옆에 그대로 둔다 */
+const REASON_KO = [
+  // 배점 구조·점수
+  ["FULL parent row must be a GROUP", "하위 항목이 묶음(GROUP)이 아닌 행 아래에 달려 있음"],
+  ["Invalid FULL row hierarchy", "배점 행의 상위·하위 연결이 잘못됨"],
+  ["An evaluation item exceeds its parent score cap", "하위 항목 점수가 상위 항목 배점을 넘음"],
+  ["Extracted scores do not match the stated total", "항목 점수 합이 문서에 적힌 총점과 다름"],
+  ["Full extraction incomplete; draft cannot be saved", "배점표를 끝까지 뽑지 못해 초안을 저장하지 않음"],
+  ["FORMULA row needs a formula", "산식 행에 산식이 없음"],
+  ["Pass score requires a numeric threshold", "기준점수 행에 숫자 기준점수가 없음"],
+  ["Invalid max_score", "배점 값이 잘못됨"],
+  ["Unknown evaluation type", "알 수 없는 배점 종류"],
+  ["parameters must be a JSON object string", "설정값 형식이 잘못됨"],
+  ["Rounding mode and precision must be specified together", "반올림 방식과 자릿수가 함께 있어야 함"],
+  ["Rounding rule must be supported by the quoted text", "반올림 규칙이 근거 문장에 없음"],
+  ["Rounding precision does not match the quoted digit", "반올림 자릿수가 근거 문장과 다름"],
+  // 금액 구간
+  ["An explicitly quoted price band must be supplied", "원문에 있는 금액 구간을 넣지 않음"],
+  ["Evaluation rule is outside the notice's estimated price range", "배점 기준이 이 공고의 추정가격 구간과 맞지 않음"],
+  ["Price band does not match the quoted amount or boundary", "금액 구간이 근거 문장의 금액·경계와 다름"],
+  ["Price band requires won amounts and explicit boundary inclusivity", "금액 구간에 원 단위 금액과 이상·미만 구분이 필요함"],
+  ["Price band requires a quote from the source", "금액 구간에 원문 근거가 없음"],
+  ["Price band requires a bound", "금액 구간에 경계 금액이 없음"],
+  ["Price band has an empty range", "금액 구간 범위가 비어 있음"],
+  ["Invalid price band", "금액 구간이 잘못됨"],
+  // 근거
+  ["Source quote is not in the original document", "근거 인용문이 원문 글자와 일치하지 않음"],
+  ["Source quote does not occur in original", "근거 인용문이 원문 글자와 일치하지 않음"],
+  ["REVIEW source quote not found; inspect original before LLM", "확인할 행의 근거 문장을 원문에서 찾지 못함"],
+  ["Name and source evidence required", "항목 이름이나 근거가 없음"],
+  ["Invalid source attachment", "근거 첨부 번호가 잘못됨"],
+  ["Unknown source attachment", "근거 첨부 번호가 잘못됨"],
+  ["Not all source documents were covered", "원문 첨부를 모두 읽지 않음"],
+  ["Invalid covered attachment IDs", "읽은 첨부 번호가 잘못됨"],
+  ["LLM cannot verify its own result", "AI가 스스로 '확인됨'으로 표시함"],
+  // 서류
+  ["Document name must be a concise single item", "서류 이름에 여러 서류가 묶여 있음"],
+  ["Invalid requirement type", "필수 여부 값이 잘못됨"],
+  ["Invalid stage or department", "제출 단계나 제출처가 잘못됨"],
+  ["Supervisor stage/department mismatch", "감독부서 제출 단계와 제출처가 맞지 않음"],
+  ["Invalid item fields", "서류 항목 칸이 잘못됨"],
+  ["items must be an array", "서류 목록 형식이 잘못됨"],
+  // 원문·대상
+  ["No readable source; reparse or OCR before LLM", "읽을 수 있는 원문이 없음, 다시 읽기나 OCR 필요"],
+  ["No readable criteria document", "읽을 수 있는 적격심사 기준서가 없음"],
+  ["Readable notice and criteria are required for LLM drafts", "공고문과 기준서를 둘 다 읽어야 함"],
+  ["Both NOTICE and CRITERIA documents are needed", "공고문과 기준서가 둘 다 필요함"],
+  ["Missing/empty source content", "원문 내용이 비어 있음"],
+  ["Missing readable source", "읽을 수 있는 원문이 없음"],
+  ["No attachments for notice", "첨부파일이 없음"],
+  ["LLM input exceeds the configured size limit", "원문이 너무 길어 AI에 보낼 수 없음"],
+  ["Input exceeds --max-chars", "원문이 너무 길어 AI에 보낼 수 없음"],
+  ["Existing LLM or user edits require manual review", "이미 AI·관리자가 고친 행이 있어 직접 검토 필요"],
+  ["Existing rows have no REVIEW item; inspect parser result", "확인할 행이 없음, 규칙 추출 결과 점검 필요"],
+  ["Notice is not marked for evaluation LLM fallback", "AI 초안 대상 공고가 아님"],
+  ["Human-reviewed notice is protected", "관리자가 검토한 공고라 덮어쓰지 않음"],
+  ["Source or parser results changed during LLM call", "AI가 작업하는 동안 원문이 바뀜"],
+  ["Source changed during extraction", "AI가 작업하는 동안 원문이 바뀜"],
+  ["Draft does not match current notice, mode, and source version", "초안이 지금 공고·원문 버전과 맞지 않음"],
+  ["LLM did not cover every REVIEW row", "확인할 행을 모두 처리하지 않음"],
+  ["REVIEW may update each existing REVIEW row once", "확인할 행을 잘못 고침"],
+  ["REVIEW cannot change the target row category", "확인할 행의 분류를 바꿈"],
+  // 응답·호출
+  ["Model returned no items", "AI가 항목을 하나도 내지 않음"],
+  ["Model refused extraction", "AI가 추출을 거부함"],
+  ["Incomplete/failed response", "AI 응답이 중간에 끊기거나 실패함"],
+  ["Response has no structured output", "AI 응답에 정해진 형식의 결과가 없음"],
+  ["OpenAI response was not valid JSON", "AI 응답 형식이 깨짐"],
+  ["Invalid provider response", "AI 응답 형식이 깨짐"],
+  ["Invalid LLM result", "AI 결과 형식이 잘못됨"],
+  ["Invalid extraction object", "AI 결과 형식이 잘못됨"],
+  ["Invalid issues", "AI 결과 형식이 잘못됨"],
+  ["Invalid rows", "AI 결과 형식이 잘못됨"],
+  ["Invalid row fields", "AI 결과 형식이 잘못됨"],
+  ["OpenAI connection failed", "AI 서버에 연결하지 못함"],
+  ["Ollama connection failed", "AI 서버에 연결하지 못함"],
+  ["OPENAI_API_KEY is required", "서버에 AI 키가 설정되지 않음"],
+  ["Set OPENAI_API_KEY", "서버에 AI 키가 설정되지 않음"],
+];
+const REASON_KO_RE = [
+  [/(OpenAI|Ollama) HTTP 429/, "AI 호출이 너무 많아 거절됨, 잠시 뒤 다시 시도"],
+  [/(OpenAI|Ollama) HTTP 5\d\d/, "AI 서버 오류"],
+  [/(OpenAI|Ollama) HTTP \d+/, "AI 호출이 거절됨"],
+  [/Missing \w+/, "필요한 칸이 비어 있음"],
+  [/Invalid \w+/, "값이 잘못됨"],
+];
+const reasonKo = (t) => {
+  if (!t || /[가-힣]/.test(t)) return ""; // 이미 한국어면 그대로
+  return REASON_KO.find(([en]) => t.includes(en))?.[1] ?? REASON_KO_RE.find(([re]) => re.test(t))?.[1] ?? "";
+};
+/** 영어 사유에 한국어 설명을 붙인다: "한국어 설명 (원문)". short 면 한국어만 (설명이 없으면 원문) */
+const withKo = (t, short = false) => {
+  const ko = reasonKo(t);
+  return ko ? (short ? ko : `${ko} (${t})`) : t;
+};
+/** 실패 사유. 목록은 짧게(short: 한국어만), 상세는 영어 원문까지 */
+const llmWhy = (llm, short = false) => (llm?.state === "FAILED" ? [AI_STATUS[llm.ai_status] ?? llm.ai_status, withKo(llm.reason, short)].filter(Boolean).join(" · ") : "");
 const llmPending = (llm) => llm?.state === "QUEUED" || llm?.state === "RUNNING";
 const POLL_MS = 15000; // 대기·생성 중이면 이 간격으로 다시 조회
 
@@ -52,7 +154,7 @@ function LlmPanel({ llm }) {
   if (!llm) return <p className="xsmall muted">이 공고는 AI 초안을 만든 기록이 없습니다.</p>;
   const s = LLM[llm.state] ?? { label: llm.state };
   const failed = llm.state === "FAILED";
-  const notes = [...(llm.validation_errors ?? []), ...(llm.issues ?? [])].map((x) => (typeof x === "string" ? x : x.message ?? x.reason ?? JSON.stringify(x)));
+  const notes = [...(llm.validation_errors ?? []), ...(llm.issues ?? [])].map((x) => withKo(typeof x === "string" ? x : x.message ?? x.reason ?? JSON.stringify(x)));
   return (
     <NoticeBox tone={failed ? "danger" : llmPending(llm) ? "info" : "ok"} icon={failed ? "!" : "i"}>
       <strong>{s.label}</strong>
@@ -182,7 +284,7 @@ function ReviewList({ kind, onOpen }) {
               <span className="xsmall muted arv-meta">
                 초안 <span className="num">{r.draft_count}</span> · 반영 <span className="num">{r.live_count}</span>
                 {r.updated_at && <><br />수정 {shortDateTime(r.updated_at)}</>}
-                {r.llm?.state === "FAILED" && <><br /><span className="arv-llm-why">AI 실패: {llmWhy(r.llm) || "사유 없음"}</span></>}
+                {r.llm?.state === "FAILED" && <><br /><span className="arv-llm-why">AI 실패: {llmWhy(r.llm, true) || "사유 없음"}</span></>}
               </span>
             </button>
           </li>
@@ -254,6 +356,25 @@ function ReviewDetail({ kind, no, onBack }) {
       setState({ busy: "", error: e.message, done: "" });
     }
   };
+  // 저장된 AI 초안으로 편집본을 되돌린다. 공개 목록은 다시 반영할 때까지 그대로 (#141)
+  const restore = async (run) => {
+    const ask = [
+      dirty && "저장하지 않은 변경이 있습니다. 불러오면 지금 편집한 내용은 사라집니다.",
+      `AI 초안 #${run.run_id} (${run.item_count}개)를 편집본으로 불러올까요?`,
+      "지금 사용자에게 보이는 목록은 '서버 반영'을 누르기 전까지 그대로입니다.",
+    ].filter(Boolean).join("\n\n");
+    if (!window.confirm(ask)) return;
+    setState({ busy: "restore", error: "", done: "" });
+    try {
+      const r = await restoreAdminReview(kind, no, run.run_id);
+      setRv(r);
+      setItems(r.draft ?? []);
+      setDirty(false);
+      setState({ busy: "", error: "", done: `AI 초안(#${run.run_id})을 편집본으로 불러와 임시 저장했습니다. 원문과 비교해 확인한 뒤 '서버 반영'을 눌러야 사용자 화면이 바뀝니다.` });
+    } catch (e) {
+      setState({ busy: "", error: e.message, done: "" });
+    }
+  };
 
   if (!rv) {
     return state.error ? (
@@ -288,6 +409,13 @@ function ReviewDetail({ kind, no, onBack }) {
       </div>
 
       <LlmPanel llm={rv.llm} />
+      <HistoryPanel
+        kind={kind}
+        no={no}
+        version={[rv.updated_at, rv.published_at, rv.llm?.run_id, rv.llm?.state].join("|")}
+        busy={Boolean(state.busy)}
+        onRestore={restore}
+      />
 
       {rv.status === "DRAFT" && rv.published_at && (
         <NoticeBox tone="warn" icon="!">반영한 뒤 다시 고쳐 저장한 상태입니다. 다시 반영할 때까지 사용자 화면에는 이전에 반영한 내용이 보입니다.</NoticeBox>
@@ -314,7 +442,7 @@ function ReviewDetail({ kind, no, onBack }) {
         </aside>
 
         <section className="card card-pad arv-editor" aria-label="편집">
-          {kind === "documents" ? <DocEditor items={items} onChange={edit} noticeNo={rv.notice_no} title={rv.title} /> : <RuleEditor items={items} onChange={edit} />}
+          {kind === "documents" ? <DocEditor items={items} onChange={edit} noticeNo={rv.notice_no} title={rv.title} /> : <RuleEditor items={items} onChange={edit} noticeNo={rv.notice_no} title={rv.title} />}
         </section>
       </div>
 
@@ -337,6 +465,150 @@ function ReviewDetail({ kind, no, onBack }) {
         </button>
       </div>
     </div>
+  );
+}
+
+/* ───────── AI 초안 기록: 최초 AI 초안 ↔ 최종 반영본 비교, 실행 목록과 불러오기 (#141, 백엔드 #140) ───────── */
+const FIELD_LABELS = {
+  name: "이름", stage: "제출 단계", submit_to: "제출처", requirement_type: "필수 여부", alternative_group: "대체 묶음",
+  condition_note: "제출 조건", validity_note: "유효기간", source_attachment_id: "근거 첨부", source_location: "근거 위치",
+  source_quote: "근거 인용", item_name: "항목 이름", category: "분류", rule_type: "종류", max_score: "배점",
+  formula: "산식", parameters: "설정값", input_key: "입력값", rounding_digits: "반올림 자리", rounding_mode: "반올림 방식",
+  attachment_id: "근거 첨부",
+};
+const FIELD_VALUES = { stage: STAGES, submit_to: SUBMIT_TO, requirement_type: REQUIREMENTS, category: CATEGORIES, rule_type: RULE_TYPES };
+
+const itemLabel = (kind, it) =>
+  kind === "documents"
+    ? `${STAGES[it.stage] ?? it.stage ?? "-"} · ${it.name || "(이름 없음)"}`
+    : `${CATEGORIES[it.category] ?? it.category ?? "-"} · ${it.item_name || "(이름 없음)"}`;
+
+function fieldValue(field, v) {
+  if (v == null || v === "") return "(없음)";
+  if (typeof v === "boolean") return v ? "예" : "아니오";
+  if (typeof v === "object") return JSON.stringify(v);
+  return FIELD_VALUES[field]?.[v] ?? String(v);
+}
+const clip = (t, n = 80) => (t.length > n ? `${t.slice(0, n)}…` : t);
+
+function HistoryPanel({ kind, no, version, busy, onRestore }) {
+  const [h, setH] = useState(null);
+  const [error, setError] = useState("");
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    let off = false;
+    setError("");
+    fetchAdminReviewHistory(kind, no)
+      .then((r) => !off && setH(r))
+      .catch((e) => !off && setError(e.message));
+    return () => { off = true; };
+  }, [kind, no, version]);
+
+  if (error) return <p className="xsmall muted">AI 초안 기록을 불러오지 못했습니다: {error}</p>;
+  if (!h) return null;
+  const c = h.compare;
+  const runs = h.runs ?? [];
+  const published = new Set((h.publishes ?? []).map((p) => p.llm_run_id).filter((x) => x != null));
+  const changes = c?.final ? c.added.length + c.removed.length + c.changed.length : 0;
+  const summary = !c
+    ? "비교할 AI 초안 기록이 없습니다"
+    : c.final == null
+      ? `처음 AI 초안 ${c.original.length}개 · 아직 서버에 반영하지 않음`
+      : `처음 AI 초안 ${c.original.length}개 → 최종 반영 ${c.final.length}개 · ${changes ? `바뀐 곳 ${changes}개` : "AI 초안 그대로 반영"}`;
+
+  return (
+    <section className="card card-pad arv-history" aria-labelledby="arv-history-title">
+      <button type="button" className="arv-history-head" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        <h3 id="arv-history-title" className="card-title">AI 초안 기록</h3>
+        <span className="small muted">{summary}</span>
+        <span className="arv-history-toggle small">{open ? "접기 ▴" : "펼치기 ▾"}</span>
+      </button>
+      {open && (
+        <div className="arv-history-body">
+          {c ? (
+            <div className="arv-compare">
+              <h4 className="small">처음 AI 초안 (#{c.run_id}) ↔ {c.final ? "마지막 반영본" : "반영본 없음"}</h4>
+              {c.final == null ? (
+                <p className="xsmall muted">아직 서버에 반영하지 않아 비교할 최종본이 없습니다. 반영하면 여기에서 처음 AI 초안과 비교합니다.</p>
+              ) : changes === 0 ? (
+                <p className="xsmall muted">처음 AI 초안과 마지막 반영본이 같습니다.</p>
+              ) : (
+                <ul className="arv-diff">
+                  {c.added.map((it, i) => (
+                    <li key={`a${i}`} className="arv-diff-add"><span className="arv-diff-mark">추가</span>{itemLabel(kind, it)}</li>
+                  ))}
+                  {c.removed.map((it, i) => (
+                    <li key={`r${i}`} className="arv-diff-del"><span className="arv-diff-mark">삭제</span>{itemLabel(kind, it)}</li>
+                  ))}
+                  {c.changed.map((x, i) => (
+                    <li key={`c${i}`} className="arv-diff-mod">
+                      <span className="arv-diff-mark">수정</span>{itemLabel(kind, x.after)}
+                      <ul className="xsmall">
+                        {x.fields.map((f) => {
+                          let b = fieldValue(f, x.before[f]);
+                          let a = fieldValue(f, x.after[f]);
+                          // 배점 설정값은 편집기와 같은 요약으로 (요약이 같으면 원래 값 그대로)
+                          if (f === "parameters" && kind === "rules" && paramSummary(x.before) !== paramSummary(x.after)) {
+                            b = paramSummary(x.before) || b;
+                            a = paramSummary(x.after) || a;
+                          }
+                          return (
+                            <li key={f} title={`${b} → ${a}`}>
+                              <strong>{FIELD_LABELS[f] ?? f}</strong> <span className="muted">{clip(b)}</span> → {clip(a)}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <details className="arv-original">
+                <summary className="xsmall">처음 AI 초안 {c.original.length}개 보기</summary>
+                <ol className="xsmall">{c.original.map((it, i) => <li key={i}>{itemLabel(kind, it)}</li>)}</ol>
+              </details>
+            </div>
+          ) : (
+            <p className="xsmall muted">이 공고는 AI가 만든 초안 기록이 없습니다. 관리자가 직접 입력했거나 기록을 남기기 전에 만든 공고입니다.</p>
+          )}
+
+          {runs.length > 0 && (
+            <div className="arv-runs">
+              <h4 className="small">AI 실행 {runs.length}회 (최신순)</h4>
+              <ul>
+                {runs.map((r) => (
+                  <li key={r.run_id} className="arv-run">
+                    <span className="arv-run-main">
+                      <span className="num">#{r.run_id}</span>
+                      <LlmBadge llm={r} />
+                      {r.state === "DONE" && <span className="xsmall">{r.item_count}개</span>}
+                      {c?.run_id === r.run_id && <span className="badge badge-outline">비교 기준</span>}
+                      {published.has(r.run_id) && <span className="badge badge-ok">반영에 사용</span>}
+                      {r.source_changed && <span className="badge badge-warn">원문 바뀜(정정공고)</span>}
+                    </span>
+                    <span className="xsmall muted num">
+                      {fullDateTime(r.finished_at || r.queued_at)}
+                      {r.model && ` · ${r.model}`}
+                    </span>
+                    {llmWhy(r) && <span className="xsmall arv-llm-why">{llmWhy(r)}</span>}
+                    {r.restorable ? (
+                      <button type="button" className="btn btn-sm" disabled={busy} onClick={() => onRestore(r)}>이 AI 초안 불러오기</button>
+                    ) : (
+                      r.state === "DONE" && (
+                        <span className="xsmall muted">
+                          {r.source_changed ? "원문이 바뀌어 불러올 수 없습니다. 새 원문으로 초안을 다시 만들어야 합니다." : r.item_count === 0 ? "불러올 항목이 없습니다." : "원문 버전 기록이 없어 불러올 수 없습니다."}
+                        </span>
+                      )
+                    )}
+                  </li>
+                ))}
+              </ul>
+              <p className="xsmall muted">불러오면 편집본만 바뀌고, 사용자 화면은 '서버 반영'을 누를 때까지 그대로입니다. '되돌리기'는 마지막 저장본을 다시 읽습니다.</p>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -665,11 +937,24 @@ function toDraftRows(rules) {
 }
 
 /** 다른 공고의 배점 가져오기 (#129). 원본 공고는 읽기만 하고, 가져온 배점은 이 공고 초안에만 들어간다 (저장 전까지 서버에 안 나감) */
-function RulesImport({ hasItems, onApply, onClose }) {
+const IMPORT_MAX = 20; // 가져오기 목록에 보이는 공고 수
+function RulesImport({ noticeNo, title, hasItems, onApply, onClose }) {
+  const { notices } = useAppState();
   const [no, setNo] = useState("");
   const [st, setSt] = useState({ loading: false, error: "", found: null });
-  const find = async () => {
-    const q = no.trim().toUpperCase();
+  // 검색어(공고명·공고번호)에 맞는 공고. 비우면 이 공고와 이름이 비슷한 순. 기준서가 있는 공고만 (PQ 제외)
+  const mine = useMemo(() => words(title), [title]);
+  const list = useMemo(() => {
+    const key = no.trim().toUpperCase();
+    return notices
+      .filter((n) => n.id !== noticeNo && !n.isPq && n.attachments?.some((a) => a.kind === "적격심사기준"))
+      .filter((n) => !key || n.id.toUpperCase().includes(key) || n.title.toUpperCase().includes(key))
+      .map((n) => ({ n, score: [...words(n.title)].filter((w) => mine.has(w)).length }))
+      .sort((a, b) => b.score - a.score || a.n.id.localeCompare(b.n.id))
+      .map(({ n }) => ({ id: n.id, title: n.title, criteria: n.attachments.filter((a) => a.kind === "적격심사기준").map((a) => a.name).join(", ") }));
+  }, [notices, noticeNo, mine, no]);
+  const find = async (pick) => {
+    const q = (pick ?? no).trim().toUpperCase();
     if (!q) return;
     setSt({ loading: true, error: "", found: null });
     try {
@@ -690,10 +975,26 @@ function RulesImport({ hasItems, onApply, onClose }) {
     <div className="arr-import card card-pad">
       <p className="small"><strong>다른 공고에서 배점 가져오기</strong> — 같은 적격심사기준을 쓰는 공고의 배점·산식·설정값을 그대로 가져옵니다. 원본 공고는 바뀌지 않습니다.</p>
       <div className="arr-import-row">
-        <input className="input input-sm" value={no} placeholder="공고번호 (예: E012608284)" aria-label="가져올 공고번호" onChange={(e) => setNo(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), find())} />
-        <button type="button" className="btn btn-sm" onClick={find} disabled={st.loading || !no.trim()}>{st.loading ? "찾는 중…" : "찾기"}</button>
+        <input className="input input-sm" value={no} placeholder="공고명·공고번호 (비우면 비슷한 공고 순)" aria-label="가져올 공고 찾기" onChange={(e) => setNo(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), find())} />
+        <button type="button" className="btn btn-sm" onClick={() => find()} disabled={st.loading || !no.trim()}>{st.loading ? "찾는 중…" : "찾기"}</button>
         <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>닫기</button>
       </div>
+      {list.length > 0 ? (
+        <ul className="arr-import-list">
+          {list.slice(0, IMPORT_MAX).map((n) => (
+            <li key={n.id} className={st.found?.no === n.id ? "on" : undefined}>
+              <span className="arr-import-title">
+                <strong>{n.title}</strong>
+                <span className="xsmall muted"><span className="num">{n.id}</span>{n.criteria && ` · 기준서: ${n.criteria}`}</span>
+              </span>
+              <button type="button" className="btn btn-sm" onClick={() => find(n.id)} disabled={st.loading}>배점 보기</button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="xsmall muted">목록에 맞는 공고가 없습니다. 마감된 공고는 공고번호를 정확히 넣고 [찾기]를 누르세요.</p>
+      )}
+      {list.length > IMPORT_MAX && <p className="xsmall muted">{list.length}건 중 {IMPORT_MAX}건만 보입니다. 검색어를 더 넣어 좁혀 주세요.</p>}
       {st.error && <p className="small arr-import-error">{st.error}</p>}
       {f && (
         <div className="arr-import-found">
@@ -829,7 +1130,7 @@ function ParamFields({ it, setParams }) {
   );
 }
 
-function RuleEditor({ items, onChange }) {
+function RuleEditor({ items, onChange, noticeNo, title }) {
   const [open, setOpen] = useState(null); // 펼쳐 고치는 행 번호(0부터)
   const [importing, setImporting] = useState(false);
   const set = (i, patch) => onChange(items.map((it, j) => (j === i ? { ...it, ...patch } : it)));
@@ -879,6 +1180,8 @@ function RuleEditor({ items, onChange }) {
       </div>
       {importing && (
         <RulesImport
+          noticeNo={noticeNo}
+          title={title}
           hasItems={items.length > 0}
           onClose={() => setImporting(false)}
           onApply={(rows) => {

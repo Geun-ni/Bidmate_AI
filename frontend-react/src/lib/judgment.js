@@ -49,6 +49,9 @@ function codeItem(key, cond, held, { partialIsMismatch }) {
   // 수동심사라도 면허를 하나도 보유하지 않으면 AND·OR 어느 쪽이든 참가할 수 없다
   if (it.mode === "MANUAL" && have.length === 0 && partialIsMismatch)
     return { ...out, status: "MISMATCH", reason: `수동심사 항목이지만 요구 면허 ${required.length}개 중 보유한 면허가 없습니다.` };
+  // 모두 보유하면 AND/OR 은 상관없다. 수동심사라 공고문의 추가 참가 조건만 확인하면 된다 (#155)
+  if (it.mode === "MANUAL" && have.length === required.length)
+    return { ...out, status: "REVIEW", reason: `${key === "license" ? "면허는" : "자격은"} 보유하고 있습니다. SRM이 담당자 수동심사로 지정한 공고라, 공고문 추가 참가 조건을 확인하세요.` };
   if (it.mode === "MANUAL")
     return { ...out, status: "REVIEW", reason: `수동심사 항목이라 결합 조건(AND/OR)을 추측하지 않습니다. 요구 ${required.length}개 중 ${have.length}개 보유.` };
   if (have.length === required.length)

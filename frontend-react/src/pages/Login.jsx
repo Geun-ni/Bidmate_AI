@@ -20,7 +20,7 @@ export default function Login() {
   const [mode, setMode] = useState("login"); // login | signup
   // 아이디 저장: 이메일만 이 브라우저에 둔다 (비밀번호는 저장하지 않음)
   const [savedEmail] = useState(() => storage.load(SAVED_EMAIL, ""));
-  const [form, setForm] = useState({ email: location.state?.email ?? savedEmail, password: "", password2: "", displayName: "", code: "" });
+  const [form, setForm] = useState({ email: location.state?.email ?? savedEmail, password: "", password2: "", displayName: "", code: "", codeOk: false });
   const [saveId, setSaveId] = useState(Boolean(savedEmail));
   const [remember, setRemember] = useState(false); // 로그인 유지
   const [mailAlerts, setMailAlerts] = useState(false); // 가입: 메일로도 알림 받기 (#105)
@@ -43,6 +43,7 @@ export default function Login() {
       if (form.password.length < 8) return setError("비밀번호는 8자 이상입니다.");
       if (form.password !== form.password2) return setError("비밀번호 확인이 일치하지 않습니다.");
       if (form.code.length !== 6) return setError("이메일로 받은 인증번호 6자리를 입력하세요.");
+      if (!form.codeOk) return setError("인증번호 옆 [확인]을 눌러 번호를 확인해 주세요.");
     }
     setBusy(true);
     submitting.current = true;
@@ -62,7 +63,7 @@ export default function Login() {
         submitted.current = false;
         setSignedUp(true);
         setMode("login");
-        setForm((f) => ({ ...f, password: "", password2: "", code: "" }));
+        setForm((f) => ({ ...f, password: "", password2: "", code: "", codeOk: false }));
         return;
       }
       navigate(signedUp ? "/company" : from, { replace: true });
@@ -107,7 +108,7 @@ export default function Login() {
             <input className="input" type="email" autoComplete="email" required value={form.email} onChange={(e) => set({ email: e.target.value })} />
             {mode === "login" && <span className="field-hint">아이디는 가입한 이메일입니다.</span>}
           </label>
-          {mode === "signup" && <EmailCode email={form.email} purpose="signup" code={form.code} onCode={(code) => set({ code })} />}
+          {mode === "signup" && <EmailCode email={form.email} purpose="signup" code={form.code} verified={form.codeOk} onCode={(code) => set({ code, codeOk: false })} onVerified={() => set({ codeOk: true })} />}
           <label className="field span-2">
             <span className="field-label">비밀번호<span className="req">*</span></span>
             <input className="input" type="password" autoComplete={mode === "login" ? "current-password" : "new-password"} required value={form.password} onChange={(e) => set({ password: e.target.value })} />
@@ -155,12 +156,17 @@ export default function Login() {
         )}
       </section>
 
+      {mode === "signup" && (
+        <p className="small muted auth-policy">
+          가입하면 <Link to="/terms" target="_blank" rel="noreferrer">이용약관</Link>과 <Link to="/privacy" target="_blank" rel="noreferrer">개인정보처리방침</Link>에 동의한 것으로 봅니다.
+        </p>
+      )}
       {error && <NoticeBox tone="danger" icon="!">{error}</NoticeBox>}
 
       <div className="form-actions">
         <Link to="/" className="btn">취소</Link>
         <span className="spacer" />
-        <button type="submit" className="btn btn-primary" disabled={busy || !form.email || !form.password}>
+        <button type="submit" className="btn btn-primary" disabled={busy || !form.email || !form.password || (mode === "signup" && !form.codeOk)}>
           {busy ? "처리 중…" : mode === "login" ? "로그인" : "가입하기"}
         </button>
       </div>

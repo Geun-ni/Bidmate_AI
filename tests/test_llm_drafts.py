@@ -120,13 +120,14 @@ class LlmDraftsTest(unittest.TestCase):
         self.assertIn(self.ok, out["documents"]["saved"])
         self.assertIn(self.ok, out["rules"]["saved"])
 
-    def test_confirmed_missing_is_recorded(self):  # 확보 여부가 확인됐는데(0·1) 원문이 없으면 지금처럼 '원문 없음'
+    def test_confirmed_missing_is_not_ai_failure(self):  # 확보 여부가 확인됐는데(0·1) 원문이 없어도 AI 실패로 안 남김 (#181)
         with self.db:
             self.db.execute("UPDATE bid_notice SET notice_doc_found=1, criteria_doc_found=0 WHERE notice_no=?",
                             (self.empty,))
         out = llm_drafts.run(self.db, self.drafts_ok(), now="2000-01-01", log=lambda s: None)
         self.assertIn(self.empty, out["documents"]["skipped"])
-        self.assertEqual(sorted(self.runs(self.empty)), [("documents", "FAILED"), ("rules", "FAILED")])
+        self.assertEqual(self.runs(self.empty), [])
+        self.assertNotIn(("documents", self.empty), self.calls)
 
     def test_none_and_failure_retry_next_day(self):
         def boom(no):
@@ -331,6 +332,54 @@ class FullDraftTest(unittest.TestCase):
         self.assertEqual(next((r["source_changed"], r["restorable"]) for r in h["runs"] if r["run_id"] == good),
                          (True, False))
         self.assertEqual(admin_review.get_review(self.db, admin, "documents", self.new)["status"], "DRAFT")  # 편집본 유지
+
+    def test_run_detail_shows_failed_responses(self):  # #177 실패한 실행의 원래 응답·검증 실패 이유
+        admin = {"is_admin": True, "user_id": None}
+        base = {k: v for k, v in self.full(self.new, []).items() if k not in ("items", "original_result")}
+        cases = [  # (AI 결과, 기대 분류, 원래 항목 수). 성공하면 다시 안 돌아서 성공은 마지막
+            ({**base, "status": "api_failed", "items": [], "original_result": None}, "none", None),
+            ({**base, "status": "empty", "items": [], "original_result": {"items": []}}, "empty", 0),
+            ({**base, "status": "validation_failed", "items": [], "reason": "근거 없음",
+              "original_result": {"items": [self.doc("가"), self.doc("나")]}}, "all_rejected", 2),
+            ({**base, "status": "validation_failed", "items": [], "original_result": {"뭔가": 1}}, "unknown", None),
+            ({**self.full(self.new, [self.doc()])}, "ok", 2),                  # 성공 (2개 중 1개 탈락)
+        ]
+        for result, _, _ in cases:
+            self.run_docs(lambda db, no, r=result: r, notices={self.new})
+        ids = [r["id"] for r in self.runs(self.new)]
+        for run_id, (result, response, count) in zip(ids, cases):
+            d = admin_review.run_detail(self.db, admin, "documents", self.new, str(run_id))
+            self.assertEqual((d["response"], d["original_count"]), (response, count), result["status"])
+            self.assertEqual(d["original_result"], result["original_result"])
+        self.assertEqual(len(ids), len(cases))
+        failed = admin_review.run_detail(self.db, admin, "documents", self.new, ids[2])
+        self.assertEqual((failed["state"], failed["items"], failed["reason"]), ("FAILED", [], "근거 없음"))
+        self.assertEqual(failed["validation_errors"], ["버린 항목: 근거 없음"])
+        self.assertFalse(failed["restorable"])
+        h = admin_review.history(self.db, admin, "documents", self.new)  # 목록에는 분류·개수만, 비교는 성공한 실행 기준
+        self.assertEqual([r["response"] for r in h["runs"]], ["ok", "unknown", "all_rejected", "empty", "none"])
+        self.assertNotIn("original_result", h["runs"][0])
+        self.assertEqual(h["compare"]["run_id"], ids[-1])
+        with self.db:  # 성공한 뒤에 실패한 실행 (다시 돌린 경우): 그 실행 ID로 조회되고 비교 기준은 성공한 실행 그대로
+            cols = [r[1] for r in self.db.execute("PRAGMA table_info(llm_draft_run)") if r[1] != "id"]
+            later = self.db.execute(f"INSERT INTO llm_draft_run ({', '.join(cols)}) SELECT {', '.join(cols)} "
+                                    "FROM llm_draft_run WHERE id=?", (ids[2],)).lastrowid
+        self.assertEqual(admin_review.run_detail(self.db, admin, "documents", self.new, later)["response"], "all_rejected")
+        self.assertEqual(admin_review.history(self.db, admin, "documents", self.new)["compare"]["run_id"], ids[-1])
+        with self.db:  # 아직 안 끝난 실행
+            self.db.execute("UPDATE llm_draft_run SET state='RUNNING' WHERE id=?", (ids[0],))
+        self.assertEqual(admin_review.run_detail(self.db, admin, "documents", self.new, ids[0])["response"], "pending")
+        self.run_docs(lambda db, no: self.full(no, [self.doc()]), notices={self.old})
+        other = self.runs(self.old)[0]["id"]
+        for kind, no, run_id in (("documents", self.new, other), ("rules", self.new, ids[-1]),  # 다른 공고·종류
+                                 ("documents", self.new, "abc"), ("documents", self.new, ids[-1] + 999)):
+            self.assertIsNone(admin_review.run_detail(self.db, admin, kind, no, run_id))
+        with self.assertRaises(PermissionError):
+            admin_review.run_detail(self.db, {"is_admin": False}, "documents", self.new, ids[-1])
+        with self.assertRaises(admin_review.ReviewError):  # 실패한 실행은 계속 불러오기 불가
+            admin_review.restore(self.db, admin, "documents", self.new, {"run_id": ids[2]})
+        self.assertEqual(admin_review.restore(self.db, admin, "documents", self.new,
+                                              {"run_id": ids[-1]})["status"], "DRAFT")  # 성공한 실행은 그대로 됨
 
 
 if __name__ == "__main__":

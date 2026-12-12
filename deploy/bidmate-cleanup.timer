@@ -1,0 +1,11 @@
+# 매일 04시(한국 시간)에 bidmate-cleanup.service 실행. 서버 경로: /etc/systemd/system/bidmate-cleanup.timer
+# 서버가 꺼져 있어 놓치면 켜진 뒤 한 번 실행 (Persistent). 다음 실행 시각: systemctl list-timers bidmate-cleanup
+[Unit]
+Description=BidMate daily retention cleanup at 04:00 KST
+
+[Timer]
+OnCalendar=*-*-* 04:00:00 Asia/Seoul
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -124,8 +124,12 @@ export const login = (email, password, remember) => request("POST", "/api/auth/l
 export const signup = (body) => request("POST", "/api/auth/signup", body);
 /** 인증번호 메일 (purpose: signup | reset) → { message, expires_in } */
 export const requestEmailCode = (email, purpose) => request("POST", "/api/auth/email-code", { email, purpose });
+/** 인증번호만 미리 확인 → { ok: true }. 틀리면 400 (틀린 횟수는 가입·비밀번호 변경과 같이 센다) */
+export const checkEmailCode = (email, purpose, code) => request("POST", "/api/auth/email-code/check", { email, purpose, code });
 export const resetPassword = (email, code, password) => request("POST", "/api/auth/password/reset", { email, code, password });
 export const logout = () => request("POST", "/api/auth/logout");
+/** 회원 탈퇴 (#166) {password} → 탈퇴 상태로 바꾸고 30일 뒤 삭제. 백엔드 API 준비 중 (없으면 404) */
+export const withdraw = (password) => request("DELETE", "/api/auth/me", { password });
 
 /* ───────── 관심공고 ───────── */
 export const fetchFavorites = () => get("/api/favorites");
@@ -257,5 +261,9 @@ export const fetchAdminReview = (kind, no) => get(`/api/admin/reviews/${enc(kind
 export const saveAdminReview = (kind, no, items) => request("PUT", `/api/admin/reviews/${enc(kind)}/${enc(no)}`, { items });
 /** 서버 반영 (사용자 화면에 바로 나감) */
 export const publishAdminReview = (kind, no) => request("POST", `/api/admin/reviews/${enc(kind)}/${enc(no)}/publish`);
+/** AI 실행·반영 기록, 최초 AI 초안 ↔ 최종 반영본 비교 (#141) */
+export const fetchAdminReviewHistory = (kind, no) => get(`/api/admin/reviews/${enc(kind)}/${enc(no)}/history`);
+/** AI 초안 불러오기 → 상세와 같은 응답. 편집본(DRAFT)만 바뀌고 공개 목록은 그대로 */
+export const restoreAdminReview = (kind, no, runId) => request("POST", `/api/admin/reviews/${enc(kind)}/${enc(no)}/restore`, { run_id: runId });
 
 export const downloadAdminFeedbackCsv = (filters) => downloadFile(`/api/admin/feedback/export?${feedbackQuery(filters)}`);

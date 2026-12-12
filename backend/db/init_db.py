@@ -99,6 +99,8 @@ COLUMN_MIGRATIONS = [
     ("app_user", "email_prefs", "TEXT"),  # 2026-12-07 메일 받을 알림 종류 (JSON 목록)
     ("admin_review", "llm_run_id", "INTEGER REFERENCES llm_draft_run(id) ON DELETE SET NULL"),  # 2026-12-10 #140
     ("llm_draft_run", "source_sha", "TEXT"),  # 2026-12-11 #140 2차: 정정공고 확인
+    ("app_user", "withdrawn_at", "TEXT"),  # 2026-12-12 #173 회원 탈퇴
+    ("beta_feedback", "author_withdrawn", "INTEGER NOT NULL DEFAULT 0"),  # 2026-12-12 #173
 ]
 
 # 시군구 이름을 시/군/구 칸으로 나눈다. region_name 은 'X시', 'X군', 'X구', 'X시 Y구' 네 꼴뿐 (253건 확인)
@@ -153,6 +155,11 @@ def migrate(db):
     # 전체 AI 초안(#140)은 이 표가 처음 생긴 때(배포 시각) 이후 수집한 공고부터 자동으로 돈다
     db.execute("INSERT OR IGNORE INTO llm_draft_policy (id, full_draft_since) VALUES (1, ?)",
                (datetime.now().astimezone().isoformat(timespec="seconds"),))
+    # 가입 추이(#173): 표가 처음 생겼을 때 지금 회원으로 채운다 (이후는 가입할 때마다 auth 가 센다)
+    user_columns = {r[1] for r in db.execute("PRAGMA table_info(app_user)")}
+    if "created_at" in user_columns and not db.execute("SELECT 1 FROM signup_daily LIMIT 1").fetchone():
+        db.execute("INSERT INTO signup_daily (day, signups) SELECT substr(created_at, 1, 10), count(*) FROM app_user "
+                   "GROUP BY substr(created_at, 1, 10)")
     db.commit()
     return added
 
@@ -175,6 +182,39 @@ def widen_feedback_targets(db):
     return True
 
 
+ATTACHMENT_SOURCES_OLD = "CHECK (source IN ('OPEN_API', 'SRM_FALLBACK'))"
+ATTACHMENT_SOURCES_NEW = "CHECK (source IN ('OPEN_API', 'SRM_FALLBACK', 'ADMIN_UPLOAD'))"
+
+
+def widen_attachment_sources(db):
+    """bid_attachment.source 에 ADMIN_UPLOAD 추가 (#181). 원문·추출 결과가 이 표를 참조하므로
+    외래키 검사를 잠시 끄고 새 표로 옮긴 뒤 이름을 바꾼다 (이름을 먼저 바꾸면 참조가 옛 표를 따라가 지워진다)"""
+    sql = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='bid_attachment'").fetchone()[0]
+    if ATTACHMENT_SOURCES_OLD not in sql:
+        return False
+    columns = ", ".join(r[1] for r in db.execute("PRAGMA table_info(bid_attachment)"))
+    db.commit()
+    db.execute("PRAGMA foreign_keys = OFF")
+    try:
+        db.execute("BEGIN")  # 표 만들기(DDL)까지 한 묶음으로: 중간에 실패하면 전부 되돌린다
+        try:
+            db.execute(sql.replace(ATTACHMENT_SOURCES_OLD, ATTACHMENT_SOURCES_NEW)
+                       .replace("bid_attachment", "bid_attachment_new", 1))
+            db.execute(f"INSERT INTO bid_attachment_new ({columns}) SELECT {columns} FROM bid_attachment")
+            db.execute("DROP TABLE bid_attachment")
+            db.execute("ALTER TABLE bid_attachment_new RENAME TO bid_attachment")
+            broken = db.execute("PRAGMA foreign_key_check").fetchall()
+            if broken:
+                raise RuntimeError(f"bid_attachment 옮긴 뒤 외래키 오류: {broken[:3]}")
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+    finally:
+        db.execute("PRAGMA foreign_keys = ON")
+    return True
+
+
 def init_db(db_path=DEFAULT_DB_PATH):
     """스키마를 적용한 연결을 반환한다. 외래키 검사를 켠다."""
     db = sqlite3.connect(db_path)
@@ -184,6 +224,7 @@ def init_db(db_path=DEFAULT_DB_PATH):
         db.executescript(path.read_text(encoding="utf-8"))
     migrate(db)
     widen_feedback_targets(db)
+    widen_attachment_sources(db)
     return db
 
 

@@ -6,6 +6,8 @@
   로그아웃은 쿠키 삭제라서 서버가 남의 세션을 강제로 끊지는 못한다(필요해지면 세션 표를 둔다).
 - 관리자: .env ADMIN_EMAIL(쉼표로 여러 개)에 있는 이메일. 관리자는 모든 업체를 조회·수정할 수 있다.
 - 일반 사용자: company_user 에서 membership_status='ACTIVE' 인 업체만.
+- 탈퇴(#173, DELETE /api/auth/me {password}): backend/retention.py. 탈퇴한 계정은 로그인·기존 세션이 막히고,
+  같은 이메일로 다시 가입하면 탈퇴한 계정을 지우고 새로 만든다.
 
     python -m backend.auth create-admin   # .env 의 ADMIN_EMAIL·ADMIN_PASSWORD 로 관리자 계정 생성·갱신
                                           # (ADMIN_PASSWORD 가 없으면 만들어 .env 에 적는다. 화면에 출력 안 함)
@@ -30,6 +32,7 @@ SHORT_SESSION_SECONDS = 12 * 3600      # 안 했을 때: 브라우저를 닫으�
 SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1}
 MAX_FAILED_LOGINS = 7                  # 연속으로 이만큼 틀리면 잠금 → 비밀번호 찾기로만 풀림
 LOCKED_MESSAGE = "로그인을 7번 잘못해서 계정이 잠겼습니다. 비밀번호 찾기로 새 비밀번호를 정하면 풀립니다."
+WITHDRAWN_MESSAGE = "탈퇴한 계정입니다. 같은 이메일로 다시 가입할 수 있습니다."
 
 
 class AuthError(Exception):
@@ -92,7 +95,7 @@ def user_from_token(db, token):
     except ValueError:
         return None
     row = db.execute("SELECT * FROM app_user WHERE user_id=?", (user_id,)).fetchone()
-    if row is None or not row["password_hash"] or not hmac.compare_digest(sig, _sign(user_id, expires, row["password_hash"])):
+    if row is None or row["withdrawn_at"] or not row["password_hash"] or not hmac.compare_digest(sig, _sign(user_id, expires, row["password_hash"])):
         return None
     return public_user(row)
 
@@ -117,7 +120,8 @@ def signup(db, body):
         raise ValueError("이메일 형식을 확인하세요.")
     if len(password) < 8:
         raise ValueError("비밀번호는 8자 이상입니다.")
-    if db.execute("SELECT 1 FROM app_user WHERE email=?", (email,)).fetchone():
+    old = db.execute("SELECT withdrawn_at FROM app_user WHERE email=?", (email,)).fetchone()
+    if old and not old["withdrawn_at"]:
         raise ValueError("이미 가입된 이메일입니다.")
     join = (body.get("join_company_id") or "").strip()  # 기존 업체 합류 요청 (소유자 승인 전까지 PENDING)
     if join and not db.execute("SELECT 1 FROM company WHERE company_id=?", (join,)).fetchone():
@@ -126,6 +130,9 @@ def signup(db, body):
     prefs = notifications.parse_prefs(body.get("email_prefs"))
     now, user_id = _now(), str(uuid.uuid4())
     with db:
+        if old:  # 탈퇴한 계정으로 다시 가입: 예전 계정은 바로 지우고 새로 시작 (#173)
+            db.execute("DELETE FROM app_user WHERE email=?", (email,))
+        _count_signup(db, now)
         db.execute("INSERT INTO app_user (user_id, email, password_hash, display_name, email_prefs, created_at, "
                    "updated_at) VALUES (?,?,?,?,?,?,?)", (user_id, email, hash_password(password),
                                                           (body.get("display_name") or "").strip() or None, prefs,
@@ -136,6 +143,12 @@ def signup(db, body):
     if join:  # 소유자에게 합류 요청 알림
         notifications.join_requested(db, join, {"user_id": user_id, "email": email})
     return login(db, {"email": email, "password": password, "remember": remember(body)})
+
+
+def _count_signup(db, now):
+    """관리자 가입 추이용 날짜별 가입 수 (회원이 지워져도 줄지 않는다)"""
+    db.execute("INSERT INTO signup_daily (day, signups) VALUES (?, 1) "
+               "ON CONFLICT(day) DO UPDATE SET signups = signups + 1", (now[:10],))
 
 
 def remember(body):
@@ -151,20 +164,38 @@ def login(db, body):
     row = db.execute("SELECT * FROM app_user WHERE email=?", (email,)).fetchone()
     if row is None:
         raise AuthError("이메일 또는 비밀번호가 맞지 않습니다.")
+    if row["withdrawn_at"]:
+        raise AuthError(WITHDRAWN_MESSAGE)
     if row["locked_at"]:
         raise AuthError(LOCKED_MESSAGE)
     if not verify_password(body.get("password") or "", row["password_hash"]):
-        failed = row["failed_logins"] + 1
-        with db:
-            db.execute("UPDATE app_user SET failed_logins=?, locked_at=? WHERE user_id=?",
-                       (failed, _now() if failed >= MAX_FAILED_LOGINS else None, row["user_id"]))
-        if failed >= MAX_FAILED_LOGINS:
-            raise AuthError(LOCKED_MESSAGE)
-        raise AuthError(f"이메일 또는 비밀번호가 맞지 않습니다. ({failed}/{MAX_FAILED_LOGINS}회)")
+        raise AuthError(_wrong_password(db, row, "이메일 또는 비밀번호가 맞지 않습니다."))
     if row["failed_logins"]:
         with db:
             db.execute("UPDATE app_user SET failed_logins=0 WHERE user_id=?", (row["user_id"],))
     return public_user(row), make_token(row, SESSION_SECONDS if remember(body) else SHORT_SESSION_SECONDS)
+
+
+def _wrong_password(db, row, message):
+    """틀린 횟수를 세고 (7번이면 잠금) 보여 줄 문구를 돌려준다"""
+    failed = row["failed_logins"] + 1
+    with db:
+        db.execute("UPDATE app_user SET failed_logins=?, locked_at=? WHERE user_id=?",
+                   (failed, _now() if failed >= MAX_FAILED_LOGINS else None, row["user_id"]))
+    return LOCKED_MESSAGE if failed >= MAX_FAILED_LOGINS else f"{message} ({failed}/{MAX_FAILED_LOGINS}회)"
+
+
+def withdraw(db, user, body):
+    """DELETE /api/auth/me {password} → {"message"}. 비밀번호가 틀리면 로그인처럼 횟수를 센다 (7번이면 잠금).
+    막히거나 틀리면 retention.WithdrawError (400, 문구 그대로)"""
+    from backend import retention
+    row = db.execute("SELECT * FROM app_user WHERE user_id=?", (user["user_id"],)).fetchone()
+    if row["locked_at"]:
+        raise retention.WithdrawError(LOCKED_MESSAGE)
+    if not verify_password(body.get("password") or "", row["password_hash"]):
+        raise retention.WithdrawError(_wrong_password(db, row, "비밀번호가 맞지 않습니다."))
+    retention.withdraw(db, user["user_id"])
+    return {"message": "탈퇴했습니다. 회원 정보는 30일 뒤 모두 삭제되고, 같은 이메일로 다시 가입할 수 있습니다."}
 
 
 def can_access_company(db, user, company_id):
@@ -201,6 +232,7 @@ def create_admin(db_path=DEFAULT_DB_PATH):
             db.execute("UPDATE app_user SET password_hash=?, updated_at=?, failed_logins=0, locked_at=NULL WHERE user_id=?",
                        (hash_password(password), now, row["user_id"]))
         else:
+            _count_signup(db, now)
             db.execute("INSERT INTO app_user (user_id, email, password_hash, display_name, created_at, updated_at) "
                        "VALUES (?,?,?,?,?,?)", (str(uuid.uuid4()), email, hash_password(password), "관리자", now, now))
     db.close()

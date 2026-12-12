@@ -6,6 +6,7 @@
 """
 import json
 import sqlite3
+import traceback
 from datetime import datetime
 from pathlib import Path
 
@@ -60,7 +61,9 @@ def _detail_status(db, notice_no):
     return "부분" if snap["fetch_status"] == "PARTIAL" else "실패"
 
 
-def list_notices(db, include_closed=False, q=""):
+def list_notices(db, include_closed=False, q="", detail=False):
+    """detail=True: 공고마다 상세(get_notice 와 같은 모양)를 "detail" 칸에 붙인다 → 화면이 상세를 공고마다 따로 안 부름.
+    마감 공고는 상세 수집이 끝난(완료) 것만 붙이고 나머지·오류 난 공고는 null (그 공고만 '확인 필요')"""
     where = SCOPE if include_closed else f"{SCOPE} AND {OPEN}"
     params = {"now": _now()}
     keyword = q.strip().lower()
@@ -71,8 +74,22 @@ def list_notices(db, include_closed=False, q=""):
                           ORDER BY attend_req_close_at IS NULL, attend_req_close_at, notice_no""",
                       params).fetchall()
     notices = [{**dict(r), "detail_status": _detail_status(db, r["notice_no"])} for r in rows]
+    if detail:
+        open_nos = None if not include_closed else {r["notice_no"] for r in db.execute(
+            f"SELECT notice_no FROM bid_notice WHERE {SCOPE} AND {OPEN}", params)}
+        for n in notices:
+            n["detail"] = _safe_notice(db, n["notice_no"]) if (
+                open_nos is None or n["notice_no"] in open_nos or n["detail_status"] == "완료") else None
     return {"notices": notices, "count": len(notices), "include_closed": include_closed,
             "last_run": last_run(db)}
+
+
+def _safe_notice(db, notice_no):
+    try:
+        return get_notice(db, notice_no)
+    except Exception:  # 공고 하나 때문에 목록 전체가 실패하지 않게
+        traceback.print_exc()
+        return None
 
 
 def _conditions(db, notice_no, category):

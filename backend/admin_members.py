@@ -5,20 +5,23 @@
     POST   /api/admin/members/login        {"email", "password"} 이 화면에만 관리자 로그인 (본사이트 로그인은 그대로)
     POST   /api/admin/members/logout       이 화면 로그인만 풀기
     PUT    /api/admin/members/<id>         {"email"} 이메일(로그인 아이디) 바꾸기
+    PUT    /api/admin/members/companies/<id>  {"company_name"} 업체 이름 바꾸기 (그 업체 회원 모두에게 같이 바뀜)
     POST   /api/admin/members/<id>/unlock  로그인 7번 실패로 잠긴 계정 풀기
-    DELETE /api/admin/members/<id>         회원 삭제
+    DELETE /api/admin/members/<id>         회원 탈퇴 처리 (본인 탈퇴와 같음: 720시간 뒤 삭제, backend/retention.py)
     POST   /api/admin/members/<id>/owner   {"company_id"} 이 회원을 그 업체 소유자로 (원래 소유자는 구성원이 된다)
 
 - 로그인: 이 화면 전용 쿠키(COOKIE, 경로 COOKIE_PATH 아래에만 감)가 있으면 그 계정, 없으면 본사이트 쿠키.
   본사이트에 일반 계정으로 로그인한 채로 이 화면에서 관리자로 로그인해도 본사이트 로그인은 안 바뀐다.
 - 관리자 계정(.env ADMIN_EMAIL)은 삭제·이메일 수정 불가. 다른 회원을 관리자 이메일로 바꾸는 것도 막는다.
-- 업체 소유자는 그 업체에 승인된 구성원이 남아 있으면 삭제 불가. 혼자인 업체는 업체도 같이 지운다.
-- 회원에 딸린 업체 소속·알림·관심공고 등은 DB 외래키(ON DELETE CASCADE / SET NULL)로 정리된다.
+- 삭제 = 탈퇴 처리 (#173): 업체 소속은 바로 빠지고 혼자인 업체는 바로 지운다. 회원 정보는 720시간 뒤 정리 작업이 지운다.
+  승인된 구성원이나 합류 요청이 있는 업체의 소유자는 삭제 불가. 탈퇴한 회원은 목록에 '탈퇴'로 보이고 이메일 수정 불가.
+- 가입 추이는 signup_daily (가입할 때 센 날짜별 수) 기준이라 회원이 지워져도 줄지 않는다. 회원 수에 탈퇴한 회원은 안 센다.
 - 바꾸기 전 회원 정보는 서버 로그(journal)에 한 줄 JSON 으로 남긴다 (event=admin_member_*).
 - 방문자: nginx 가 브라우저마다 심는 익명 쿠키 번호(bm_vid, deploy/nginx-bidmate.conf) 기준. 접속 로그에서
   화면 JS(/assets/index-*.js)를 받은 줄만 센다 (봇 제외, 한국 날짜, 팀원 포함).
     방문자 = 그날 온 쿠키 번호 수 / 방문 횟수 = 같은 번호가 30분 넘게 쉬었다 오면 새 방문
-    재방문자 = 그날 온 번호 중 그 전 날에도 온 번호 (서버 로그가 남은 14일 안에서만 판단)
+    재방문자 = 그날 온 번호 중 그 전 날에도 온 번호 (서버 로그가 남은 14일 안에서만 판단). API 에만 있고 화면엔 안 보임
+      (브라우저가 쿠키를 지우면 재방문이 안 잡혀 숫자를 믿기 어려움)
   쿠키 적용 전 날짜·로그를 못 읽을 때(권한 없음)는 비워 둔다.
 """
 import glob
@@ -30,7 +33,7 @@ import re
 from collections import defaultdict
 from datetime import datetime, timedelta
 
-from backend import auth, companies_api
+from backend import auth, companies_api, retention
 
 DAYS = 7           # 기본 조회 기간 (최근 7일)
 MAX_DAYS = 730     # 한 번에 볼 수 있는 기간 (2년)
@@ -61,22 +64,34 @@ def _log(event, **fields):
 
 def _companies(db, user_id):
     return [dict(r) for r in db.execute("""
-        SELECT c.company_id, c.company_name, cu.role, cu.membership_status,
-               (SELECT count(*) FROM company_user o WHERE o.company_id = c.company_id AND o.user_id <> cu.user_id
-                  AND o.membership_status = 'ACTIVE') AS other_members
+        SELECT c.company_id, c.company_name, cu.role, cu.membership_status
         FROM company_user cu JOIN company c ON c.company_id = cu.company_id
         WHERE cu.user_id = ? ORDER BY c.company_name""", (user_id,))]
 
 
-def _delete_check(email, companies):
-    """→ (막는 이유 또는 None, 같이 지워질 업체 이름들)"""
-    if email.lower() in auth.admin_emails():
-        return "관리자 계정은 삭제할 수 없습니다.", []
-    owned = [c for c in companies if c["role"] == "OWNER"]
-    busy = [c["company_name"] for c in owned if c["other_members"]]
-    if busy:
-        return f"구성원이 남아 있는 업체의 소유자입니다: {', '.join(busy)}", []
-    return None, [c["company_name"] for c in owned]
+_parsed = {}  # 로그 파일 → ((수정 시각, 크기), [(쿠키 번호, 시각)]). 지난 로그(.gz)는 안 바뀌어 한 번만 읽는다
+
+
+def _file_hits(path):
+    st = os.stat(path)
+    key = (st.st_mtime, st.st_size)
+    if path in _parsed and _parsed[path][0] == key:
+        return _parsed[path][1]
+    found = []
+    opener = gzip.open if path.endswith(".gz") else open
+    with opener(path, "rt", encoding="utf-8", errors="replace") as f:
+        for line in f:
+            if "/assets/index-" not in line:  # 정규식 전에 빠르게 거른다 (대부분 API 요청 줄)
+                continue
+            m = LOG_LINE.match(line)
+            if not m or BOT.search(m.group(2)):
+                continue
+            vid = m.group(3) if m.group(3) != "-" else m.group(4)  # 받은 쿠키, 없으면 이번에 심은 쿠키
+            if vid == "-":
+                continue
+            found.append((vid.split("=", 1)[-1], datetime.strptime(m.group(1), "%d/%b/%Y:%H:%M:%S")))  # 서버 시간 = 한국
+    _parsed[path] = (key, found)
+    return found
 
 
 def visitor_stats(pattern=ACCESS_LOG):
@@ -87,17 +102,11 @@ def visitor_stats(pattern=ACCESS_LOG):
         files = glob.glob(pattern)
         if not files:
             return None
+        for path in set(_parsed) - set(files):  # 회전으로 사라진 파일
+            del _parsed[path]
         for path in files:
-            opener = gzip.open if path.endswith(".gz") else open
-            with opener(path, "rt", encoding="utf-8", errors="replace") as f:
-                for line in f:
-                    m = LOG_LINE.match(line)
-                    if not m or BOT.search(m.group(2)):
-                        continue
-                    vid = m.group(3) if m.group(3) != "-" else m.group(4)  # 받은 쿠키, 없으면 이번에 심은 쿠키
-                    if vid == "-":
-                        continue
-                    hits[vid.split("=", 1)[-1]].append(datetime.strptime(m.group(1), "%d/%b/%Y:%H:%M:%S"))  # 서버 시간 = 한국
+            for vid, t in _file_hits(path):
+                hits[vid].append(t)
     except OSError:
         return None
     days = defaultdict(lambda: {"visitors": 0, "visits": 0, "returning": 0})
@@ -129,15 +138,13 @@ def list_members(db, user, start="", end="", today=None):
     today = today or datetime.now().strftime("%Y-%m-%d")
     admins = auth.admin_emails()
     members = []
-    for r in db.execute("SELECT user_id, email, display_name, created_at, failed_logins, locked_at "
+    for r in db.execute("SELECT user_id, email, display_name, created_at, failed_logins, locked_at, withdrawn_at "
                         "FROM app_user ORDER BY created_at DESC"):
-        companies = _companies(db, r["user_id"])
-        blocked, also = _delete_check(r["email"], companies)
-        members.append({**dict(r), "is_admin": r["email"].lower() in admins, "companies": companies,
+        blocked, also = ("이미 탈퇴 처리된 계정입니다.", []) if r["withdrawn_at"] else \
+            retention.check(db, r["user_id"], r["email"], "삭제")
+        members.append({**dict(r), "is_admin": r["email"].lower() in admins, "companies": _companies(db, r["user_id"]),
                         "delete_blocked": blocked, "delete_companies": also})
-    signups = defaultdict(int)
-    for m in members:
-        signups[(m["created_at"] or "")[:10]] += 1
+    signups = dict(db.execute("SELECT day, signups FROM signup_daily").fetchall())
     company_days = defaultdict(int)
     for (created,) in db.execute("SELECT created_at FROM company"):
         company_days[(created or "")[:10]] += 1
@@ -179,13 +186,13 @@ def list_members(db, user, start="", end="", today=None):
         c["people"] = people[c["company_id"]]
     return {"me": user["email"], "today": today, "from": days[0], "to": days[-1], "members": members, "company_list": company_list, "trend": trend,
             "visitors_available": stats is not None, "visitors_since": since,
-            "summary": {"members": len(members), "companies": len(company_list),
+            "summary": {"members": sum(not m["withdrawn_at"] for m in members), "companies": len(company_list),
                         "visitors": stats["total"] if since else None}}  # 총 방문자: 서버 로그가 남은 기간 전체
 
 
 def _target(db, user_id):
-    row = db.execute("SELECT user_id, email, display_name, created_at, failed_logins, locked_at FROM app_user "
-                     "WHERE user_id=?", (user_id,)).fetchone()
+    row = db.execute("SELECT user_id, email, display_name, created_at, failed_logins, locked_at, withdrawn_at "
+                     "FROM app_user WHERE user_id=?", (user_id,)).fetchone()
     return dict(row) if row else None
 
 
@@ -201,6 +208,8 @@ def update_email(db, user, user_id, body):
     admins = auth.admin_emails()
     if target["email"].lower() in admins:
         raise MemberError("관리자 계정의 이메일은 바꿀 수 없습니다 (.env ADMIN_EMAIL 로 관리).")
+    if target["withdrawn_at"]:
+        raise MemberError("탈퇴한 회원의 이메일은 바꿀 수 없습니다.")
     if email in admins:
         raise MemberError("관리자 이메일로는 바꿀 수 없습니다.")
     if email == target["email"]:
@@ -211,6 +220,18 @@ def update_email(db, user, user_id, body):
     with db:
         db.execute("UPDATE app_user SET email=?, updated_at=? WHERE user_id=?", (email, auth._now(), user_id))
     return _target(db, user_id)
+
+
+def rename_company(db, user, company_id, body):
+    """PUT /api/admin/members/companies/<id> {"company_name"} — 업체정보 수정과 같은 검사 (빈 이름 막음)"""
+    _require_admin(user)
+    row = db.execute("SELECT company_name FROM company WHERE company_id=?", (company_id,)).fetchone()
+    if not row:
+        return None
+    _log("admin_company_name", by=user["email"], company_id=company_id, before=row["company_name"],
+         company_name=(body.get("company_name") or "").strip())
+    out = companies_api.update_company(db, company_id, {"company_name": body.get("company_name")}, user)
+    return {"company_id": company_id, "company_name": out["company_name"]}
 
 
 def unlock(db, user, user_id):
@@ -243,23 +264,17 @@ def make_owner(db, user, user_id, body):
 
 
 def delete(db, user, user_id):
-    """DELETE /api/admin/members/<id> → {"deleted", "deleted_companies"}"""
+    """DELETE /api/admin/members/<id> → {"deleted", "deleted_companies", "withdrawn_at"} — 본인 탈퇴와 같은 처리"""
     _require_admin(user)
-    with db:  # 확인부터 업체·회원 삭제까지 한 트랜잭션: 중간에 실패하면 전부 되돌린다
-        db.execute("BEGIN IMMEDIATE")  # 확인과 삭제 사이에 다른 요청이 구성원을 바꾸지 못하게
-        target = _target(db, user_id)
-        if not target:
-            return None
-        companies = _companies(db, user_id)
-        blocked, _ = _delete_check(target["email"], companies)
-        if blocked:
-            raise MemberError(blocked)
-        owned = [c for c in companies if c["role"] == "OWNER"]
-        for c in owned:  # 혼자인 업체: 업체 데이터까지 지운다 (구성원 남은 업체는 위에서 막음, 하위 데이터는 FK CASCADE)
-            db.execute("DELETE FROM company WHERE company_id=?", (c["company_id"],))
-        db.execute("DELETE FROM app_user WHERE user_id=?", (user_id,))
-    _log("admin_member_delete", by=user["email"], before=target, companies=companies)
-    return {"deleted": target["email"], "deleted_companies": [c["company_name"] for c in owned]}
+    target = _target(db, user_id)
+    if not target:
+        return None
+    try:
+        out = retention.withdraw(db, user_id, "삭제")
+    except retention.WithdrawError as exc:
+        raise MemberError(str(exc)) from None
+    _log("admin_member_delete", by=user["email"], before=target, deleted_companies=out["deleted_companies"])
+    return {"deleted": out["email"], "deleted_companies": out["deleted_companies"], "withdrawn_at": out["withdrawn_at"]}
 
 
 def render_page(user):
@@ -373,9 +388,13 @@ td{padding:10px 12px;border-bottom:1px solid var(--border);vertical-align:middle
 .badge{display:inline-flex;align-items:center;height:22px;padding:0 9px;border-radius:var(--pill);font-size:.74rem;font-weight:700;white-space:nowrap;margin-right:4px}
 .b-ok{color:var(--ok);background:var(--ok-soft)}.b-warn{color:var(--warn);background:var(--warn-soft)}.b-danger{color:var(--danger);background:var(--danger-soft)}
 .b-muted{color:var(--text-2);background:var(--soft)}
-[data-tab=dashboard] :is(th,td){text-align:center}@media (min-width:721px){#members :is(th,td),#companies :is(th,td){text-align:center}#members :is(.co,.st,.acts){justify-content:center}}.t-admin{font-weight:700}.t-lock{color:var(--danger);font-weight:700}.t-member{color:var(--text-2)}.t-wait{color:var(--warn);font-weight:600}
+[data-tab=dashboard] :is(th,td){text-align:center}@media (min-width:721px){#members :is(th,td),#companies :is(th,td){text-align:center}#members :is(.co,.st,.acts){justify-content:center}table.fixed{table-layout:fixed}table.fixed td{overflow-wrap:anywhere}table.fixed .cell-input,table.fixed .pick{min-width:0;max-width:100%}}.t-admin{font-weight:700}.t-lock{color:var(--danger);font-weight:700}.t-member{color:var(--text-2)}.t-wait{color:var(--warn);font-weight:600}
 .co,.st{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-height:34px}
 .pick{height:32px;padding:0 8px;border:1px solid var(--border-strong);border-radius:var(--pill);background:var(--surface);font:inherit;font-size:.8rem;font-weight:650;color:var(--text);cursor:pointer}
+.cell-input{height:32px;width:100%;min-width:150px;padding:0 8px;border:1px solid var(--border-strong);border-radius:var(--pill);background:var(--surface);font:inherit;font-size:.84rem;color:var(--text);text-align:center}
+.cell-input:disabled{background:var(--surface-2);cursor:not-allowed}.cell-input.changed{border-color:var(--ink);box-shadow:var(--focus)}
+.link{border:0;background:none;padding:0 4px;font:inherit;font-size:.84rem;color:var(--text-2);text-decoration:underline;text-underline-offset:3px;cursor:pointer;white-space:nowrap}
+.link:disabled{color:var(--text-3);cursor:not-allowed}
 .pick:disabled{color:var(--text);opacity:1;background:var(--surface-2);cursor:not-allowed}.pick.changed{border-color:var(--ink);box-shadow:var(--focus)}.acts{display:flex;gap:6px;justify-content:flex-end}
 .search{width:280px}
 .tabs{display:flex;gap:2px;padding:4px;border-radius:var(--pill);background:var(--soft);width:max-content;max-width:100%}
@@ -427,16 +446,16 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}
 <p class="totals" id="totals"></p>
 <div class="chart-top"><span class="hint" id="chartnote"></span><div class="seg" id="metric"><button data-m="visitors" aria-pressed="true">방문자</button><button data-m="visits">방문 횟수</button><button data-m="signups">가입</button><button data-m="companies">업체 등록</button></div></div>
 <div class="chart" id="chart"></div><div class="axis" id="axis"></div>
-<div class="table-wrap"><table><thead><tr><th>날짜</th><th class="num">방문자</th><th class="num">방문 횟수</th><th class="num">재방문자</th><th class="num">재방문율</th><th class="num">가입</th><th class="num">업체 등록</th></tr></thead><tbody id="trend"></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>날짜</th><th class="num">방문자</th><th class="num">방문 횟수</th><th class="num">가입</th><th class="num">업체 등록</th></tr></thead><tbody id="trend"></tbody></table></div>
 <p class="hint" id="vnote"></p></section>
 </div>
 <section class="card tab" data-tab="members" id="members"><div class="card-head"><h2 class="card-title">회원</h2>
 <div class="range"><input class="input search" type="search" id="q" placeholder="이메일·이름·업체 검색">
-<div class="seg" id="filters"><button data-f="all" aria-pressed="true">전체</button><button data-f="locked">잠긴 계정</button><button data-f="nocomp">업체 없음</button><button data-f="admin">관리자</button></div><button class="btn btn-sm" id="edit-members" onclick="toggleEdit('members')">수정</button><button class="btn btn-sm btn-primary" id="save-members" onclick="saveOwners('members')" disabled>저장</button></div></div>
-<div class="table-wrap"><table><thead><tr><th>가입일</th><th>이메일</th><th>이름</th><th>업체</th><th>상태</th><th></th></tr></thead><tbody id="rows"></tbody></table></div><div class="pager" id="pg-members"></div></section>
+<div class="seg" id="filters"><button data-f="all" aria-pressed="true">전체</button><button data-f="locked">잠긴 계정</button><button data-f="nocomp">업체 없음</button><button data-f="admin">관리자</button></div><button class="btn btn-sm" id="edit-members" onclick="toggleEdit('members')">수정</button><button class="btn btn-sm btn-primary" id="save-members" onclick="saveEdits('members')" disabled>저장</button></div></div>
+<div class="table-wrap"><table class="fixed"><colgroup><col style="width:16%"><col style="width:29%"><col style="width:10%"><col style="width:26%"><col style="width:19%"></colgroup><thead><tr><th>가입일</th><th>이메일</th><th>이름</th><th>업체</th><th>상태</th></tr></thead><tbody id="rows"></tbody></table></div><div class="pager" id="pg-members"></div></section>
 <section class="card tab" data-tab="companies" id="companies"><div class="card-head"><h2 class="card-title">업체</h2>
-<div class="range"><input class="input search" type="search" id="cq" placeholder="업체명·사업자번호·소유자 검색"><button class="btn btn-sm" id="edit-companies" onclick="toggleEdit('companies')">수정</button><button class="btn btn-sm btn-primary" id="save-companies" onclick="saveOwners('companies')" disabled>저장</button></div></div>
-<div class="table-wrap"><table><thead><tr><th>등록일</th><th>업체명</th><th>사업자번호</th><th>대표자</th><th>소유자</th><th class="num">구성원</th></tr></thead><tbody id="crows"></tbody></table></div><div class="pager" id="pg-companies"></div></section>
+<div class="range"><input class="input search" type="search" id="cq" placeholder="업체명·사업자번호·소유자 검색"><button class="btn btn-sm" id="edit-companies" onclick="toggleEdit('companies')">수정</button><button class="btn btn-sm btn-primary" id="save-companies" onclick="saveEdits('companies')" disabled>저장</button></div></div>
+<div class="table-wrap"><table class="fixed"><colgroup><col style="width:15%"><col style="width:22%"><col style="width:15%"><col style="width:11%"><col style="width:25%"><col style="width:12%"></colgroup><thead><tr><th>등록일</th><th>업체명</th><th>사업자번호</th><th>대표자</th><th>소유자</th><th class="num">구성원</th></tr></thead><tbody id="crows"></tbody></table></div><div class="pager" id="pg-companies"></div></section>
 </main>
 <dialog id="dlg"><h3 id="dt"></h3><p id="dm"></p><input class="input" id="di" type="email" autocomplete="off"><div class="row"><button class="btn" id="dno" onclick="dlg.close('')">취소</button><button class="btn btn-primary" id="dok">확인</button></div></dialog>
 <div id="toast"></div>
@@ -481,7 +500,8 @@ async function load() {
 }
 const STATUS = {PENDING: "승인 대기", REJECTED: "거절됨"};
 // 드롭다운으로 바꾼 것은 저장을 눌러야 서버에 반영된다. 회원 탭: "회원|업체" → OWNER, 업체 탭: 업체 → 새 소유자 회원
-const pending = {members: {}, companies: {}}, editing = {members: false, companies: false};  // 수정을 눌러야 드롭다운
+// 수정을 눌러야 입력칸·드롭다운. 회원 탭 키: "email|회원", "cname|업체", "role|회원|업체" / 업체 탭 키: "cname|업체", 업체 → 새 소유자
+const pending = {members: {}, companies: {}}, editing = {members: false, companies: false};
 const ROLE_TEXT = {OWNER: "<span>소유자</span>", MEMBER: '<span class="t-member">구성원</span>'};
 function toggleEdit(tab) {  // 수정 ↔ 취소. 취소하면 저장 안 한 변경은 버린다
   editing[tab] = !editing[tab]; if (!editing[tab]) pending[tab] = {};
@@ -489,9 +509,9 @@ function toggleEdit(tab) {  // 수정 ↔ 취소. 취소하면 저장 안 한 �
 }
 function roleSelect(m, c) {  // 소유자는 못 내린다 (업체에 소유자가 없어짐) → 다른 구성원을 소유자로 고르면 자동으로 구성원
   if (!editing.members) return ROLE_TEXT[c.role];
-  const key = m.user_id + "|" + c.company_id, v = pending.members[key] || c.role;
+  const key = `role|${m.user_id}|${c.company_id}`, v = pending.members[key] || c.role;
   return `<select class="pick${pending.members[key] ? " changed" : ""}" aria-label="${esc(c.company_name)} 역할" ` +
-    `onchange="pick('members','${key}',this,'${c.role}')" ${c.role === "OWNER" ? "disabled title='다른 구성원을 소유자로 고르면 구성원이 돼요'" : ""}>` +
+    `data-key="${key}" data-orig="${c.role}" onchange="pick('members',this)" ${c.role === "OWNER" ? "disabled title='다른 구성원을 소유자로 고르면 구성원이 돼요'" : ""}>` +
     `<option value="OWNER" ${v === "OWNER" ? "selected" : ""}>소유자</option><option value="MEMBER" ${v === "MEMBER" ? "selected" : ""}>구성원</option></select>`;
 }
 function ownerSelect(c) {
@@ -499,12 +519,29 @@ function ownerSelect(c) {
   if (!c.people.length) return '<span class="dim">없음</span>';
   if (!editing.companies) return esc(c.owner_email) || '<span class="dim">없음</span>';
   return `<select class="pick${pending.companies[c.company_id] ? " changed" : ""}" aria-label="${esc(c.company_name)} 소유자" ` +
-    `onchange="pick('companies','${c.company_id}',this,'${cur}')">` + (cur ? "" : '<option value="" selected disabled>없음</option>') +
+    `data-key="${c.company_id}" data-orig="${cur}" onchange="pick('companies',this)">` + (cur ? "" : '<option value="" selected disabled>없음</option>') +
     c.people.map(p => `<option value="${p.user_id}" ${p.user_id === v ? "selected" : ""}>${esc(p.email)}</option>`).join("") + "</select>";
 }
-function pick(tab, key, el, original) {
-  if (el.value === original) delete pending[tab][key]; else pending[tab][key] = el.value;
-  el.classList.toggle("changed", el.value !== original); saveButtons();
+function emailInput(m) {
+  const key = "email|" + m.user_id, v = pending.members[key] ?? m.email;
+  if (!editing.members) return esc(m.email);
+  return `<input class="cell-input${pending.members[key] ? " changed" : ""}" type="email" aria-label="이메일" value="${esc(v)}" ` +
+    `data-key="${key}" data-orig="${esc(m.email)}" onchange="pick('members',this)" ` +
+    (m.is_admin ? "disabled title='관리자 이메일은 서버 설정(.env)으로 관리해요'"
+      : m.withdrawn_at ? "disabled title='탈퇴한 회원이에요'" : "title='이메일(로그인 아이디)'") + ">";
+}
+function companyInput(c, tab = "members") {  // 업체 이름: 같은 업체는 모든 회원에게 같이 바뀐다
+  const key = "cname|" + c.company_id, v = pending[tab][key] ?? c.company_name;
+  if (!editing[tab]) return esc(c.company_name);
+  return `<input class="cell-input${pending[tab][key] ? " changed" : ""}" aria-label="업체 이름" value="${esc(v)}" ` +
+    `data-key="${key}" data-orig="${esc(c.company_name)}" onchange="pick('${tab}',this)">`;
+}
+function pick(tab, el) {
+  const key = el.dataset.key, original = el.dataset.orig, v = el.tagName === "INPUT" ? el.value.trim() : el.value;
+  if (v === original) delete pending[tab][key]; else pending[tab][key] = v;
+  document.querySelectorAll(`[data-key="${key}"]`).forEach(x => {  // 같은 업체가 여러 줄이면 같이 맞춤
+    if (x !== el) x.value = el.value; x.classList.toggle("changed", v !== original); });
+  saveButtons();
 }
 function saveButtons() {
   for (const tab of ["members", "companies"]) {
@@ -513,19 +550,27 @@ function saveButtons() {
     $("edit-" + tab).textContent = editing[tab] ? "취소" : "수정";
   }
 }
-async function saveOwners(tab) {
+async function saveEdits(tab) {
   const name = cid => (data.company_list.find(c => c.company_id === cid) || {}).company_name || cid;
   const email = uid => (byId(uid) || {}).email || uid;
-  const changes = Object.entries(pending[tab]).map(([k, v]) =>
-    tab === "members" ? {uid: k.split("|")[0], cid: k.split("|")[1]} : {uid: v, cid: k});
-  const twice = changes.map(x => x.cid).filter((cid, i, all) => all.indexOf(cid) !== i);
+  const all = Object.entries(pending[tab]).map(([k, v]) => k.startsWith("cname|") ? ["cname", k.slice(6), null, v]
+    : tab === "companies" ? ["role", v, k, v] : k.startsWith("role|") ? ["role", k.split("|")[1], k.split("|")[2], v] : [k.split("|")[0], k.split("|")[1], null, v]);
+  const roles = all.filter(x => x[0] === "role"), names = all.filter(x => x[0] === "cname"), emails = all.filter(x => x[0] === "email");
+  if (names.some(x => !x[3])) return toast("업체 이름을 비울 수 없어요.", true);
+  const twice = roles.map(x => x[2]).filter((cid, i, l) => l.indexOf(cid) !== i);
   if (twice.length) return toast(`${name(twice[0])}: 소유자는 한 명만 고를 수 있어요.`, true);
-  const list = changes.map(x => `· ${name(x.cid)}: ${email(x.uid)} → 소유자`).join(`\n`);
-  if (!await ask("소유자 바꾸기", `${list}\n\n지금 소유자는 구성원이 돼요.`, {ok: "저장"})) return;
+  const lines = [...names.map(x => `· 업체 이름: ${name(x[1])} → ${x[3]}`),
+    ...emails.map(x => `· 이메일: ${email(x[1])} → ${x[3].toLowerCase()}`),
+    ...roles.map(x => `· ${name(x[2])}: ${email(x[1])} → 소유자`)];
+  const notes = [emails.length ? "이메일은 로그인 아이디라 본인에게 꼭 알려 주세요." : "",
+    roles.length ? "지금 소유자는 구성원이 돼요." : ""].filter(Boolean).join(`\n`);
+  if (!await ask("수정 내용 저장", `${lines.join(`\n`)}${notes ? `\n\n${notes}` : ""}`, {ok: "저장"})) return;
   let done = 0;
   try {
-    for (const x of changes) { await call("POST", "/" + x.uid + "/owner", {company_id: x.cid}); done++; }
-    toast(`소유자 ${done}건을 바꿨어요.`);
+    for (const x of names) { await call("PUT", "/companies/" + x[1], {company_name: x[3]}); done++; }
+    for (const x of emails) { await call("PUT", "/" + x[1], {email: x[3]}); done++; }
+    for (const x of roles) { await call("POST", "/" + x[1] + "/owner", {company_id: x[2]}); done++; }
+    toast(`${done}건을 저장했어요.`);
   } catch (e) { toast(`${done}건 저장 후 실패: ${e.message}`, true); }
   await load();
 }
@@ -534,21 +579,19 @@ function render() {
   $("cards").innerHTML = [["전체 회원", s.members, "명"], ["업체", s.companies, "곳"], ["총 방문자", s.visitors, "명"]]
     .map(([k, n, u]) => `<div class="stat"><dt>${k}</dt><dd>${n === null ? "–" : n + `<small>${u}</small>`}</dd></div>`).join("");
   const tr = data.trend, sum = k => tr.reduce((a, r) => a + (r[k] || 0), 0), on = data.visitors_since !== null;
-  const rate = (ret, vis) => vis ? Math.round(ret / vis * 100) + "%" : "–";
   const u = (n, unit) => `${n}<small>${unit}</small>`;
   $("totals").innerHTML = `<span>${tr.length}일 합계</span><span>방문자<b>${on ? u(sum("visitors"), "명") : "–"}</b></span>` +
-    `<span>방문 횟수<b>${on ? u(sum("visits"), "회") : "–"}</b></span><span>재방문율<b>${on ? rate(sum("returning"), sum("visitors")) : "–"}</b></span>` +
+    `<span>방문 횟수<b>${on ? u(sum("visits"), "회") : "–"}</b></span>` +
     `<span>가입<b>${u(sum("signups"), "건")}</b></span><span>업체 등록<b>${u(sum("companies"), "건")}</b></span>`;
   $("vnote").textContent = !data.visitors_available ? "방문자는 서버 접속 기록을 읽을 수 없어 비워 뒀어요."
     : !on ? "방문자는 방문자 쿠키를 적용한 날부터 집계돼요."
     : `방문자는 브라우저마다 붙는 익명 번호로 세요 (같은 와이파이여도 따로, 폰·PC는 2명, 봇 제외, 팀원 포함). ` +
-      `방문 횟수는 30분 넘게 쉬었다 오면 새로 세요. 재방문자는 그 전 날에도 온 사람이고, 서버 기록이 남은 ${data.visitors_since}부터 판단해요.`;
+      `방문 횟수는 30분 넘게 쉬었다 오면 새로 세요. ${data.visitors_since}부터 집계돼요.`;
   const wd = "일월화수목금토", z = (n, unit) => n ? n + unit : `<span class="dim">0${unit}</span>`, dash = (n, unit) => n === null ? '<span class="dim">–</span>' : z(n, unit);
   $("trend").innerHTML = tr.slice().reverse().map(r => {
     const d = new Date(r.day + "T00:00"), we = d.getDay() % 6 === 0;
     return `<tr><td class="nowrap${we ? " weekend" : ""}">${r.day} (${wd[d.getDay()]})</td><td class="num">${dash(r.visitors, "명")}</td>` +
-      `<td class="num">${dash(r.visits, "회")}</td><td class="num">${dash(r.returning, "명")}</td>` +
-      `<td class="num">${r.visitors === null ? '<span class="dim">–</span>' : rate(r.returning, r.visitors)}</td>` +
+      `<td class="num">${dash(r.visits, "회")}</td>` +
       `<td class="num">${z(r.signups, "건")}</td><td class="num">${z(r.companies, "건")}</td></tr>`;
   }).join("");
   renderChart(); renderCompanies();
@@ -588,20 +631,19 @@ function renderMembers() {
     (!q || [m.email, m.display_name, ...m.companies.map(c => c.company_name)].some(x => (x || "").toLowerCase().includes(q))));
   const shown = paged(rows, "members", renderMembers);
   $("rows").innerHTML = shown.map(m => {
-    const comp = m.companies.map(c => `<div class="co">${esc(c.company_name)}</div>`).join("") || '<span class="dim">–</span>';
+    const comp = m.companies.map(c => `<div class="co">${companyInput(c)}</div>`).join("") || '<span class="dim">–</span>';
     const extra = (m.is_admin ? '<span class="t-admin">관리자</span>' : "") +
-      (m.locked_at ? `<span class="t-lock" title="${esc(dt(m.locked_at))}">잠김</span>` : "");
+      (m.withdrawn_at ? `<span class="t-lock" title="720시간 뒤 삭제돼요">탈퇴 ${esc(dt(m.withdrawn_at).slice(0, 10))}</span>` : "") +
+      (m.locked_at ? `<span class="t-lock" title="${esc(dt(m.locked_at))}">잠김</span>` : "") +
+      (m.locked_at && editing.members ? `<button class="link" onclick="unlockUser('${m.user_id}')">잠김 풀기</button>` : "");
     const roles = m.companies.map(c => c.membership_status === "ACTIVE" ? roleSelect(m, c)  // 업체 칸 줄과 같은 순서
       : `<span class="t-wait">${STATUS[c.membership_status] || ""}</span>`);
     const state = !extra && !roles.join("") ? '<span class="dim">–</span>'
       : (roles.length ? roles : [""]).map((r, i) => `<div class="st">${i ? "" : extra}${r}</div>`).join("");
-    return `<tr><td class="nowrap dim" data-l="가입일">${esc(dt(m.created_at))}</td><td class="nowrap email">${esc(m.email)}</td>` +
+    return `<tr><td class="nowrap dim" data-l="가입일">${esc(dt(m.created_at))}</td><td class="nowrap email">${emailInput(m)}</td>` +
       `<td data-l="이름">${esc(m.display_name) || '<span class="dim">–</span>'}</td>` +
-      `<td data-l="업체">${comp}</td><td class="nowrap" data-l="상태">${state}</td><td><div class="acts">` +
-      (m.locked_at ? `<button class="btn btn-sm" onclick="unlockUser('${m.user_id}')">잠김 풀기</button>` : "") +
-      `<button class="btn btn-sm" onclick="editEmail('${m.user_id}')" ${m.is_admin ? "disabled" : ""} title="${m.is_admin ? "관리자 이메일은 서버 설정(.env)으로 관리해요" : "이메일(로그인 아이디) 수정"}">수정</button>` +
-      `<button class="btn btn-sm btn-danger" onclick="deleteUser('${m.user_id}')" ${m.delete_blocked ? "disabled" : ""} title="${esc(m.delete_blocked || "회원 삭제")}">삭제</button></div></td></tr>`;
-  }).join("") || '<tr><td colspan=6 class="dim" style="text-align:center;padding:32px">해당하는 회원이 없어요.</td></tr>';
+      `<td data-l="업체">${comp}</td><td class="nowrap" data-l="상태">${state}</td></tr>`;
+  }).join("") || '<tr><td colspan=5 class="dim" style="text-align:center;padding:32px">해당하는 회원이 없어요.</td></tr>';
 }
 const brn = n => n && n.length === 10 ? `${n.slice(0, 3)}-${n.slice(3, 5)}-${n.slice(5)}` : (n || "");
 function renderCompanies() {
@@ -610,8 +652,8 @@ function renderCompanies() {
     .some(x => (x || "").toLowerCase().replace(/-/g, "").includes(q)));
   const shown = paged(rows, "companies", renderCompanies);
   $("crows").innerHTML = shown.map(c => `<tr><td class="nowrap dim" data-l="등록일">${esc(dt(c.created_at))}</td>` +
-    `<td class="cname">${esc(c.company_name)}</td><td class="nowrap" data-l="사업자번호">${esc(brn(c.business_registration_no)) || '<span class="dim">–</span>'}</td>` +
-    `<td data-l="대표자">${esc(c.representative_name) || '<span class="dim">–</span>'}</td>` +
+    `<td class="cname">${companyInput(c, "companies")}</td><td class="nowrap" data-l="사업자번호">${esc(brn(c.business_registration_no)) || '<span class="dim">–</span>'}</td>` +
+    `<td class="nowrap" data-l="대표자">${esc(c.representative_name) || '<span class="dim">–</span>'}</td>` +
     `<td class="nowrap" data-l="소유자">${ownerSelect(c)}</td>` +
     `<td class="num" data-l="구성원">${c.members}명${c.pending ? ` <span class="badge b-warn">승인 대기 ${c.pending}</span>` : ""}</td></tr>`).join("")
     || '<tr><td colspan=6 class="dim" style="text-align:center;padding:32px">해당하는 업체가 없어요.</td></tr>';
@@ -629,23 +671,22 @@ function paged(rows, key, rerender) {  // 10개씩 끊고 아래에 페이지 �
   return rows.slice((cur - 1) * PAGE_SIZE, cur * PAGE_SIZE);
 }
 const byId = id => data.members.find(m => m.user_id === id);
-async function act(fn, done) { try { await fn(); await load(); toast(done); } catch (e) { toast(e.message, true); } }
-async function editEmail(id) {
-  const m = byId(id), email = await ask("이메일 수정", `${m.email}\n로그인 아이디가 바뀌어요. 본인에게 꼭 알려 주세요.`, {input: m.email, ok: "바꾸기"});
-  if (!email || email.trim().toLowerCase() === m.email) return;
-  act(() => call("PUT", "/" + id, {email}), `이메일을 ${email.trim().toLowerCase()} 로 바꿨어요.`);
+async function act(fn, done) {  // 수정 모드 중 잠김 풀기: 다시 불러와도 수정 모드와 저장 안 한 변경은 그대로
+  const keep = {editing: {...editing}, pending: JSON.parse(JSON.stringify(pending))};
+  try { await fn(); await load(); toast(done); } catch (e) { toast(e.message, true); }
+  const users = new Set(data.members.map(m => m.user_id)), firms = new Set(data.company_list.map(c => c.company_id));
+  for (const tab of ["members", "companies"]) {  // 지워진 회원·업체에 걸린 변경은 버린다
+    editing[tab] = keep.editing[tab];
+    pending[tab] = Object.fromEntries(Object.entries(keep.pending[tab]).filter(([k, v]) =>
+      (k.includes("|") ? k.split("|").slice(1) : [k]).every(id => users.has(id) || firms.has(id)) &&
+      (tab !== "companies" || k.includes("|") || users.has(v))));
+  }
+  renderMembers(); renderCompanies(); saveButtons();
 }
 async function unlockUser(id) {
   const m = byId(id);
   if (await ask("잠김 풀기", `${m.email}\n로그인 7번 실패로 잠긴 계정을 풀어요.`, {ok: "풀기"}))
     act(() => call("POST", "/" + id + "/unlock"), `${m.email} 잠김을 풀었어요.`);
-}
-async function deleteUser(id) {
-  const m = byId(id), who = m.display_name ? `${m.display_name}(${m.email})` : m.email;
-  const where = m.companies.length ? `${m.companies.map(c => c.company_name).join(", ")}의 ` : "";
-  const also = m.delete_companies.length ? `\n혼자 있는 업체라 업체도 같이 삭제돼요: ${m.delete_companies.join(", ")}` : "";
-  if (await ask("회원 삭제", `${where}'${who}'이(가) 삭제됩니다. 정말 삭제하시겠습니까?\n되돌릴 수 없어요.${also}`, {ok: "예", no: "아니오", danger: true}))
-    act(() => call("DELETE", "/" + id), `${m.email} 회원을 삭제했어요.`);
 }
 $("q").addEventListener("input", () => { pages.members = 1; data && renderMembers(); });
 ["from", "to"].forEach(k => $(k).addEventListener("keydown", e => e.key === "Enter" && load()));

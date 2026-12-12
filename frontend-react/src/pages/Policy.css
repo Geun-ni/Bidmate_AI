@@ -1,0 +1,15 @@
+/* 개인정보처리방침·이용약관 (#166) */
+.policy { max-width: 860px; margin-inline: auto; }
+.policy-body { margin-top: 16px; display: grid; gap: 12px; line-height: 1.7; word-break: keep-all; overflow-wrap: anywhere; } /* 한국어는 단어 단위로 줄바꿈 */
+.policy-body h2 { margin-top: 10px; font-size: 1.05rem; font-weight: 750; }
+.policy-body ol { margin: 0; padding-left: 1.6em; list-style: decimal; display: grid; gap: 4px; }
+.policy-body a, .policy-links a { color: var(--brand); text-decoration: underline; }
+.policy-table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.policy-table th, .policy-table td { padding: 8px 10px; border: 1px solid var(--border); text-align: left; vertical-align: top; }
+.policy-table th { background: var(--soft); font-weight: 700; white-space: nowrap; }
+.policy-table td:first-child { min-width: 5em; } /* "회원가입"처럼 붙은 낱말이 좁은 화면에서 끊기지 않게 */
+.policy-links { margin-top: 12px; }
+@media (max-width: 560px) {
+  .policy-table { font-size: .82rem; }
+  .policy-table th, .policy-table td { padding: 6px; }
+}
