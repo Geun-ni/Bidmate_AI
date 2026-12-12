@@ -93,7 +93,7 @@ CREATE TABLE IF NOT EXISTS beta_feedback (
     kind             TEXT NOT NULL CHECK (kind IN ('general', 'reaction', 'survey')),
     user_id          TEXT REFERENCES app_user(user_id) ON DELETE SET NULL,
     notice_no        TEXT,                  -- context.notice_no (공고가 지워져도 의견은 남긴다)
-    category         TEXT CHECK (category IN ('BUG', 'INCONVENIENT', 'IDEA', 'GOOD', 'WITHDRAW')),  -- WITHDRAW: 회원 탈퇴 요청 (로그인 필수)
+    category         TEXT CHECK (category IN ('BUG', 'INCONVENIENT', 'IDEA', 'GOOD')),
     target           TEXT CHECK (target IN ('judgment', 'score', 'qna', 'documents', 'rules')),
     ref_id           TEXT,                  -- documents: required_document_item.id / rules: evaluation_rule.id / qna: answer_id
     value            TEXT CHECK (value IN ('up', 'down')),

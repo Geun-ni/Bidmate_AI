@@ -1,7 +1,6 @@
 """베타 의견 저장 (POST /api/feedback, UI-10) — 형식: docs/design/frontend-requirements.md 11장.
 
 세 종류(kind)를 beta_feedback 한 테이블에 쌓는다. 로그인 없이도 보낼 수 있고, 로그인했으면 세션 사용자로 기록한다.
-의견 유형 WITHDRAW(회원 탈퇴 요청, #173)는 로그인해야 받는다 (세션이 끊겼으면 401, 저장 안 함).
 보낸 회원이 탈퇴하면 관리자 조회의 보낸 사람(user_email)이 '탈퇴한 회원입니다'. 보관 기간은 backend/retention.py.
 추출 결과·챗봇 반응(target documents·rules·qna, #66)은 로그인 사용자만, 같은 사용자·target·ref_id 는 마지막 값으로 덮어쓴다.
 누락 서류 신고: target=documents, value=down, ref_id 없이 extra={"missing": {"name", "stage", "note"}}.
@@ -18,7 +17,7 @@ from datetime import datetime
 
 from backend.auth import AuthError
 
-CATEGORIES = {"BUG", "INCONVENIENT", "IDEA", "GOOD", "WITHDRAW"}
+CATEGORIES = {"BUG", "INCONVENIENT", "IDEA", "GOOD"}
 WITHDRAWN_AUTHOR = "탈퇴한 회원입니다"
 TARGETS = {"judgment", "score", "qna", "documents", "rules"}
 LOGIN_TARGETS = {"documents", "rules", "qna"}  # 로그인 필수 + 덮어쓰기 (ref_id: 서류 행 id / 배점 행 id / answer_id)
@@ -77,8 +76,6 @@ def save(db, body, user=None):
     if kind == "general":
         if body.get("category") not in CATEGORIES:
             raise ValueError("의견 유형을 선택하세요.")
-        if body["category"] == "WITHDRAW" and not user:  # 누가 요청했는지 서버 세션으로만 확인
-            raise AuthError("로그인이 필요합니다. 다시 로그인한 뒤 탈퇴를 요청해 주세요.")
         name, mime, data = _attachment(body.get("attachment"))
         row.update(category=body["category"], message=_text(body.get("message"), MAX_MESSAGE, "내용", required=True),
                    email=_text(body.get("email"), 200, "이메일"),

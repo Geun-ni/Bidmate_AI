@@ -124,14 +124,12 @@ class RetentionTest(unittest.TestCase):
         with self.assertRaisesRegex(admin_members.MemberError, "이미 탈퇴"):
             admin_members.delete(self.db, self.admin, self.member["user_id"])
 
-    def test_feedback_withdraw_request_and_author(self):
-        with self.assertRaises(auth.AuthError):  # 세션 끊긴 탈퇴 요청은 저장 안 함
-            feedback.save(self.db, {"kind": "general", "category": "WITHDRAW", "message": "탈퇴할게요"})
-        fid = feedback.save(self.db, {"kind": "general", "category": "WITHDRAW", "message": "탈퇴할게요",
+    def test_feedback_author_withdrawn(self):
+        fid = feedback.save(self.db, {"kind": "general", "category": "IDEA", "message": "탈퇴할게요",
                                       "email": "member@bidmate.test", "context": {"page": "/company", "email": "x"}},
                             self.member)["id"]
         item = feedback.get_feedback(self.db, self.admin, fid)
-        self.assertEqual((item["user_email"], item["category"]), ("member@bidmate.test", "WITHDRAW"))
+        self.assertEqual((item["user_email"], item["category"]), ("member@bidmate.test", "IDEA"))
         auth.withdraw(self.db, self.member, {"password": "password-2"})
         item = feedback.get_feedback(self.db, self.admin, fid)
         self.assertEqual((item["user_email"], item["email"]), ("탈퇴한 회원입니다", None))

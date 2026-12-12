@@ -182,24 +182,6 @@ def widen_feedback_targets(db):
     return True
 
 
-FEEDBACK_CATEGORIES_OLD = "CHECK (category IN ('BUG', 'INCONVENIENT', 'IDEA', 'GOOD'))"
-FEEDBACK_CATEGORIES_NEW = "CHECK (category IN ('BUG', 'INCONVENIENT', 'IDEA', 'GOOD', 'WITHDRAW'))"
-
-
-def widen_feedback_categories(db):
-    """beta_feedback.category 에 WITHDRAW(회원 탈퇴 요청) 추가 (#173). 위와 같이 표를 새로 만들고 행을 옮긴다"""
-    sql = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='beta_feedback'").fetchone()[0]
-    if FEEDBACK_CATEGORIES_OLD not in sql:
-        return False
-    columns = ", ".join(r[1] for r in db.execute("PRAGMA table_info(beta_feedback)"))
-    with db:
-        db.execute("ALTER TABLE beta_feedback RENAME TO beta_feedback_old")
-        db.execute(sql.replace(FEEDBACK_CATEGORIES_OLD, FEEDBACK_CATEGORIES_NEW))
-        db.execute(f"INSERT INTO beta_feedback ({columns}) SELECT {columns} FROM beta_feedback_old")
-        db.execute("DROP TABLE beta_feedback_old")
-    return True
-
-
 def init_db(db_path=DEFAULT_DB_PATH):
     """스키마를 적용한 연결을 반환한다. 외래키 검사를 켠다."""
     db = sqlite3.connect(db_path)
@@ -209,7 +191,6 @@ def init_db(db_path=DEFAULT_DB_PATH):
         db.executescript(path.read_text(encoding="utf-8"))
     migrate(db)
     widen_feedback_targets(db)
-    widen_feedback_categories(db)
     return db
 
 

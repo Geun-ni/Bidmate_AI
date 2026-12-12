@@ -233,7 +233,7 @@ AI 초안은 관리자가 반영하기 전까지 사용자 화면에 보이지 �
 
 - ✏️ `app_user`: `withdrawn_at` (탈퇴 시각. 로그인·알림을 막고 720시간 뒤 삭제)
 - ➕ `signup_daily` — 날짜별 가입 수 (관리자 가입 추이. 회원이 지워져도 숫자가 줄지 않음). 처음 만들 때 기존 회원으로 채움
-- ✏️ `beta_feedback`: `category`에 `WITHDRAW`(회원 탈퇴 요청) 추가 (표를 새로 만들어 행을 옮김, `widen_feedback_categories()`), `author_withdrawn` (보낸 회원이 탈퇴함)
+- ✏️ `beta_feedback`: `author_withdrawn` (보낸 회원이 탈퇴함)
 
 ---
 
