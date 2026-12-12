@@ -131,6 +131,7 @@ function amountAnswer(n, q) {
 
 async function evaluationAnswer(n, ctx) {
   const ev = await ctx.loadEvaluation(n.id);
+  if (ev.under_review) return { text: "이 공고의 배점은 관리자가 확인하고 있어 아직 알려 드릴 수 없습니다. 확인이 끝나면 점수 계산 탭에 표시됩니다. 그동안은 적격심사기준 원문을 확인해 주세요.", sources: [src(n, "점수 계산 탭")] };
   if (!ev.rules?.length) return { text: `이 공고는 배점을 아직 확인하지 못했습니다 (${ev.reason ?? "사유 없음"}). 점수 계산 탭에서 적격심사기준을 직접 올릴 수 있습니다.`, sources: [src(n, "점수 계산 탭")] };
   const pass = ev.summary?.pass_score;
   const lines = [];

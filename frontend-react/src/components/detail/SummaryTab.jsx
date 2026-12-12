@@ -6,7 +6,7 @@ import { CATEGORY_LABEL, ruleDetail, useEvaluation } from "../../lib/useEvaluati
 import { useAppState } from "../../state/AppState.jsx";
 import { Disclaimer, EmptyState, JudgmentBadge, NoticeBox, Source, Term } from "../ui.jsx";
 import { PQ_MESSAGE } from "../../lib/adapt.js";
-import Attachments, { CriteriaFiles, criteriaHint } from "./Attachments.jsx";
+import Attachments, { CriteriaFiles, criteriaHint, reviewHint } from "./Attachments.jsx";
 import { FeedbackReaction } from "../Feedback.jsx";
 import Briefing from "./Briefing.jsx";
 
@@ -256,6 +256,16 @@ function Criteria({ ev, notice }) {
       <div style={{ marginTop: 12 }}>
         <NoticeBox tone="info">
           <strong className="hint-line">PQ(사전심사) 공고입니다.</strong>{evaluation.reason || PQ_MESSAGE}
+          <CriteriaFiles notice={notice} />
+        </NoticeBox>
+      </div>
+    );
+  }
+  if (evaluation.under_review) {
+    return (
+      <div style={{ marginTop: 12 }}>
+        <NoticeBox tone="info">
+          <strong className="hint-line">배점은 관리자가 확인하고 있습니다.</strong>{reviewHint(evaluation.review_reason, notice)}
           <CriteriaFiles notice={notice} />
         </NoticeBox>
       </div>

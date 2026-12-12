@@ -1304,7 +1304,7 @@ function RulesImport({ noticeNo, title, hasItems, onApply, onClose }) {
     try {
       const ev = await fetchEvaluation(q);
       if (!ev.rules?.length) {
-        setSt({ loading: false, error: ev.pq ? "PQ 공고라 배점이 없습니다." : "이 공고에는 가져올 배점이 없습니다.", found: null });
+        setSt({ loading: false, error: ev.pq ? "PQ 공고라 배점이 없습니다." : ev.under_review ? "이 공고 배점도 아직 검토 중(반영 전)이라 가져올 수 없습니다." : "이 공고에는 가져올 배점이 없습니다.", found: null });
         return;
       }
       const rows = toDraftRows(ev.rules);

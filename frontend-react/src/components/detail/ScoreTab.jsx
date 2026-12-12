@@ -10,7 +10,7 @@ import Select from "../Select.jsx";
 import { EmptyState, NoticeBox, Term } from "../ui.jsx";
 import { FeedbackReaction } from "../Feedback.jsx";
 import { PQ_MESSAGE } from "../../lib/adapt.js";
-import { CriteriaFiles, criteriaHint } from "./Attachments.jsx";
+import { CriteriaFiles, criteriaHint, reviewHint } from "./Attachments.jsx";
 import "./ScoreTab.css";
 
 /**
@@ -601,6 +601,14 @@ function ScoreCalculator({ notice }) {
     return (
       <section className="card">
         <EmptyState title="PQ(사전심사) 공고입니다" action={<CriteriaFiles notice={notice} />}>{ev.evaluation.reason || PQ_MESSAGE}</EmptyState>
+      </section>
+    );
+  }
+  // 관리자 검토 중이면 계산 화면·기준서 올리기 대신 안내만 (#202)
+  if (ev.evaluation.under_review) {
+    return (
+      <section className="card">
+        <EmptyState title="관리자가 배점을 확인하고 있습니다" action={<CriteriaFiles notice={notice} />}>{reviewHint(ev.evaluation.review_reason, notice)}</EmptyState>
       </section>
     );
   }

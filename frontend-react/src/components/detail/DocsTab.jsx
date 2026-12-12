@@ -73,7 +73,7 @@ const REFERENCE_DOCS = [
 function ReferenceDocs() {
   return (
     <div className="ref-docs">
-      <p className="ref-docs-title">미리 준비할 수 있는 참고 서류</p>
+      <p className="ref-docs-title">미리 준비할 수 있는 참고 서류 <span className="xsmall muted">(이 공고의 확정 목록 아님)</span></p>
       <ul>
         {REFERENCE_DOCS.map((name) => <li key={name}>{name}</li>)}
       </ul>
@@ -100,7 +100,10 @@ function EmptyDocs({ notice }) {
         title="관리자가 제출서류 목록을 확인하고 있습니다"
         action={<ReferenceDocs />}
       >
-        자동으로 목록을 만들지 못한 공고라 관리자가 원문을 보고 정리하는 중입니다. 확인이 끝나면 여기에 목록이 나옵니다. 그동안은 아래 원본 문서에서 제출서류 항목을 확인해 주세요.
+        {notice.requiredDocsReviewReason === "corrected"
+          ? "공고가 정정되어 관리자가 바뀐 원문으로 제출서류를 다시 확인하는 중입니다."
+          : "관리자가 원문을 보고 이 공고의 제출서류를 확인하는 중입니다."}{" "}
+        확인이 끝나면 여기에 목록이 나옵니다. 그동안은 아래 원본 문서에서 제출서류 항목을 확인해 주세요.
       </EmptyState>
     );
   }
