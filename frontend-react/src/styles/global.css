@@ -166,6 +166,7 @@ a { color: var(--text); text-underline-offset: 3px; }
 .site-footer { position: fixed; left: 0; right: 0; bottom: 0; z-index: 55; border-top: 1px solid var(--border); color: var(--text-3); font-size: .76rem; line-height: 1.45; padding-block: 7px;
   background: color-mix(in srgb, var(--surface) 94%, transparent); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
 body { padding-bottom: calc(var(--footer-h, 0px) + 16px); } /* 고정 하단 줄이 본문 끝을 가리지 않게 */
+.site-footer .wrap { text-align: center; text-wrap: balance; } /* 본문과 같은 폭 안에서 가운데로 모아 보이게 (#195) */
 
 /* ═════════ 카드·패널 ═════════ */
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
@@ -329,6 +330,11 @@ html.lenis, html.lenis body { height: auto; }
 .session-notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; margin-bottom: 16px; padding: 12px 16px; border-radius: var(--radius); background: var(--warn-soft); font-size: .88rem; line-height: 1.6; word-break: keep-all; }
 .session-notice > span:first-child { flex: 1 1 320px; }
 .session-notice-actions { display: inline-flex; align-items: center; gap: 4px; }
+/* 로그인 필요 팝업 */
+.login-prompt-backdrop { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; padding: 16px; background: rgba(0, 0, 0, .38); }
+.login-prompt { width: min(360px, 100%); display: grid; gap: 10px; padding: 22px 20px 18px; box-shadow: 0 18px 50px rgba(0, 0, 0, .22); word-break: keep-all; }
+.login-prompt-title { font-size: 1.05rem; }
+.login-prompt-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 4px; }
 .flash-notice { position: sticky; top: calc(var(--header-h, 64px) + 8px); z-index: 90; background: var(--danger-soft); box-shadow: 0 8px 24px rgb(0 0 0 / .08); }
 .footer-connect { display: inline-block; margin-left: 8px; color: var(--text-2); font-weight: 650; }
 .footer-privacy { font-weight: 750; } /* 개인정보처리방침은 다른 링크와 구분되게 (#166) */

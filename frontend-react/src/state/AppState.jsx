@@ -131,6 +131,7 @@ export function AppStateProvider({ children }) {
   const [sessionNotice, setSessionNotice] = useState(false);
   // 잠깐 보여 줄 위쪽 안내 (예: 관심공고 저장 실패). 몇 초 뒤 Layout 이 지운다
   const [flash, setFlash] = useState(null);
+  const [loginPrompt, setLoginPrompt] = useState(null); // 로그인이 필요한 기능을 눌렀을 때 팝업 { text, from }
   const showFlash = useCallback((text) => setFlash({ text, at: Date.now() }), []);
   const sessionLost = useCallback(() => {
     if (testMode || !userRef.current) return;
@@ -276,12 +277,16 @@ export function AppStateProvider({ children }) {
 
   const favorites = useMemo(() => favoriteRows.map((f) => f.notice_no), [favoriteRows]);
 
-  const requireLogin = useCallback(() => navigate("/login", { state: { from: location.pathname + location.search } }), [navigate, location]);
+  // 로그인이 필요한 기능을 누르면 바로 로그인 화면으로 넘기지 않고 팝업으로 묻는다. [로그인]을 누르면 보던 화면으로 돌아온다
+  const requireLogin = useCallback(
+    (text = "로그인 후 이용할 수 있습니다.") => setLoginPrompt({ text, from: location.pathname + location.search }),
+    [location],
+  );
 
   const toggleFavorite = useCallback(
     async (id) => {
       if (!user) {
-        requireLogin();
+        requireLogin("관심공고는 로그인 후 저장할 수 있습니다.");
         return;
       }
       const on = favorites.includes(id);
@@ -347,7 +352,7 @@ export function AppStateProvider({ children }) {
   const docStatuses = useCallback((noticeId) => checklists[noticeId] ?? {}, [checklists]);
   const setDocStatus = useCallback(
     (noticeId, docName, status) => {
-      if (!user) return requireLogin(); // 서류 준비 상태는 계정별로 저장한다
+      if (!user) return requireLogin("서류 준비 체크는 로그인 후 저장할 수 있습니다."); // 서류 준비 상태는 계정별로 저장한다
       return setChecklists((all) => {
         const current = { ...(all[noticeId] ?? {}) };
         if (status === "todo") delete current[docName];
@@ -384,14 +389,14 @@ export function AppStateProvider({ children }) {
     () => ({
       theme, setTheme, fontSize, setFontSize,
       user, signIn, signUp, signOut, requireLogin, sessionNotice, closeSessionNotice: () => setSessionNotice(false),
-      flash, showFlash, closeFlash: () => setFlash(null),
+      flash, showFlash, closeFlash: () => setFlash(null), loginPrompt, closeLoginPrompt: () => setLoginPrompt(null),
       testEnabled: TEST_ENABLED, testMode, startTestMode, saveTestCompany,
       company, companies, joinRequests, companyLoading, refreshCompany, selectCompany,
       favorites, toggleFavorite, isFavorite: (id) => favorites.includes(id),
       docStatuses, setDocStatus,
       notices, lastRun, loading, error, reload, withJudgment, loadClosedNotices, closedLoading,
     }),
-    [theme, setTheme, fontSize, setFontSize, user, signIn, signUp, signOut, requireLogin, sessionNotice, flash, showFlash, startTestMode, saveTestCompany, testMode, company, companies, joinRequests, companyLoading, refreshCompany, selectCompany, favorites, toggleFavorite, docStatuses, setDocStatus, notices, lastRun, loading, error, reload, withJudgment, loadClosedNotices, closedLoading],
+    [theme, setTheme, fontSize, setFontSize, user, signIn, signUp, signOut, requireLogin, sessionNotice, flash, showFlash, loginPrompt, startTestMode, saveTestCompany, testMode, company, companies, joinRequests, companyLoading, refreshCompany, selectCompany, favorites, toggleFavorite, docStatuses, setDocStatus, notices, lastRun, loading, error, reload, withJudgment, loadClosedNotices, closedLoading],
   );
 
   return <AppState.Provider value={value}>{children}</AppState.Provider>;
