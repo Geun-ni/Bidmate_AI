@@ -80,6 +80,31 @@ def _delete_check(email, companies):
     return None, [c["company_name"] for c in owned]
 
 
+_parsed = {}  # 로그 파일 → ((수정 시각, 크기), [(쿠키 번호, 시각)]). 지난 로그(.gz)는 안 바뀌어 한 번만 읽는다
+
+
+def _file_hits(path):
+    st = os.stat(path)
+    key = (st.st_mtime, st.st_size)
+    if path in _parsed and _parsed[path][0] == key:
+        return _parsed[path][1]
+    found = []
+    opener = gzip.open if path.endswith(".gz") else open
+    with opener(path, "rt", encoding="utf-8", errors="replace") as f:
+        for line in f:
+            if "/assets/index-" not in line:  # 정규식 전에 빠르게 거른다 (대부분 API 요청 줄)
+                continue
+            m = LOG_LINE.match(line)
+            if not m or BOT.search(m.group(2)):
+                continue
+            vid = m.group(3) if m.group(3) != "-" else m.group(4)  # 받은 쿠키, 없으면 이번에 심은 쿠키
+            if vid == "-":
+                continue
+            found.append((vid.split("=", 1)[-1], datetime.strptime(m.group(1), "%d/%b/%Y:%H:%M:%S")))  # 서버 시간 = 한국
+    _parsed[path] = (key, found)
+    return found
+
+
 def visitor_stats(pattern=ACCESS_LOG):
     """접속 로그 → {"days": {YYYY-MM-DD: {"visitors", "visits", "returning"}} (쿠키 번호가 있는 날만),
     "total": 로그 전체 기간의 방문자 수} 또는 None (로그를 못 읽음)"""
@@ -88,17 +113,11 @@ def visitor_stats(pattern=ACCESS_LOG):
         files = glob.glob(pattern)
         if not files:
             return None
+        for path in set(_parsed) - set(files):  # 회전으로 사라진 파일
+            del _parsed[path]
         for path in files:
-            opener = gzip.open if path.endswith(".gz") else open
-            with opener(path, "rt", encoding="utf-8", errors="replace") as f:
-                for line in f:
-                    m = LOG_LINE.match(line)
-                    if not m or BOT.search(m.group(2)):
-                        continue
-                    vid = m.group(3) if m.group(3) != "-" else m.group(4)  # 받은 쿠키, 없으면 이번에 심은 쿠키
-                    if vid == "-":
-                        continue
-                    hits[vid.split("=", 1)[-1]].append(datetime.strptime(m.group(1), "%d/%b/%Y:%H:%M:%S"))  # 서버 시간 = 한국
+            for vid, t in _file_hits(path):
+                hits[vid].append(t)
     except OSError:
         return None
     days = defaultdict(lambda: {"visitors": 0, "visits": 0, "returning": 0})
