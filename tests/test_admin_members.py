@@ -213,6 +213,15 @@ class AdminMembersTest(unittest.TestCase):
         self.assertEqual([t["visitors"] for t in out["trend"]], [None, 2, 2])  # 쿠키 적용 전 날은 비움
         self.assertEqual((out["visitors_since"], out["summary"]["visitors"]), ("2026-12-10", 3))
 
+        # 지난 로그(.gz)는 다시 안 읽고, 지금 쓰는 로그가 늘면 다시 읽는다
+        with mock.patch.object(admin_members.gzip, "open", side_effect=AssertionError("gz 다시 읽음")):
+            with open(log, "a", encoding="utf-8") as f:
+                f.write("\n" + line("5.5.5.5", "12/Dec/2026:09:00:00", "bm_vid=A"))
+            got = admin_members.visitor_stats(str(Path(self.tmp) / "access.log*"))
+        self.assertEqual(got["days"]["2026-12-12"], {"visitors": 1, "visits": 1, "returning": 1})
+        (Path(self.tmp) / "access.log.2.gz").unlink()  # 회전으로 지워진 파일은 빠진다
+        self.assertNotIn("2026-12-11", admin_members.visitor_stats(str(Path(self.tmp) / "access.log*"))["days"])
+
 if __name__ == "__main__":
     unittest.main()
 
