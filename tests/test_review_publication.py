@@ -166,6 +166,7 @@ class ReviewPublicationTest(unittest.TestCase):
 
         self.assertGreater(invalidate_edited_rules(self.db, "N1"), 0)
         self.assertGreater(invalidate_edited_documents(self.db, "N1"), 0)
+        self.db.execute("UPDATE bid_notice SET source_changed_at='now' WHERE notice_no='N1'")  # 수집기가 남기는 정정 표시
         # 새 원문으로 규칙이 다시 돈 결과 (일부 추출)
         self.db.execute("""INSERT INTO required_document_item (notice_no,stage,position,name,requirement_type,updated_by)
             VALUES ('N1','BASIC',1,'새 규칙 서류','REQUIRED','PARSER')""")
@@ -236,13 +237,35 @@ class ReviewPublicationTest(unittest.TestCase):
                              {"source_version": opened["source_version"], "draft_version": opened["draft_version"]})
         self.assertEqual(notices_api.get_evaluation(self.db, "N1")["summary"]["pass_score"], 90)
 
-    def test_corrected_ai_draft_publishes_after_admin_loads_it(self):
-        """버전을 안 보내는 지금 화면: 관리자가 'AI 초안 불러오기'를 하면 반영할 수 있다"""
+    def test_corrected_publish_needs_both_versions(self):
+        """정정공고 반영: 원문·초안 버전이 둘 다 있고 지금과 같아야 한다. 누가 마지막에 저장했는지로 판단하지 않는다
+        (다른 탭에서 'AI 초안 불러오기'로 바뀐 초안을 이전 화면에서 반영하면 안 된다)"""
         user, rule = self.reopen_published_rules()
-        admin_review.save_draft(self.db, llm_drafts.SYSTEM, "rules", "N1", {"items": [rule]}, source="LLM")
-        admin_review.save_draft(self.db, user, "rules", "N1", {"items": [rule]}, source="LLM")  # restore 와 같은 저장
-        admin_review.publish(self.db, user, "rules", "N1")
+        old_screen = admin_review.get_review(self.db, user, "rules", "N1")  # 정정 뒤 연 화면
+        admin_review.save_draft(self.db, user, "rules", "N1", {"items": [{**rule, "item_name": "다른 탭 초안"}]},
+                                source="LLM")  # 다른 탭에서 AI 초안 불러오기 (restore 와 같은 저장)
+        opened = admin_review.get_review(self.db, user, "rules", "N1")
+        for body in (None, {"source_version": opened["source_version"]},  # 버전 누락
+                     {"draft_version": opened["draft_version"]},
+                     {"source_version": old_screen["source_version"], "draft_version": old_screen["draft_version"]}):
+            with self.subTest(body=body), self.assertRaises(admin_review.ReviewError):
+                admin_review.publish(self.db, user, "rules", "N1", body)
+        self.assert_hidden()
+        admin_review.publish(self.db, user, "rules", "N1",
+                             {"source_version": opened["source_version"], "draft_version": opened["draft_version"]})
         self.assertEqual(notices_api.get_evaluation(self.db, "N1")["summary"]["pass_score"], 90)
+
+    def test_uncorrected_publish_checks_versions_when_sent(self):
+        """정정 아닌 공고: 버전을 보내면 비교 (지금 화면은 안 보내므로 없으면 그대로 반영)"""
+        user = {"is_admin": True}
+        rule = {"category": "PASS_SCORE", "item_name": "기준점수", "rule_type": "THRESHOLD",
+                "parameters": {"pass_score": 90}}
+        admin_review.save_draft(self.db, user, "rules", "N1", {"items": [rule]})
+        opened = admin_review.get_review(self.db, user, "rules", "N1")
+        admin_review.save_draft(self.db, user, "rules", "N1", {"items": [{**rule, "item_name": "다른 탭"}]})
+        with self.assertRaises(admin_review.ReviewError):
+            admin_review.publish(self.db, user, "rules", "N1", {"draft_version": opened["draft_version"]})
+        admin_review.publish(self.db, user, "rules", "N1")
 
     def test_corrected_notice_without_review_row_needs_source_version(self):
         """정정 전에 검토한 적 없는 공고도 정정됐으면 버전 없는 관리자 저장을 거부"""
@@ -286,7 +309,9 @@ class ReviewPublicationTest(unittest.TestCase):
         self.assert_hidden()
         admin_review.save_draft(self.db, user, "rules", "N1",
                                 {"items": [{**rule, "item_name": "새 기준점수"}], "source_version": new_version})
-        admin_review.publish(self.db, user, "rules", "N1")
+        opened = admin_review.get_review(self.db, user, "rules", "N1")
+        admin_review.publish(self.db, user, "rules", "N1",
+                             {"source_version": opened["source_version"], "draft_version": opened["draft_version"]})
         self.assertEqual(notices_api.get_evaluation(self.db, "N1")["summary"]["pass_score"], 90)
 
     def test_ai_draft_is_not_saved_when_source_or_admin_changed_during_call(self):

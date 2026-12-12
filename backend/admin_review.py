@@ -297,8 +297,8 @@ def _check_source_version(db, kind, notice_no, version):
             raise ReviewError("검토 화면을 연 뒤 첨부 원문이 바뀌었습니다(정정공고). 화면을 새로고침해 새 원문으로 다시 작성하세요.")
         return
     if _corrected(db, notice_no):
-        raise ReviewError("정정공고로 첨부 원문이 바뀐 공고라 원문 버전 확인이 필요합니다. "
-                          "지금은 'AI 초안 불러오기'로 진행해 주세요.")
+        raise ReviewError("정정공고는 검토 화면이 보고 있는 원문 버전이 있어야 저장할 수 있습니다. "
+                          "화면을 새로고침한 뒤 저장하세요.")
 
 
 def _draft_version(r):
@@ -392,15 +392,15 @@ def publish(db, user, kind, notice_no, body=None):
     if r["draft_source_sha"] and r["draft_source_sha"] != source_fingerprint(db, notice_no):
         raise stale  # 옛 원문으로 저장한 초안
     body = body or {}
-    if body.get("draft_version") is not None and body["draft_version"] != _draft_version(r):
-        raise ReviewError("화면을 연 뒤 초안이 바뀌었습니다(AI 초안 등). 화면을 새로고침해 확인한 뒤 반영하세요.")
-    if body.get("source_version") is not None:
-        _check_source_version(db, kind, notice_no, body["source_version"])
-    elif _corrected(db, notice_no) and r["updated_by"] is None:
-        # 정정된 공고에서 AI 가 새로 만든 초안을 관리자가 열어 보지 않고(예: 정정 전에 열어 둔 화면) 반영하는 것을 막는다.
-        # 관리자가 'AI 초안 불러오기'나 저장을 하면 updated_by 가 관리자로 바뀌어 반영할 수 있다
-        raise ReviewError("정정공고로 AI 가 새로 만든 초안은 관리자가 확인해야 합니다. "
-                          "화면을 새로고침한 뒤 'AI 초안 불러오기'로 확인하고 반영하세요.")
+    source_version, draft_version = body.get("source_version"), body.get("draft_version")
+    if _corrected(db, notice_no) and (source_version is None or draft_version is None):
+        # 정정된 공고는 화면이 본 원문·초안을 알려 줘야 반영한다 (다른 탭에서 바뀐 초안, 정정 전 화면 등)
+        raise ReviewError("정정공고는 검토 화면이 보고 있는 원문·초안 버전이 있어야 반영할 수 있습니다. "
+                          "화면을 새로고침한 뒤 반영하세요.")
+    if source_version is not None:
+        _check_source_version(db, kind, notice_no, source_version)
+    if draft_version is not None and draft_version != _draft_version(r):
+        raise ReviewError("화면을 연 뒤 초안이 바뀌었습니다(AI 초안·다른 탭 저장 등). 화면을 새로고침해 확인한 뒤 반영하세요.")
     draft = CHECK[kind](db, notice_no, json.loads(r["draft"]))  # 저장 뒤 첨부가 바뀌었을 수도 있어 다시 검사
     now = _now()
     with db:
@@ -624,13 +624,8 @@ def awaiting_publication(db, kind, notice_no):
 
 
 def review_reason(db, kind, notice_no):
-    """검토 중인 이유 → "corrected"(정정공고로 다시 확인 중) 또는 None(처음 확인 중).
-    한 번 반영한 뒤 다시 숨겨지는 건 정정으로 다시 검토할 때뿐이다 (collect.reopen_review)"""
-    if db.execute("SELECT 1 FROM admin_review_publish WHERE notice_no=? AND kind=? LIMIT 1", (notice_no, kind)).fetchone():
-        return "corrected"
-    row = db.execute("SELECT srm_revision FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone()
-    revision = row[0] if row else None
-    return "corrected" if revision and str(revision).isdigit() and int(revision) > 1 else None
+    """검토 중인 이유 → "corrected"(수집기가 정정으로 첨부 원문이 바뀐 것을 기록한 공고) 또는 None"""
+    return "corrected" if _corrected(db, notice_no) else None
 
 
 def documents_under_review(db, notice_no, items, status):

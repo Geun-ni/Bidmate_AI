@@ -4,6 +4,7 @@
 - 상세: 면허·적격자격 조건은 SRM 조회가 성공한 경우에만 값을 주고, 조회 전·실패는 '확인 필요'.
 - 업체 매칭 결과가 아니다 (company_bid_eligibility 는 읽지 않음).
 """
+import hashlib
 import json
 import sqlite3
 import traceback
@@ -245,7 +246,21 @@ def build_evaluation(notice_no, rows, source="수집 기준서"):
         "extracted_at": max(r["updated_at"] for r in rows),
     }
     return {"notice_no": notice_no, "status": "확인 필요" if review else "추출됨",
-            "reason": f"원문 확인이 필요한 항목 {review}개" if review else None, "summary": summary, "rules": tree}
+            "reason": f"원문 확인이 필요한 항목 {review}개" if review else None, "summary": summary, "rules": tree,
+            "rules_version": rules_version(tree)}
+
+
+_VERSION_FIELDS = ("key", "category", "name", "rule_type", "max_score", "formula", "parameters", "input_key",
+                   "rounding")
+
+
+def rules_version(rules):
+    """산식 지문. 점수 입력은 항목 순번·선택지 순서로 저장되므로, 이 값이 다르면 그 입력을 이 산식에 쓰면 안 된다.
+    점수 화면은 배점 응답의 이 값을 저장할 때 그대로 돌려보낸다 (companies_api.save_evaluation)"""
+    def strip(node):
+        return {**{f: node.get(f) for f in _VERSION_FIELDS}, "children": [strip(c) for c in node.get("children") or []]}
+    raw = json.dumps([strip(n) for n in rules], ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
 def last_run(db):

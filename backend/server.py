@@ -290,7 +290,8 @@ window.close();</script>""")
             case ("PUT", ["api", "companies", cid]):
                 return (lambda db, b: companies_api.update_company(db, cid, b, user)), True
             case ("PUT", ["api", "companies", cid, "evaluation-drafts", no]):  # 계산 + 저장
-                return (lambda db, b: companies_api.save_evaluation(db, cid, no, b.get("inputs") or {}, user)), True
+                return (lambda db, b: companies_api.save_evaluation(db, cid, no, b.get("inputs") or {}, user,
+                                                                       b.get("rules_version"))), True
             case ("GET", ["api", "companies", cid, "evaluation-drafts", no]):
                 return (lambda db, b: companies_api.get_evaluation_draft(db, cid, no, user)), True
         return None

@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from backend import auth, companies_api, email_code, favorites, nts, schedule, scoring
+from backend import notices_api, auth, companies_api, email_code, favorites, nts, schedule, scoring
 from backend.db.init_db import DEFAULT_DB_PATH, init_db
 
 VALID = {"company_name": "가상전기(주)", "business_registration_no": "123-45-67890",
@@ -113,13 +113,45 @@ class CompanyTest(unittest.TestCase):
         self.assertEqual(draft["inputs"], {})
         self.assertEqual(draft["previous_inputs"], inputs)
 
+    def test_saved_inputs_not_used_when_input_type_changed(self):
+        """등급 칸과 숫자 칸 위치가 바뀌면: 저장 입력('AA0')을 숫자 칸에 넣어 계산하다 실패(400)하지 않고 빈 입력"""
+        c = companies_api.create_company(self.db, self.body, self.user)
+        cid, no = c["company_id"], "E012608220"
+        pos = lambda key: self.db.execute("SELECT id FROM evaluation_rule WHERE notice_no=? AND position=?",
+                                          (no, key)).fetchone()[0]
+        grade, number = pos(11), pos(13)  # 11 = 신용평가등급 표, 13 = 실적 산식(숫자 입력)
+        saved = {"11": "AA0"}
+        companies_api.save_evaluation(self.db, cid, no, saved, self.user)
+        self.db.execute("UPDATE evaluation_rule SET position=-1 WHERE id=?", (grade,))
+        self.db.execute("UPDATE evaluation_rule SET position=11 WHERE id=?", (number,))
+        self.db.execute("UPDATE evaluation_rule SET position=13 WHERE id=?", (grade,))
+        with self.assertRaises(ValueError):  # 계산부터 하면 'AA0' 를 숫자로 바꾸다 실패하던 입력 (리뷰 재현: HTTP 400)
+            scoring.calculate(self.db, no, saved, company_id=cid)
+        draft = companies_api.get_evaluation_draft(self.db, cid, no, self.user)
+        self.assertTrue(draft["rules_changed"])
+        self.assertEqual(draft["inputs"], {})
+        self.assertEqual(draft["previous_inputs"], saved)
+
+    def test_save_rejects_inputs_made_for_other_rules(self):
+        """화면이 그린 산식 버전(배점 응답의 rules_version)을 보내면, 그사이 산식이 바뀐 경우 저장을 거부"""
+        c = companies_api.create_company(self.db, self.body, self.user)
+        cid, no = c["company_id"], "E012608220"
+        shown = notices_api.get_evaluation(self.db, no)["rules_version"]
+        self.assertTrue(shown)
+        companies_api.save_evaluation(self.db, cid, no, {"bid_price": 1}, self.user, rules_version=shown)
+        self.db.execute("UPDATE evaluation_rule SET max_score=max_score+1 WHERE notice_no=? AND position=11", (no,))
+        with self.assertRaises(companies_api.InputError):
+            companies_api.save_evaluation(self.db, cid, no, {"bid_price": 2}, self.user, rules_version=shown)
+        saved = self.db.execute("SELECT inputs FROM company_evaluation_draft WHERE company_id=?", (cid,)).fetchone()[0]
+        self.assertEqual(json.loads(saved), {"bid_price": 1})
+
     def test_rules_version_follows_choice_order(self):
         """선택지 순서만 바뀌어도 산식 버전이 달라진다"""
         node = {"key": "3", "category": "MANAGEMENT", "name": "신용등급", "rule_type": "TABLE", "max_score": 2,
                 "parameters": {"rows": [{"label": "A", "score": 2}, {"label": "B", "score": 1}]}, "children": []}
         swapped = {**node, "parameters": {"rows": node["parameters"]["rows"][::-1]}}
-        self.assertNotEqual(scoring.rules_version([node]), scoring.rules_version([swapped]))
-        self.assertEqual(scoring.rules_version([node]), scoring.rules_version([{**node, "id": 99}]))
+        self.assertNotEqual(notices_api.rules_version([node]), notices_api.rules_version([swapped]))
+        self.assertEqual(notices_api.rules_version([node]), notices_api.rules_version([{**node, "id": 99}]))
 
     def test_create_and_get(self):
         c = companies_api.create_company(self.db, self.body, self.user)

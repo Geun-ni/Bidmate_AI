@@ -428,9 +428,15 @@ def update_company(db, company_id, body, user):
 
 
 # ------------------------------------------------------------------ 점수 계산 저장 (업체·공고당 직전 1건)
-def save_evaluation(db, company_id, notice_no, inputs, user):
+def save_evaluation(db, company_id, notice_no, inputs, user, rules_version=None):
+    """rules_version: 화면이 입력을 받을 때 그린 산식의 버전 (배점 응답의 rules_version). 보내면 지금 산식과 같아야 저장한다.
+    입력은 항목 순번·선택지 순서라 다른 산식에 저장하면 엉뚱한 항목·등급으로 남는다"""
     if get_company(db, company_id, user) is None:
         return None
+    if rules_version is not None:
+        ev = scoring.current_rules(db, notice_no, company_id)
+        if ev is not None and ev.get("rules_version") != rules_version:
+            raise InputError("화면을 연 뒤 산식이 바뀌었습니다. 새로고침해 바뀐 산식으로 다시 입력해 주세요.")
     result = scoring.calculate(db, notice_no, inputs, company_id=company_id)
     if result is None:
         return None
@@ -458,18 +464,18 @@ def get_evaluation_draft(db, company_id, notice_no, user):
     draft = dict(row)
     draft["inputs"] = json.loads(draft["inputs"])
     draft["item_scores"] = json.loads(draft["item_scores"])
-    # 저장한 점수는 저장 당시 산식 기준이라 지금 공개된 산식으로 다시 계산해 준다 (검토 중이면 보류).
-    # 입력은 항목 순번·선택지 순서로 저장돼 있어, 산식이 바뀌었으면(rules_version 이 다르면) 다른 항목·등급에 들어간다
-    # → 빈 입력을 주고 산식이 바뀌었다고 알린다. 저장한 입력은 DB 에 그대로 두고 참고로 따로 준다.
-    #   버전 기록 전에 저장한 입력(rules_version 없음)도 같은 산식인지 알 수 없어 다시 입력받는다
-    result = scoring.calculate(db, notice_no, draft["inputs"], company_id=company_id)
-    version = (result or {}).get("rules_version")
+    # 입력은 항목 순번·선택지 순서로 저장돼 있어, 저장할 때와 지금 산식 버전이 다르면 다른 항목·등급에 들어간다.
+    # → 입력을 계산에 넣기 전에 버전부터 비교한다 (형식이 달라지면 계산 자체가 실패). 다르면 빈 입력과 '산식 바뀜'.
+    #   버전 기록 전에 저장한 입력(rules_version 없음)도 같은 산식이라는 기록이 없으니 다시 입력받는다.
+    #   저장한 입력은 DB 에 그대로 두고 참고로 따로 준다. 같으면 지금 산식으로 다시 계산 (검토 중이면 보류)
+    ev = scoring.current_rules(db, notice_no, company_id)
+    version = (ev or {}).get("rules_version")  # 지금 보여 줄 산식이 없으면(검토 중 등) None
     saved = draft.pop("rules_version", None)
-    changed = bool(version) and saved != version
-    if changed:
+    if version is not None and saved != version:
         draft.update(inputs={}, previous_inputs=draft["inputs"], item_scores=[], total_score=None,
                      calculation_status="ON_HOLD", rules_changed=True)
         return draft
+    result = scoring.calculate(db, notice_no, draft["inputs"], company_id=company_id)
     status = {"CALCULATED": "CALCULATED", "IN_PROGRESS": "IN_PROGRESS"}.get((result or {}).get("status"), "ON_HOLD")
     draft.update(item_scores=result["items"] if result else [], total_score=result["total"] if result else None,
                  calculation_status=status, rules_changed=False)
