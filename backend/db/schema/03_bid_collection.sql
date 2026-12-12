@@ -94,7 +94,7 @@ CREATE TABLE IF NOT EXISTS bid_attachment (
     doc_kind         TEXT NOT NULL CHECK (doc_kind IN ('NOTICE', 'CRITERIA')),
     filename         TEXT NOT NULL,
     file_ext         TEXT,
-    source           TEXT NOT NULL CHECK (source IN ('OPEN_API', 'SRM_FALLBACK')),
+    source           TEXT NOT NULL CHECK (source IN ('OPEN_API', 'SRM_FALLBACK', 'ADMIN_UPLOAD')),  -- ADMIN_UPLOAD: 관리자가 올린 파일 (#181)
     download_status  TEXT NOT NULL CHECK (download_status IN ('SUCCESS', 'FAILED')),
     local_path       TEXT,
     size_bytes       INTEGER,

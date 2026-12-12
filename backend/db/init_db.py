@@ -182,6 +182,39 @@ def widen_feedback_targets(db):
     return True
 
 
+ATTACHMENT_SOURCES_OLD = "CHECK (source IN ('OPEN_API', 'SRM_FALLBACK'))"
+ATTACHMENT_SOURCES_NEW = "CHECK (source IN ('OPEN_API', 'SRM_FALLBACK', 'ADMIN_UPLOAD'))"
+
+
+def widen_attachment_sources(db):
+    """bid_attachment.source 에 ADMIN_UPLOAD 추가 (#181). 원문·추출 결과가 이 표를 참조하므로
+    외래키 검사를 잠시 끄고 새 표로 옮긴 뒤 이름을 바꾼다 (이름을 먼저 바꾸면 참조가 옛 표를 따라가 지워진다)"""
+    sql = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='bid_attachment'").fetchone()[0]
+    if ATTACHMENT_SOURCES_OLD not in sql:
+        return False
+    columns = ", ".join(r[1] for r in db.execute("PRAGMA table_info(bid_attachment)"))
+    db.commit()
+    db.execute("PRAGMA foreign_keys = OFF")
+    try:
+        db.execute("BEGIN")  # 표 만들기(DDL)까지 한 묶음으로: 중간에 실패하면 전부 되돌린다
+        try:
+            db.execute(sql.replace(ATTACHMENT_SOURCES_OLD, ATTACHMENT_SOURCES_NEW)
+                       .replace("bid_attachment", "bid_attachment_new", 1))
+            db.execute(f"INSERT INTO bid_attachment_new ({columns}) SELECT {columns} FROM bid_attachment")
+            db.execute("DROP TABLE bid_attachment")
+            db.execute("ALTER TABLE bid_attachment_new RENAME TO bid_attachment")
+            broken = db.execute("PRAGMA foreign_key_check").fetchall()
+            if broken:
+                raise RuntimeError(f"bid_attachment 옮긴 뒤 외래키 오류: {broken[:3]}")
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+    finally:
+        db.execute("PRAGMA foreign_keys = ON")
+    return True
+
+
 def init_db(db_path=DEFAULT_DB_PATH):
     """스키마를 적용한 연결을 반환한다. 외래키 검사를 켠다."""
     db = sqlite3.connect(db_path)
@@ -191,6 +224,7 @@ def init_db(db_path=DEFAULT_DB_PATH):
         db.executescript(path.read_text(encoding="utf-8"))
     migrate(db)
     widen_feedback_targets(db)
+    widen_attachment_sources(db)
     return db
 
 
