@@ -1,0 +1,16 @@
+# 매일 개인정보 보관 기간 정리 (#173). 서버 경로: /etc/systemd/system/bidmate-cleanup.service — bidmate-cleanup.timer 가 매일 04시에 실행
+# 탈퇴 720시간 지난 회원 삭제 · 1년 지난 의견의 회원정보 지우기 · 만료 인증번호 · 30일 지난 LLM 실패 응답 · 30일 지난 DB 백업 (backend/retention.py)
+# 수집과 따로 돈다 (SRM 요청 없음). 실패하면 관리자에게 메일
+# 수동 실행: systemctl start bidmate-cleanup   /  로그: journalctl -u bidmate-cleanup
+[Unit]
+Description=BidMate daily retention cleanup
+
+[Service]
+Type=oneshot
+User=bidmate
+Group=bidmate
+WorkingDirectory=/opt/bidmate/app
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONIOENCODING=utf-8
+ExecStart=/opt/bidmate/venv/bin/python -m backend.retention
+TimeoutStartSec=30min
