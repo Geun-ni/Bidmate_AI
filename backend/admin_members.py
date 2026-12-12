@@ -19,7 +19,8 @@
 - 방문자: nginx 가 브라우저마다 심는 익명 쿠키 번호(bm_vid, deploy/nginx-bidmate.conf) 기준. 접속 로그에서
   화면 JS(/assets/index-*.js)를 받은 줄만 센다 (봇 제외, 한국 날짜, 팀원 포함).
     방문자 = 그날 온 쿠키 번호 수 / 방문 횟수 = 같은 번호가 30분 넘게 쉬었다 오면 새 방문
-    재방문자 = 그날 온 번호 중 그 전 날에도 온 번호 (서버 로그가 남은 14일 안에서만 판단)
+    재방문자 = 그날 온 번호 중 그 전 날에도 온 번호 (서버 로그가 남은 14일 안에서만 판단). API 에만 있고 화면엔 안 보임
+      (브라우저가 쿠키를 지우면 재방문이 안 잡혀 숫자를 믿기 어려움)
   쿠키 적용 전 날짜·로그를 못 읽을 때(권한 없음)는 비워 둔다.
 """
 import glob
@@ -463,7 +464,7 @@ dialog .row{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}
 <p class="totals" id="totals"></p>
 <div class="chart-top"><span class="hint" id="chartnote"></span><div class="seg" id="metric"><button data-m="visitors" aria-pressed="true">방문자</button><button data-m="visits">방문 횟수</button><button data-m="signups">가입</button><button data-m="companies">업체 등록</button></div></div>
 <div class="chart" id="chart"></div><div class="axis" id="axis"></div>
-<div class="table-wrap"><table><thead><tr><th>날짜</th><th class="num">방문자</th><th class="num">방문 횟수</th><th class="num">재방문자</th><th class="num">재방문율</th><th class="num">가입</th><th class="num">업체 등록</th></tr></thead><tbody id="trend"></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>날짜</th><th class="num">방문자</th><th class="num">방문 횟수</th><th class="num">가입</th><th class="num">업체 등록</th></tr></thead><tbody id="trend"></tbody></table></div>
 <p class="hint" id="vnote"></p></section>
 </div>
 <section class="card tab" data-tab="members" id="members"><div class="card-head"><h2 class="card-title">회원</h2>
@@ -595,21 +596,19 @@ function render() {
   $("cards").innerHTML = [["전체 회원", s.members, "명"], ["업체", s.companies, "곳"], ["총 방문자", s.visitors, "명"]]
     .map(([k, n, u]) => `<div class="stat"><dt>${k}</dt><dd>${n === null ? "–" : n + `<small>${u}</small>`}</dd></div>`).join("");
   const tr = data.trend, sum = k => tr.reduce((a, r) => a + (r[k] || 0), 0), on = data.visitors_since !== null;
-  const rate = (ret, vis) => vis ? Math.round(ret / vis * 100) + "%" : "–";
   const u = (n, unit) => `${n}<small>${unit}</small>`;
   $("totals").innerHTML = `<span>${tr.length}일 합계</span><span>방문자<b>${on ? u(sum("visitors"), "명") : "–"}</b></span>` +
-    `<span>방문 횟수<b>${on ? u(sum("visits"), "회") : "–"}</b></span><span>재방문율<b>${on ? rate(sum("returning"), sum("visitors")) : "–"}</b></span>` +
+    `<span>방문 횟수<b>${on ? u(sum("visits"), "회") : "–"}</b></span>` +
     `<span>가입<b>${u(sum("signups"), "건")}</b></span><span>업체 등록<b>${u(sum("companies"), "건")}</b></span>`;
   $("vnote").textContent = !data.visitors_available ? "방문자는 서버 접속 기록을 읽을 수 없어 비워 뒀어요."
     : !on ? "방문자는 방문자 쿠키를 적용한 날부터 집계돼요."
     : `방문자는 브라우저마다 붙는 익명 번호로 세요 (같은 와이파이여도 따로, 폰·PC는 2명, 봇 제외, 팀원 포함). ` +
-      `방문 횟수는 30분 넘게 쉬었다 오면 새로 세요. 재방문자는 그 전 날에도 온 사람이고, 서버 기록이 남은 ${data.visitors_since}부터 판단해요.`;
+      `방문 횟수는 30분 넘게 쉬었다 오면 새로 세요. ${data.visitors_since}부터 집계돼요.`;
   const wd = "일월화수목금토", z = (n, unit) => n ? n + unit : `<span class="dim">0${unit}</span>`, dash = (n, unit) => n === null ? '<span class="dim">–</span>' : z(n, unit);
   $("trend").innerHTML = tr.slice().reverse().map(r => {
     const d = new Date(r.day + "T00:00"), we = d.getDay() % 6 === 0;
     return `<tr><td class="nowrap${we ? " weekend" : ""}">${r.day} (${wd[d.getDay()]})</td><td class="num">${dash(r.visitors, "명")}</td>` +
-      `<td class="num">${dash(r.visits, "회")}</td><td class="num">${dash(r.returning, "명")}</td>` +
-      `<td class="num">${r.visitors === null ? '<span class="dim">–</span>' : rate(r.returning, r.visitors)}</td>` +
+      `<td class="num">${dash(r.visits, "회")}</td>` +
       `<td class="num">${z(r.signups, "건")}</td><td class="num">${z(r.companies, "건")}</td></tr>`;
   }).join("");
   renderChart(); renderCompanies();
