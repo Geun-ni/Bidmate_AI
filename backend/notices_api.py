@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 from backend import admin_review, participation
+from backend.db.tx import read_snapshot
 from backend.db.init_db import DEFAULT_DB_PATH
 
 SCOPE = """company_id_src = 'COM01' AND purchase_type = 'ConstructionService' AND bid_type = 'QualifiedEval'"""
@@ -143,6 +144,11 @@ def get_notice(db, notice_no):
 
 
 def _required_documents(db, notice_no):
+    with read_snapshot(db):  # 공개 여부 확인과 목록 조회를 같은 시점에
+        return _documents(db, notice_no)
+
+
+def _documents(db, notice_no):
     """제출서류 (required_document_item, 규칙은 analyze_documents 가 저장) → 상세 응답 required_documents.
     status: 분석 상태 (notice_analysis_cache: PENDING·DONE·FAILED·INVALIDATED, 아직 안 했으면 null).
     band: 추정가격 구간마다 목록이 다를 때 구간 이름 (예: 추정가격 50억 이상), note: 목록 참고 문구. 없으면 null.
@@ -200,6 +206,12 @@ def _rule_node(row):
 
 
 def get_evaluation(db, notice_no):
+    """_evaluation 을 한 시점의 데이터로 (공개 여부 확인과 산식 조회 사이에 원문이 바뀌지 않게)"""
+    with read_snapshot(db):
+        return _evaluation(db, notice_no)
+
+
+def _evaluation(db, notice_no):
     """적격심사 배점·산식 (evaluation_rule) → 계층 구조. 공고가 범위 밖이면 None.
     배점이 없으면 이유(기준서 없음 / 파서가 못 읽어 AI 분석 대기)를 준다."""
     notice = db.execute(f"SELECT notice_no, criteria_doc_found FROM bid_notice WHERE notice_no=? AND {SCOPE}",

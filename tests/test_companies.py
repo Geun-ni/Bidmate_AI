@@ -140,10 +140,41 @@ class CompanyTest(unittest.TestCase):
         self.assertTrue(shown)
         companies_api.save_evaluation(self.db, cid, no, {"bid_price": 1}, self.user, rules_version=shown)
         self.db.execute("UPDATE evaluation_rule SET max_score=max_score+1 WHERE notice_no=? AND position=11", (no,))
-        with self.assertRaises(companies_api.InputError):
+        with self.assertRaises(scoring.RulesChanged):
             companies_api.save_evaluation(self.db, cid, no, {"bid_price": 2}, self.user, rules_version=shown)
         saved = self.db.execute("SELECT inputs FROM company_evaluation_draft WHERE company_id=?", (cid,)).fetchone()[0]
         self.assertEqual(json.loads(saved), {"bid_price": 1})
+
+    def test_live_calculation_checks_screen_rules_version(self):
+        """실시간 계산도 화면이 그린 산식 버전을 확인한다 (열어 둔 사이 선택지 순서가 바뀌면 2점이 1점으로 보이던 문제)"""
+        no = "E012608220"
+        shown = notices_api.get_evaluation(self.db, no)["rules_version"]
+        self.assertEqual(scoring.calculate(self.db, no, {}, rules_version=shown)["rules_version"], shown)
+        self.db.execute("UPDATE evaluation_rule SET max_score=max_score+1 WHERE notice_no=? AND position=11", (no,))
+        with self.assertRaises(scoring.RulesChanged):
+            scoring.calculate(self.db, no, {"11": "AA0"}, rules_version=shown)
+
+    def test_save_uses_the_rules_it_verified(self):
+        """버전 확인 직후 산식이 바뀌어도, 옛 입력이 새 산식 버전으로 저장되지 않는다 (확인한 산식으로 계산·기록)"""
+        c = companies_api.create_company(self.db, self.body, self.user)
+        cid, no = c["company_id"], "E012608220"
+        shown = notices_api.get_evaluation(self.db, no)["rules_version"]
+        real = scoring.current_rules
+
+        def then_rules_replaced(*args, **kwargs):
+            ev = real(*args, **kwargs)  # 이 산식으로 확인·계산하는 사이 관리자가 산식을 바꾼다
+            self.db.execute("UPDATE evaluation_rule SET max_score=max_score+1 WHERE notice_no=? AND position=11", (no,))
+            return ev
+
+        with mock.patch.object(scoring, "current_rules", side_effect=then_rules_replaced):
+            result = companies_api.save_evaluation(self.db, cid, no, {"bid_price": 1}, self.user, rules_version=shown)
+        self.assertEqual(result["rules_version"], shown)  # 확인한 그 산식으로 계산
+        saved = self.db.execute("SELECT rules_version FROM company_evaluation_draft WHERE company_id=?",
+                                (cid,)).fetchone()[0]
+        self.assertEqual(saved, shown)  # 새 산식 버전으로 기록되지 않음
+        draft = companies_api.get_evaluation_draft(self.db, cid, no, self.user)
+        self.assertTrue(draft["rules_changed"])  # 다음 조회에서 다시 입력
+        self.assertEqual(draft["inputs"], {})
 
     def test_rules_version_follows_choice_order(self):
         """선택지 순서만 바뀌어도 산식 버전이 달라진다"""

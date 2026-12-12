@@ -14,6 +14,7 @@ from ai import rag_index
 from ai.env import load_env
 from ai.llm_documents import DEFAULT_MODEL, call_openai, parse_response
 from ai.llm_usage import event
+from backend.db.tx import read_snapshot
 from backend import admin_review, notices_api, schedule
 
 
@@ -193,6 +194,11 @@ def participation_answer(no, notice, restrictions, refs):
 
 
 def evaluation_rows(db, no, pass_only=False):
+    with read_snapshot(db):
+        return _evaluation_rows(db, no, pass_only)
+
+
+def _evaluation_rows(db, no, pass_only):
     if admin_review.awaiting_publication(db, "rules", no):
         return []
     return db.execute("""SELECT e.item_name,e.category,e.max_score,e.formula,e.parameters,
@@ -253,6 +259,11 @@ def matching_rows(rows, terms, required, limit):
 
 
 def document_rows(db, no):
+    with read_snapshot(db):
+        return _document_rows(db, no)
+
+
+def _document_rows(db, no):
     if admin_review.awaiting_publication(db, "documents", no):
         return []
     columns = {row[1] for row in db.execute("PRAGMA table_info(required_document_item)")}

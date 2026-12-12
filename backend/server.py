@@ -241,7 +241,8 @@ window.close();</script>""")
                 return (lambda db, b: scoring.calculate(
                     db, no, b.get("inputs") or {},
                     company_id=b.get("company_id") if b.get("company_id") and user and
-                    auth.can_access_company(db, user, b.get("company_id")) else None)), True
+                    auth.can_access_company(db, user, b.get("company_id")) else None,
+                    rules_version=b.get("rules_version"))), True  # 화면이 그린 산식 버전 (다르면 400)
             case ("PUT", ["api", "companies", cid, "uploaded-criteria", no]):  # 기준서 직접 올리기 (본문=파일)
                 return (lambda db, b: uploaded_criteria.upload(db, cid, no, q("filename"), b, user)), True
             case ("GET", ["api", "companies", cid, "uploaded-criteria", no]):
@@ -411,7 +412,7 @@ window.close();</script>""")
             self.send_json(403, {"error": str(exc)})
         except companies_api.DuplicateCompany as exc:  # 이미 등록된 사업자번호 → 그 업체로 합류 안내
             self.send_json(409, {"error": str(exc), "company": exc.company})
-        except (companies_api.InputError, uploaded_criteria.UploadError, admin_review.ReviewError,
+        except (companies_api.InputError, uploaded_criteria.UploadError, admin_review.ReviewError, scoring.RulesChanged,
                 admin_members.MemberError, retention.WithdrawError) as exc:
             self.send_json(400, {"error": str(exc)})
         except (TypeError, ValueError, IndexError, KeyError) as exc:  # 입력값 형식 오류

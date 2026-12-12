@@ -173,6 +173,7 @@ CREATE TABLE IF NOT EXISTS admin_review (
     published_by  TEXT REFERENCES app_user(user_id) ON DELETE SET NULL,
     llm_run_id    INTEGER REFERENCES llm_draft_run(id) ON DELETE SET NULL,  -- 초안을 처음 만든 AI 실행 (#140)
     draft_source_sha TEXT,                           -- 초안을 저장할 때의 첨부 원문 (source_fingerprint). 다르면 반영 거부
+    published_source_sha TEXT,                       -- 승인(반영)할 때 본 첨부 원문. 지금 원문과 다르면 공개하지 않는다
     reopened_at   TEXT,                              -- 정정공고로 다시 검토해야 하는 시각 (저장·AI 초안이 들어오면 비움)
     PRIMARY KEY (notice_no, kind)
 );

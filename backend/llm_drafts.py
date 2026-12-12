@@ -28,6 +28,7 @@ from datetime import datetime
 
 from backend import admin_review, document_sets, notifications
 from backend.db.init_db import DEFAULT_DB_PATH, init_db
+from backend.db.tx import write_lock
 
 SYSTEM = {"is_admin": True, "user_id": None}
 NEEDS = {"documents": {"NOTICE", "CRITERIA"}, "rules": {"CRITERIA"}}  # 본문이 읽혀 있어야 하는 첨부 종류
@@ -190,16 +191,18 @@ def run(db, drafters=None, now=None, log=print, all_notices=False, notices=None)
                                                      "reason": why})
                 res["failed"].append((no, f"{status}: {why}"))
                 continue
-            stale = _stale(db, kind, no, run_id)
-            if stale:  # AI 를 부르는 동안 정정공고가 들어왔거나 관리자가 먼저 저장함 → 초안을 넣지 않는다
-                _update_run(db, run_id, "FAILED", **{**cols, "ai_status": stale[0], "reason": stale[1]})
-                res["failed"].append((no, f"{stale[0]}: {stale[1]}"))
-                continue
-            try:
-                admin_review.save_draft(db, SYSTEM, kind, no, {"items": items}, source="LLM", llm_run_id=run_id)
+            try:  # 확인과 저장을 한 쓰기 트랜잭션으로 (AI 호출은 이미 끝난 뒤)
+                with write_lock(db):
+                    stale = _stale(db, kind, no, run_id)
+                    if not stale:
+                        admin_review.store_draft(db, SYSTEM, kind, no, items, "LLM", run_id)
             except admin_review.ReviewError as exc:  # 관리자 저장 검사에서 거절
                 _update_run(db, run_id, "FAILED", **{**cols, "ai_status": "save_failed", "reason": str(exc)})
                 res["failed"].append((no, f"save_failed: {exc}"))
+                continue
+            if stale:  # AI 를 부르는 동안 정정공고가 들어왔거나 관리자가 먼저 저장함 → 초안을 넣지 않는다
+                _update_run(db, run_id, "FAILED", **{**cols, "ai_status": stale[0], "reason": stale[1]})
+                res["failed"].append((no, f"{stale[0]}: {stale[1]}"))
                 continue
             _update_run(db, run_id, "DONE", **cols)  # 생성 완료 = 관리자 초안 준비됨
             res["saved"].append(no)

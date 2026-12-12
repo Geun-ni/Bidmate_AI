@@ -300,7 +300,9 @@ class ReviewPublicationTest(unittest.TestCase):
         with self.assertRaises(admin_review.ReviewError):
             admin_review.publish(self.db, user, "rules", "N1")
         self.assertEqual(notices_api.get_evaluation(self.db, "N1")["review_reason"], "corrected")
-        new_version = admin_review.get_review(self.db, user, "rules", "N1")["source_version"]  # 새 탭에서 연다
+        reopened = admin_review.get_review(self.db, user, "rules", "N1")  # 새 탭에서 연다
+        self.assertTrue(reopened["draft_outdated"])  # 편집기에 남은 초안은 정정 전 원문으로 쓴 것
+        new_version = reopened["source_version"]
         self.assertNotEqual(new_version, self.old_version)
         for body in ({"items": [rule], "source_version": self.old_version},  # 정정 전에 열어 둔 탭에서 저장
                      {"items": [rule]}):  # 버전을 안 보내는 화면 (다시 검토 중인 공고는 거부)
@@ -310,6 +312,7 @@ class ReviewPublicationTest(unittest.TestCase):
         admin_review.save_draft(self.db, user, "rules", "N1",
                                 {"items": [{**rule, "item_name": "새 기준점수"}], "source_version": new_version})
         opened = admin_review.get_review(self.db, user, "rules", "N1")
+        self.assertFalse(opened["draft_outdated"])  # 새 원문으로 다시 저장한 초안
         admin_review.publish(self.db, user, "rules", "N1",
                              {"source_version": opened["source_version"], "draft_version": opened["draft_version"]})
         self.assertEqual(notices_api.get_evaluation(self.db, "N1")["summary"]["pass_score"], 90)

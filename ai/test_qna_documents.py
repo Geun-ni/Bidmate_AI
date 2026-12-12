@@ -96,8 +96,8 @@ class StoredNoticeAnswersTest(unittest.TestCase):
         with self.db:
             # USER 산식은 관리자 승인본이라는 이력도 함께 갖는다.
             self.db.execute("""INSERT INTO admin_review
-                (notice_no,kind,status,draft,updated_at,published_at)
-                VALUES ('N1','rules','PUBLISHED','[]','now','now')""")
+                (notice_no,kind,status,draft,updated_at,published_at,published_source_sha)
+                VALUES ('N1','rules','PUBLISHED','[]','now','now','[]')""")  # 첨부 없는 공고의 원문 버전
             self.db.execute("""INSERT INTO evaluation_rule (notice_no,position,category,item_name,rule_type,
                 formula,rounding_digits,rounding_mode,verification_status,updated_by,extracted_at,updated_at)
                 VALUES ('N1',1,'PRICE','입찰가격','FORMULA','저장한 입찰가격 산식',2,'ROUND',

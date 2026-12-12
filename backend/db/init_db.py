@@ -103,6 +103,8 @@ COLUMN_MIGRATIONS = [
     ("company_evaluation_draft", "rules_version", "TEXT"),  # 2026-12-12 산식이 바뀌면 저장 입력 다시 받기
     ("bid_notice", "source_changed_at", "TEXT"),  # 2026-12-12 정정된 공고는 관리자 저장·반영에 원문 확인
     ("admin_review", "draft_source_sha", "TEXT"),  # 2026-12-12 옛 원문으로 만든 초안 반영 거부
+    ("bid_attachment", "refetch_error", "TEXT"),  # 2026-12-12 다시 받기 실패는 따로 기록
+    ("bid_notice", "processed_source_sha", "TEXT"),  # 2026-12-12 수집기 처리 버전
     ("app_user", "withdrawn_at", "TEXT"),  # 2026-12-12 #173 회원 탈퇴
     ("beta_feedback", "author_withdrawn", "INTEGER NOT NULL DEFAULT 0"),  # 2026-12-12 #173
 ]
@@ -165,7 +167,45 @@ def migrate(db):
         db.execute("INSERT INTO signup_daily (day, signups) SELECT substr(created_at, 1, 10), count(*) FROM app_user "
                    "GROUP BY substr(created_at, 1, 10)")
     db.commit()
+    add_approval_source(db)
     return added
+
+
+def add_approval_source(db):
+    """admin_review.published_source_sha(승인할 때 본 원문)를 더하고, 기존 승인은 근거가 있는 것만 채운다. 한 번만 돈다.
+    근거 = 승인한 뒤 이 공고를 다시 받은 적이 없음(첨부 받은 시각·마지막 수집 시각이 모두 승인 전) → 지금 원문이 승인 때 원문.
+    근거가 없으면 비워 둔다 → 다시 반영할 때까지 '관리자 검토 중' (무엇을 승인했는지 알 수 없어서)"""
+    def has_column():
+        return "published_source_sha" in {r[1] for r in db.execute("PRAGMA table_info(admin_review)")}
+    if has_column():
+        return
+    from backend.admin_review import source_fingerprint  # admin_review 가 이 모듈을 import 해서 늦게 가져온다
+    db.commit()
+    db.execute("BEGIN IMMEDIATE")  # 칸 추가와 채우기를 한 묶음으로: 중간에 실패하면 다음 실행에서 처음부터
+    try:
+        if has_column():
+            db.commit()
+            return
+        db.execute("ALTER TABLE admin_review ADD COLUMN published_source_sha TEXT")
+        rows = db.execute("""SELECT r.notice_no, r.kind, julianday(r.published_at), julianday(n.last_collected_at),
+                             (SELECT max(julianday(a.fetched_at)) FROM bid_attachment a
+                              WHERE a.notice_no=r.notice_no AND a.download_status='SUCCESS')
+                             FROM admin_review r JOIN bid_notice n ON n.notice_no=r.notice_no
+                             WHERE r.published_at IS NOT NULL ORDER BY r.notice_no, r.kind""").fetchall()
+        unknown = []
+        for notice_no, kind, published, collected, fetched in rows:
+            if fetched is not None and fetched <= published and (collected is None or collected <= published):
+                db.execute("UPDATE admin_review SET published_source_sha=? WHERE notice_no=? AND kind=?",
+                           (source_fingerprint(db, notice_no), notice_no, kind))
+            else:
+                unknown.append(f"{notice_no}({kind})")
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    if rows:
+        print(f"승인 원문 기록: 기존 승인 {len(rows)}건 중 {len(rows) - len(unknown)}건 확인, "
+              f"{len(unknown)}건은 확인 불가 → 다시 반영 필요 {unknown}", flush=True)
 
 
 FEEDBACK_TARGETS_OLD = "CHECK (target IN ('judgment', 'score', 'qna'))"

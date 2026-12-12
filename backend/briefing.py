@@ -17,6 +17,7 @@ from ai.env import load_env
 from ai.llm_documents import DEFAULT_MODEL
 from ai.notice_briefing import MAX_INPUT_CHARS, PROMPT_VERSION
 from backend import admin_review, auth, notices_api, participation
+from backend.db.tx import read_snapshot
 
 STALE_SECONDS = 120          # 만드는 중 표시가 이보다 오래되면 (서버가 죽는 등) 다시 만들 수 있다
 MAX_TEXT = 600               # 근거 1개 글자 수 상한
@@ -38,6 +39,12 @@ def _cut(text):
 
 
 def evidence(db, notice_no):
+    """AI 브리핑에 넣을 근거. 공개 여부 확인과 결과 조회를 한 시점의 데이터로"""
+    with read_snapshot(db):
+        return _evidence(db, notice_no)
+
+
+def _evidence(db, notice_no):
     """→ (근거 목록, 제출서류 검토 중 여부). 우선순위: 참가자격 > 제한 > 배점 > 제출서류, 입력 상한까지만"""
     found = []
     part = participation.for_notice(db, notice_no)
