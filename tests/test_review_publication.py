@@ -1,10 +1,10 @@
 """미승인 파서 결과의 공개 차단 (#140). 원본 DB와 LLM 호출 없이 검증한다."""
 import sqlite3
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from ai import qna
-from backend import admin_review, briefing, notices_api, scoring, uploaded_criteria
+from backend import admin_review, briefing, llm_drafts, notices_api, scoring, uploaded_criteria
 from backend.db.init_db import init_db
 
 
@@ -81,13 +81,69 @@ class ReviewPublicationTest(unittest.TestCase):
         admin_review.publish(self.db, user, "rules", "N1")
         self.assertEqual(notices_api.get_evaluation(self.db, "N1")["summary"]["pass_score"], 90)
 
-    def test_legacy_notice_stays_public_until_explicit_llm_selection(self):
+    def test_legacy_documents_keep_policy_but_incomplete_rules_are_hidden(self):
         self.db.execute("UPDATE bid_notice SET first_seen_at='2026-12-01T09:00:00+09:00'")
         self.assertEqual(len(notices_api._required_documents(self.db, "N1")["items"]), 1)
-        self.assertEqual(len(notices_api.get_evaluation(self.db, "N1")["rules"]), 1)
+        self.assertEqual(notices_api.get_evaluation(self.db, "N1")["rules"], [])
         for kind in ("documents", "rules"):
             self.run_state(kind, "FAILED")
         self.assert_hidden()
+
+    def complete_rules(self):
+        self.db.execute("UPDATE bid_document_content SET rule_extracted=1")
+        self.db.execute("UPDATE evaluation_rule SET attachment_id=1, source_sha256='h'")
+        self.db.execute("UPDATE bid_notice SET attend_req_close_at='2099-01-01 18:00:00'")
+
+    def test_complete_rules_are_public_and_never_call_llm(self):
+        self.complete_rules()
+        self.assertTrue(admin_review.rules_complete(self.db, "N1"))
+        self.assertEqual(notices_api.get_evaluation(self.db, "N1")["summary"]["pass_score"], 95)
+        self.assertEqual(len(list(qna.evaluation_rows(self.db, "N1"))), 1)
+        self.assertTrue(any(e["kind"] == "evaluation" for e in briefing.evidence(self.db, "N1")[0]))
+        self.assertEqual(notices_api._required_documents(self.db, "N1")["items"], [])
+        for options in ({}, {"all_notices": True}, {"notices": {"N1"}}):
+            with self.subTest(options=options):
+                caller = Mock(side_effect=AssertionError("완전 추출은 LLM 호출 금지"))
+                out = llm_drafts.run(self.db, {"rules": (caller, "rows")}, now="2000-01-01",
+                                     log=lambda _: None, **options)
+                caller.assert_not_called()
+                self.assertEqual(out["rules"]["saved"], [])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM llm_draft_run").fetchone()[0], 0)
+
+    def test_complete_rules_with_old_llm_draft_still_show_parser_copy(self):
+        self.complete_rules()
+        self.run_state("rules", "FAILED")
+        admin_review.save_draft(self.db, {"is_admin": True}, "rules", "N1", {"items": [
+            {"category": "PASS_SCORE", "item_name": "초안", "rule_type": "THRESHOLD",
+             "parameters": {"pass_score": 90}}]})
+        self.assertEqual(notices_api.get_evaluation(self.db, "N1")["summary"]["pass_score"], 95)
+        review = admin_review.get_review(self.db, {"is_admin": True}, "rules", "N1")
+        self.assertEqual(review["draft"][0]["parameters"]["pass_score"], 90)
+        self.assertEqual(review["live"][0]["parameters"]["pass_score"], 95)
+
+    def test_partial_unknown_stale_or_nonparser_rules_are_not_complete(self):
+        self.complete_rules()
+        for value in (0, None):
+            with self.subTest(flag=value):
+                self.db.execute("UPDATE bid_document_content SET rule_extracted=?", (value,))
+                self.assertFalse(admin_review.rules_complete(self.db, "N1"))
+                self.assert_hidden()
+        self.db.execute("UPDATE bid_document_content SET rule_extracted=1")
+        self.db.execute("UPDATE evaluation_rule SET verification_status='REVIEW'")
+        self.assert_hidden()
+        self.db.execute("UPDATE evaluation_rule SET verification_status='VERIFIED', updated_by='LLM'")
+        self.assert_hidden()
+        self.db.execute("UPDATE evaluation_rule SET updated_by='PARSER'")
+        self.db.execute("UPDATE bid_attachment SET sha256='changed'")
+        self.assert_hidden()
+        self.db.execute("DELETE FROM evaluation_rule")
+        self.assertFalse(admin_review.rules_complete(self.db, "N1"))
+
+    def test_old_partial_rules_are_automatic_llm_targets(self):
+        self.db.execute("UPDATE bid_notice SET first_seen_at='2026-12-01T09:00:00+09:00', "
+                        "attend_req_close_at='2099-01-01 18:00:00'")
+        self.assertEqual([r["notice_no"] for r in llm_drafts.targets(self.db, "rules", "2000-01-01")], ["N1"])
+        self.assertEqual(llm_drafts.targets(self.db, "documents", "2000-01-01"), [])
 
     def test_uncollected_notice_without_parser_results_keeps_existing_pending_state(self):
         self.db.execute("DELETE FROM required_document_item")

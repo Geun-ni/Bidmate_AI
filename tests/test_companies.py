@@ -46,6 +46,8 @@ class CompanyTest(unittest.TestCase):
         self.db.execute("UPDATE company_evaluation_draft SET item_scores='[{\"score\":95}]', total_score=95 "
                         "WHERE company_id=? AND notice_no=?", (cid, no))
         self.db.execute("DELETE FROM admin_review WHERE notice_no=? AND kind='rules'", (no,))
+        self.db.execute("UPDATE bid_document_content SET rule_extracted=0 WHERE attachment_id IN "
+                        "(SELECT id FROM bid_attachment WHERE notice_no=? AND doc_kind='CRITERIA')", (no,))
         self.db.execute("INSERT INTO llm_draft_run (notice_no,kind,state,queued_at,state_updated_at) "
                         "VALUES (?,'rules','QUEUED','now','now')", (no,))
         draft = companies_api.get_evaluation_draft(self.db, cid, no, self.user)

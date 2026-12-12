@@ -3,8 +3,9 @@
 수집 실행이 끝날 때마다 돈다 (서버 수집 반복 /root/collect_loop.sh, deploy/bidmate-daily.service).
 - 대상: 관리자 검토에서 아직 손대지 않은(TODO) 공고, 마감 안 지난 것만, 마감 빠른 순.
   · 규칙으로 하나도 못 만든 공고 (예전부터 대상)
-  · 규칙 행이 있어도 전체 초안을 만드는 공고: 전체 초안 적용(llm_draft_policy) 이후 처음 본 공고만 자동.
-    그 전 공고는 --all (호출량 확인 후) 또는 --notice 로 직접.
+  · 제출서류는 규칙 행이 있어도 전체 초안 적용(llm_draft_policy) 이후 처음 본 공고면 자동.
+    그 전 서류 공고는 --all (호출량 확인 후) 또는 --notice 로 직접.
+  · 배점은 완전 추출된 파서 결과를 바로 공개하고, 나머지만 시각 제한 없이 초안 대상으로 삼는다.
   · 제출서류는 등록 유형(15개) 목록이 나가는 공고를 뺀다 (정해 둔 목록이 정답). 유형이어도 그 추정가격 구간에
     목록이 없거나 추정가격이 없어 목록을 못 고른 공고는 대상
 - 본문이 안 읽힌 공고는 AI 를 안 부르고 실행 기록 없이 넘긴다 (AI 실패가 아니라 원문이 없는 것, #181).
@@ -13,7 +14,7 @@
 - 실패한 공고는 다음 날 다시 (같은 날 반복 호출 안 함).
 - 최초 AI 응답(original_result)과 검증 통과 목록을 이력에 그대로 남긴다. 관리자가 고쳐도 이력은 안 바뀐다.
 - 실제 표(required_document_item·evaluation_rule)에는 안 넣는다. 관리자가 반영해야 사용자에게 보인다.
-  그때까지 미승인 규칙 결과도 숨긴다. 이미 승인한 공개본과 등록 유형 서류 목록은 유지한다.
+  그때까지 미승인 규칙 결과도 숨긴다. 완전 추출 산식·이미 승인한 공개본·등록 유형 서류 목록은 유지한다.
 
     python -m backend.llm_drafts                      # 자동 대상
     python -m backend.llm_drafts --notice E012608553  # 이 공고만 (오늘 실패했어도)
@@ -86,11 +87,13 @@ def targets(db, kind, now, all_notices=False, notices=None):
         if notices is not None:
             if no not in notices:
                 continue
-        elif not (no in legacy or all_notices or (first_seen or "") >= since):
+        elif kind != "rules" and not (no in legacy or all_notices or (first_seen or "") >= since):
             continue
         elif _failed_today(db, kind, no, now[:10]):
             continue
         if keeps_list(db, kind, no):
+            continue
+        if kind == "rules" and admin_review.rules_complete(db, no):
             continue
         out.append({"notice_no": no, "attend_req_close_at": close})
     return out

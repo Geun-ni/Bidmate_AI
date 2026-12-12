@@ -511,16 +511,37 @@ def restore(db, user, kind, notice_no, body):
     return out
 
 
+def rules_complete(db, notice_no):
+    """현재 원문에서 완전 추출한 파서 산식만 바로 공개한다.
+
+    일부 행이 있다는 사실이나 VERIFIED 표시만으로 완전 추출로 보지 않는다.
+    """
+    rows = db.execute("""SELECT count(*) AS total,
+        sum(CASE WHEN e.updated_by='PARSER' AND e.verification_status <> 'REVIEW'
+                  AND a.notice_no=e.notice_no AND a.doc_kind='CRITERIA'
+                  AND a.download_status='SUCCESS' AND c.read_status='SUCCESS' AND c.rule_extracted=1
+                  AND (e.source_sha256 IS NULL OR e.source_sha256=a.sha256)
+                 THEN 1 ELSE 0 END) AS complete
+        FROM evaluation_rule e LEFT JOIN bid_attachment a ON a.id=e.attachment_id
+        LEFT JOIN bid_document_content c ON c.attachment_id=a.id WHERE e.notice_no=?""", (notice_no,)).fetchone()
+    return rows["total"] > 0 and rows["complete"] == rows["total"]
+
+
 def awaiting_publication(db, kind, notice_no):
     """LLM 검토 대상의 미승인 파서 결과는 공개하지 않는다 (#140).
 
-    이미 승인한 공개본은 재편집 중에도 유지한다. 등록 유형 서류 목록과
-    전체 초안 정책 적용 전 공고는 기존 공개 정책을 유지한다.
+    이미 승인한 공개본은 재편집 중에도 유지한다. 완전 추출 산식과 등록 유형
+    서류 목록은 바로 공개한다. 과거 서류 공고에는 기존 적용 시각을 유지한다.
     """
     review = db.execute("SELECT published_at FROM admin_review WHERE notice_no=? AND kind=?",
                         (notice_no, kind)).fetchone()
     if review and review["published_at"]:
         return False
+    if kind == "rules":
+        if rules_complete(db, notice_no):
+            return False
+        if db.execute(LIVE_COUNT[kind], (notice_no,)).fetchone()[0]:
+            return True
     if kind == "documents":
         from backend import document_sets
         if document_sets.for_notice(db, notice_no)["mode"] == "LIST":
