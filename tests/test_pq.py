@@ -48,6 +48,26 @@ class PqTest(unittest.TestCase):
         self.assertFalse(notices_api.get_notice(self.db, "N1")["is_pq"])
         self.assertEqual(len(notices_api.get_evaluation(self.db, "N1")["rules"]), 2)
 
+    def test_pq_by_notice_header(self):
+        """공고명에 PQ 가 없어도 공고문 첫 줄 공고 종류 칸에 PQ 가 있으면 PQ ('전자공개입찰 공고문[용역, PQ]')"""
+        for no, head in (("N1", "전자공개입찰 공고문[용역, PQ]"), ("P1", "용역 전자입찰 공고문[PQ + SOQ]")):
+            aid = self.db.execute("INSERT INTO bid_attachment (notice_no,doc_kind,filename,source,download_status,fetched_at) "
+                                  "VALUES (?,'NOTICE','공고문.hwp','SRM_FALLBACK','SUCCESS','now')", (no,)).lastrowid
+            self.db.execute("INSERT INTO bid_document_content (attachment_id,read_status,text,read_at) "
+                            "VALUES (?,'SUCCESS',?,'now')", (aid, f"\n {head}\n1. 용역명 : 변전 설계용역"))
+        self.db.commit()
+        self.assertTrue(notices_api.is_pq(self.db, "N1"))
+        self.assertTrue(notices_api.get_notice(self.db, "N1")["is_pq"])
+        self.assertEqual(notices_api.get_notice(self.db, "N1")["required_documents"]["items"], [])
+        # 본문 중간의 'PQ' 는 판정에 안 쓴다 (첫 줄 공고 종류 칸만)
+        aid = self.db.execute("INSERT INTO bid_attachment (notice_no,doc_kind,filename,source,download_status,fetched_at) "
+                              "VALUES ('P2','NOTICE','공고문.hwp','SRM_FALLBACK','SUCCESS','now')").lastrowid
+        self.db.execute("UPDATE bid_notice SET title='일반 감리용역' WHERE notice_no='P2'")
+        self.db.execute("INSERT INTO bid_document_content (attachment_id,read_status,text,read_at) "
+                        "VALUES (?,'SUCCESS','전자입찰 공고문\n3. 사업수행능력(PQ) 신청 [PQ]','now')", (aid,))
+        self.db.commit()
+        self.assertFalse(notices_api.is_pq(self.db, "P2"))
+
     def test_pq_not_in_admin_review(self):
         admin = {"is_admin": True}
         self.db.execute("DELETE FROM evaluation_rule")

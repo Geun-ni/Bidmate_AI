@@ -13,9 +13,9 @@ from pathlib import Path
 from backend import admin_review, llm_drafts, notices_api
 from backend.db.init_db import DEFAULT_DB_PATH, init_db
 
-READABLE = """SELECT a.notice_no FROM bid_attachment a JOIN bid_document_content c ON c.attachment_id = a.id
+READABLE = f"""SELECT a.notice_no FROM bid_attachment a JOIN bid_document_content c ON c.attachment_id = a.id
               WHERE c.read_status = 'SUCCESS' AND trim(coalesce(c.text, '')) <> '' AND a.doc_kind IN ('NOTICE', 'CRITERIA')
-                AND a.notice_no NOT IN (SELECT notice_no FROM bid_notice WHERE instr(title, 'PQ') > 0)  -- PQ 는 검토·초안 대상이 아니다
+                AND a.notice_no NOT IN (SELECT n.notice_no FROM bid_notice n WHERE {admin_review.PQ_SQL})  -- PQ 는 검토·초안 대상이 아니다
               GROUP BY a.notice_no HAVING count(DISTINCT a.doc_kind) = 2"""
 
 

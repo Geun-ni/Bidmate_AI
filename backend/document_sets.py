@@ -4,6 +4,8 @@
 공고마다 아래 셋 중 하나로 정한다.
 1. LIST: 공사 종류를 판정했고 그 종류의 목록(기획 검수 목록)이 있으면 그 목록을 그대로 준다.
    지중송전·통신공사감리처럼 추정가격 구간마다 목록이 다르면 구간을 band 로 같이 준다.
+   목록 조건은 게시판대로 공고면허제한·제한경쟁입찰자격·공고명이다. 적격심사기준 문구로만 종류를 짐작한 공고는
+   목록을 주지 않는다 (아래 2·3, 제출서류 AI 초안 대상).
 2. EVALUATION: 목록이 없으면 배점표(evaluation_rule) 심사항목 중, 그 공고 적격심사기준 원문에 증빙서류 문구가 실제로
    있는 것만 준다. 서류마다 원문 근거(공고번호·파일·줄·문장)를 붙인다.
 3. GUIDE: 둘 다 아니면 서류 없이 "적격심사기준 확인" 안내만 준다.
@@ -15,7 +17,7 @@ import re
 
 from backend import participation
 
-RULES_VERSION = "2026-12-10.2"  # 목록·판정 규칙을 바꾸면 올린다 → 저장된 공고를 다시 분석한다
+RULES_VERSION = "2026-12-12.1"  # 목록·판정 규칙을 바꾸면 올린다 → 저장된 공고를 다시 분석한다
 
 GUIDE = "그 밖에 필요한 서류는 공고의 적격심사기준과 입찰공고문을 직접 확인하세요."
 
@@ -346,6 +348,18 @@ BANDED_LISTS["배전공사"] = [
         + _distribution_supervisor(")(신고일자 입찰신청마감일 이내")),
     (float("-inf"), "추정가격 1.6억 미만", None),
 ]
+BANDED_LISTS["도통시험"] = [
+    (5_000_000_000, "추정가격 50억 이상", None),
+    (float("-inf"), "추정가격 50억 미만", [common(BASIC, k) for k in ("사업자등록증", "등기부", "인감", "전기공사업면허")] + [
+        doc(BASIC, "도통시험 유자격 업체 인증서"),
+        doc(BASIC, "한전에서 발행한 장비 인증 문서"),
+        doc(BASIC, "부정당제재 사실여부 확인서"),
+        doc(QUALIFY, "전기공사 시공실적서(5년)"),
+        common(QUALIFY, "경영상태"),
+        common(QUALIFY, "전기기술자"),
+        doc(QUALIFY, "가점 필요시 일자리창출 서류", "가점 필요시"),
+    ]),
+]
 TYPE_NOTES["배전공사"] = ("감독부서 제출서류(인원장비 서류심사)는 공사감독자와 협의 후 감독부서에 직접 제출. "
                        "상기 서류 목록은 참고사항으로 실제 서류 준비 시 입찰자는 직접 적격심사기준, 입찰공고문 등 본 공고를 "
                        "구성하는 서류를 반드시 숙지하신 후 준비하시기 바라며, 서류 누락의 책임은 입찰자에게 있음")
@@ -423,10 +437,17 @@ def classify(db, notice_no, sources=None):
     row = db.execute("SELECT item_type, title FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone()
     item_type, title = (row[0], row[1] or "") if row else (None, "")
     licenses = _restrictions(db, notice_no, "LICENSE")
-    for name in _restrictions(db, notice_no, "QUALIFIED"):
+    qualified = _restrictions(db, notice_no, "QUALIFIED")
+    overhead = [q for q in qualified if "가공송전선로" in q]
+    if overhead and item_type == "Construction" and licenses == ["전기공사업"] and _distribution_documents(db, notice_no):
+        # 배전철탑 공사: '가공송전선로 적격 등록업체는 실적증명서 제출 생략' 이 자격 칸에 들어온다. 공고문·기준서가 배전공사 문서
+        return {"name": "배전공사", "basis": "배전공사 공고문", "matched": overhead[0]}
+    for name in qualified:
         for kind, words in (("가공송전", ("가공송전선로",)), ("변전", ("변전전문", "변전소 건설공사")),
                             ("지중송전", ("지중송전",)), ("도통시험", ("도통시험",))):
             if any(w in name for w in words):
+                if kind == "도통시험" and licenses != ["전기공사업"]:
+                    continue  # 측량업 '위치탐사 및 도통시험 동시공법' 용역은 목록이 없다
                 return {"name": kind, "basis": "제한경쟁입찰자격", "matched": name}
     if item_type == "Construction" and licenses == ["정보통신공사업"]:
         return {"name": "정보통신", "basis": "공고면허제한", "matched": "정보통신공사업"}
@@ -467,6 +488,13 @@ def classify(db, notice_no, sources=None):
                 if hit:
                     return {"name": kind, "basis": "적격심사기준 문구", "matched": hit[:120]}
     return None
+
+
+def _distribution_documents(db, notice_no):
+    """공고문·적격심사기준 첫 줄이 '배전공사 …' (예: '배전공사 전자입찰 공고문', '배전공사 적격심사기준')"""
+    rows = db.execute("""SELECT c.text FROM bid_attachment a JOIN bid_document_content c ON c.attachment_id = a.id
+        WHERE a.notice_no=? AND a.doc_kind IN ('NOTICE', 'CRITERIA') AND c.read_status='SUCCESS'""", (notice_no,))
+    return any((r[0] or "").strip().startswith("배전공사") for r in rows)
 
 
 def _find_line(sources, phrase):
@@ -513,7 +541,7 @@ def for_notice(db, notice_no):
             if items is not None:
                 return {**result, "mode": "LIST", "items": [dict(i) for i in items], "band": band,
                         "note": TYPE_NOTES.get(notice_type["name"])}
-    if notice_type and notice_type["name"] in TYPE_LISTS:
+    if notice_type and notice_type["name"] in TYPE_LISTS and notice_type["basis"] != "적격심사기준 문구":
         return {**result, "mode": "LIST", "items": [dict(i) for i in TYPE_LISTS[notice_type["name"]]],
                 "note": TYPE_NOTES.get(notice_type["name"])}
     items = evaluation_documents(db, notice_no, sources)
