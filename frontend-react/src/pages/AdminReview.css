@@ -153,6 +153,18 @@ select.input-sm { padding-right: 4px; }
 .arv-run { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; }
 .arv-run-main { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .arv-run .btn { margin-left: auto; }
+.arv-run .btn + .btn { margin-left: 0; }
+/* 실행 1건 상세: 원래 응답·검증 실패 이유 (#180) */
+.arv-run-detail { flex-basis: 100%; display: grid; gap: 8px; padding: 8px 10px; border-radius: 8px; background: var(--soft); }
+.arv-run-list { margin-top: 4px; padding-left: 20px; display: grid; gap: 4px; list-style: disc; }
+.arv-run-raw { list-style: decimal; }
+.arv-run-raw details { display: inline-block; margin-left: 8px; }
+.arv-run-raw summary { cursor: pointer; }
+.arv-run-raw details[open] { display: block; margin-left: 0; }
+.arv-run-detail pre { white-space: pre-wrap; word-break: break-all; max-height: 240px; overflow: auto; margin-top: 4px; padding: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
+.arv-run-tag { display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: 6px; font-weight: 700; }
+.arv-run-tag.is-ok { color: var(--ok); background: var(--ok-soft); }
+.arv-run-tag.is-out { color: var(--danger); background: var(--danger-soft); }
 
 /* 배점 가져오기: 검색 결과 공고 목록 */
 .arr-import-list { display: grid; gap: 4px; max-height: 320px; overflow-y: auto; }

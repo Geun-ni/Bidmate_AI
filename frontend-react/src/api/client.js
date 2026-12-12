@@ -273,6 +273,8 @@ export const saveAdminReview = (kind, no, items) => request("PUT", `/api/admin/r
 export const publishAdminReview = (kind, no) => request("POST", `/api/admin/reviews/${enc(kind)}/${enc(no)}/publish`);
 /** AI 실행·반영 기록, 최초 AI 초안 ↔ 최종 반영본 비교 (#141) */
 export const fetchAdminReviewHistory = (kind, no) => get(`/api/admin/reviews/${enc(kind)}/${enc(no)}/history`);
+/** AI 실행 1건: 검증 전 원래 응답(original_result)·검증 실패 이유 (#180). 응답이 커서 실행을 열 때만 부른다 */
+export const fetchAdminReviewRun = (kind, no, runId) => get(`/api/admin/reviews/${enc(kind)}/${enc(no)}/runs/${enc(runId)}`);
 /** AI 초안 불러오기 → 상세와 같은 응답. 편집본(DRAFT)만 바뀌고 공개 목록은 그대로 */
 export const restoreAdminReview = (kind, no, runId) => request("POST", `/api/admin/reviews/${enc(kind)}/${enc(no)}/restore`, { run_id: runId });
 

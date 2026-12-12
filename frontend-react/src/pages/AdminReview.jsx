@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { downloadAttachment, fetchAdminReview, fetchAdminReviewHistory, fetchAdminReviews, fetchEvaluation, publishAdminReview, restoreAdminReview, saveAdminReview } from "../api/client.js";
+import { downloadAttachment, fetchAdminReview, fetchAdminReviewHistory, fetchAdminReviewRun, fetchAdminReviews, fetchEvaluation, publishAdminReview, restoreAdminReview, saveAdminReview } from "../api/client.js";
 import { EmptyState, NoticeBox } from "../components/ui.jsx";
 import { fullDateTime, shortDateTime } from "../lib/format.js";
 import { useLeaveGuard } from "../lib/leaveGuard.js";
@@ -142,6 +142,13 @@ const withKo = (t, short = false) => {
 /** 실패 사유. 목록은 짧게(short: 한국어만), 상세는 영어 원문까지 */
 const llmWhy = (llm, short = false) => (llm?.state === "FAILED" ? [AI_STATUS[llm.ai_status] ?? llm.ai_status, withKo(llm.reason, short)].filter(Boolean).join(" · ") : "");
 const llmPending = (llm) => llm?.state === "QUEUED" || llm?.state === "RUNNING";
+/** 검증 실패 이유·AI 확인 사항 1건 (문자열 또는 {message|reason}) → 한국어 설명 붙인 글.
+ *  "버린 항목: <영어 사유>"처럼 한국어 머리말이 붙어 있으면 뒤 사유에 설명을 붙인다 */
+const noteText = (x) => {
+  const t = typeof x === "string" ? x : x.message ?? x.reason ?? JSON.stringify(x);
+  const m = t.match(/^([가-힣 ]+: )(.+)$/s);
+  return m ? m[1] + withKo(m[2]) : withKo(t);
+};
 const POLL_MS = 15000; // 대기·생성 중이면 이 간격으로 다시 조회
 
 function LlmBadge({ llm }) {
@@ -155,7 +162,7 @@ function LlmPanel({ llm }) {
   if (!llm) return <p className="xsmall muted">이 공고는 AI 초안을 만든 기록이 없습니다.</p>;
   const s = LLM[llm.state] ?? { label: llm.state };
   const failed = llm.state === "FAILED";
-  const notes = [...(llm.validation_errors ?? []), ...(llm.issues ?? [])].map((x) => withKo(typeof x === "string" ? x : x.message ?? x.reason ?? JSON.stringify(x)));
+  const notes = [...(llm.validation_errors ?? []), ...(llm.issues ?? [])].map(noteText);
   return (
     <NoticeBox tone={failed ? "danger" : llmPending(llm) ? "info" : "ok"} icon={failed ? "!" : "i"}>
       <strong>{s.label}</strong>
@@ -575,10 +582,107 @@ const rawItems = (r) => {
 };
 const clip = (t, n = 80) => (t.length > n ? `${t.slice(0, n)}…` : t);
 
+/** 실행의 AI 응답 분류 (#180, 백엔드 history runs[].response). 성공·실패는 state 배지로 따로 본다. 생성 중(pending)은 배지와 같아 빼고, 서버가 안 주면 "" */
+function responseText(r) {
+  const oc = r.original_count;
+  switch (r.response) {
+    case "none": return "AI 응답 없음";
+    case "empty": return "AI가 항목을 찾지 못함";
+    case "all_rejected": return `응답 ${oc}개 전부 검증 탈락`;
+    case "ok": return oc > r.item_count ? `응답 ${oc}개 중 ${r.item_count}개 통과 · ${oc - r.item_count}개 탈락` : `응답 ${oc}개 모두 통과`;
+    case "unknown": return "응답 모양을 알아볼 수 없음";
+    default: return "";
+  }
+}
+
+/** 실행 1건 상세: 원래 응답 항목·검증 실패 이유 (#180). 펼칠 때만 불러온다 (원래 응답이 최대 약 17KB) */
+function RunDetail({ kind, no, runId }) {
+  const [d, setD] = useState(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let off = false;
+    fetchAdminReviewRun(kind, no, runId)
+      .then((r) => !off && setD(r))
+      .catch((e) => !off && setError(e.message));
+    return () => { off = true; };
+  }, [kind, no, runId]);
+
+  if (error) return <div className="arv-run-detail xsmall muted">실행 기록을 불러오지 못했습니다: {error}</div>;
+  if (!d) return <div className="arv-run-detail xsmall muted">불러오는 중…</div>;
+  const raw = rawItems(d.original_result) ?? [];
+  // 통과 여부는 검증 통과 항목(items)과 이름으로 맞춰 본다 (탈락이 있는 성공 실행만)
+  const passed = new Map();
+  for (const it of d.items ?? []) passed.set(itemLabel(kind, it), (passed.get(itemLabel(kind, it)) ?? 0) + 1);
+  const mark = d.response === "ok" && d.original_count > d.item_count;
+  const errors = (d.validation_errors ?? []).map(noteText);
+  const issues = (d.issues ?? []).map(noteText);
+  const meta = [
+    d.started_at && `시작 ${fullDateTime(d.started_at)}`,
+    d.prompt_version && `프롬프트 ${d.prompt_version}`,
+    d.document_version && `문서 ${d.document_version}`,
+    d.attachment_ids?.length > 0 && `첨부 ${d.attachment_ids.join(", ")}`,
+  ].filter(Boolean);
+
+  return (
+    <div className="arv-run-detail xsmall">
+      {d.response === "none" && <p>AI 응답을 받지 못했습니다{d.reason ? `: ${withKo(d.reason)}` : "."}</p>}
+      {d.response === "empty" && <p>AI가 보낸 항목이 0개입니다.</p>}
+      {errors.length > 0 && (
+        <div>
+          <strong>검증 실패 이유 {errors.length}건</strong>
+          <ul className="arv-run-list">{errors.map((t, i) => <li key={i}>{t}</li>)}</ul>
+        </div>
+      )}
+      {issues.length > 0 && (
+        <div>
+          <strong>AI가 남긴 확인 사항 {issues.length}건</strong>
+          <ul className="arv-run-list">{issues.map((t, i) => <li key={i}>{t}</li>)}</ul>
+        </div>
+      )}
+      {raw.length > 0 && (
+        <div>
+          <strong>AI 원래 응답 {raw.length}개 (검증 전)</strong>
+          <ol className="arv-run-list arv-run-raw">
+            {raw.map((it, i) => {
+              const key = itemLabel(kind, it);
+              const ok = passed.get(key) > 0;
+              if (ok) passed.set(key, passed.get(key) - 1);
+              return (
+                <li key={i}>
+                  {mark && <span className={`arv-run-tag ${ok ? "is-ok" : "is-out"}`}>{ok ? "통과" : "탈락"}</span>}
+                  {key}
+                  <details>
+                    <summary className="muted">값 보기</summary>
+                    <pre>{JSON.stringify(it, null, 2)}</pre>
+                  </details>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      )}
+      {d.response === "unknown" && (
+        <div>
+          <strong>응답 모양을 알아볼 수 없어 받은 그대로 보여 줍니다</strong>
+          <pre>{JSON.stringify(d.original_result, null, 2)}</pre>
+        </div>
+      )}
+      {meta.length > 0 && <p className="muted num">{meta.join(" · ")}</p>}
+    </div>
+  );
+}
+
 function HistoryPanel({ kind, no, version, busy, onRestore }) {
   const [h, setH] = useState(null);
   const [error, setError] = useState("");
   const [open, setOpen] = useState(false);
+  const [openRuns, setOpenRuns] = useState(() => new Set()); // 응답을 펼친 실행
+  const toggleRun = (id) =>
+    setOpenRuns((s) => {
+      const n = new Set(s);
+      if (!n.delete(id)) n.add(id);
+      return n;
+    });
   useEffect(() => {
     let off = false;
     setError("");
@@ -677,7 +781,11 @@ function HistoryPanel({ kind, no, version, busy, onRestore }) {
                     <span className="arv-run-main">
                       <span className="num">#{r.run_id}</span>
                       <LlmBadge llm={r} />
-                      {r.state === "DONE" && <span className="xsmall">{r.item_count}개</span>}
+                      {r.response ? (
+                        <span className="xsmall">{responseText(r)}</span>
+                      ) : (
+                        r.state === "DONE" && <span className="xsmall">{r.item_count}개</span>
+                      )}
                       {c?.run_id === r.run_id && <span className="badge badge-outline">비교 기준</span>}
                       {published.has(r.run_id) && <span className="badge badge-ok">반영에 사용</span>}
                       {r.source_changed && <span className="badge badge-warn">원문 바뀜(정정공고)</span>}
@@ -687,6 +795,11 @@ function HistoryPanel({ kind, no, version, busy, onRestore }) {
                       {r.model && ` · ${r.model}`}
                     </span>
                     {llmWhy(r) && <span className="xsmall arv-llm-why">{llmWhy(r)}</span>}
+                    {r.response && r.response !== "pending" && (
+                      <button type="button" className="btn btn-sm btn-ghost" aria-expanded={openRuns.has(r.run_id)} onClick={() => toggleRun(r.run_id)}>
+                        {openRuns.has(r.run_id) ? "응답 접기 ▴" : "응답 보기 ▾"}
+                      </button>
+                    )}
                     {r.restorable ? (
                       <button type="button" className="btn btn-sm" disabled={busy} onClick={() => onRestore(r)}>이 AI 초안 불러오기</button>
                     ) : (
@@ -696,6 +809,7 @@ function HistoryPanel({ kind, no, version, busy, onRestore }) {
                         </span>
                       )
                     )}
+                    {openRuns.has(r.run_id) && <RunDetail kind={kind} no={no} runId={r.run_id} />}
                   </li>
                 ))}
               </ul>
