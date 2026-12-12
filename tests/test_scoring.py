@@ -142,11 +142,15 @@ class PqScoringTest(unittest.TestCase):
         from unittest import mock
         cls.no_pq = mock.patch.object(notices_api, "is_pq", return_value=False)
         cls.no_pq.start()
+        # 이 클래스는 공개 정책이 아닌 PQ 환산 엔진을 검사한다.
+        cls.publication = mock.patch("backend.admin_review.awaiting_publication", return_value=False)
+        cls.publication.start()
 
     @classmethod
     def tearDownClass(cls):
         import shutil
         cls.no_pq.stop()
+        cls.publication.stop()
         cls.db.close()
         shutil.rmtree(cls.tmp, ignore_errors=True)
 

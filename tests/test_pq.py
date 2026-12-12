@@ -44,9 +44,10 @@ class PqTest(unittest.TestCase):
         self.assertEqual(scoring.calculate(self.db, "P1", {})["reason"], notices_api.PQ_MESSAGE)
         # 저장된 값은 지우지 않는다
         self.assertEqual(self.db.execute("SELECT count(*) FROM evaluation_rule WHERE notice_no='P1'").fetchone()[0], 2)
-        # 일반 공고는 그대로
+        # 일반 공고도 부분 추출 산식은 검토 전 공개하지 않는다.
         self.assertFalse(notices_api.get_notice(self.db, "N1")["is_pq"])
-        self.assertEqual(len(notices_api.get_evaluation(self.db, "N1")["rules"]), 2)
+        self.assertEqual(notices_api.get_evaluation(self.db, "N1")["rules"], [])
+        self.assertTrue(notices_api.get_evaluation(self.db, "N1")["under_review"])
 
     def test_pq_by_notice_header(self):
         """공고명에 PQ 가 없어도 공고문 첫 줄 공고 종류 칸에 PQ 가 있으면 PQ ('전자공개입찰 공고문[용역, PQ]')"""
