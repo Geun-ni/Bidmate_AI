@@ -93,7 +93,7 @@ CREATE TABLE IF NOT EXISTS beta_feedback (
     kind             TEXT NOT NULL CHECK (kind IN ('general', 'reaction', 'survey')),
     user_id          TEXT REFERENCES app_user(user_id) ON DELETE SET NULL,
     notice_no        TEXT,                  -- context.notice_no (공고가 지워져도 의견은 남긴다)
-    category         TEXT CHECK (category IN ('BUG', 'INCONVENIENT', 'IDEA', 'GOOD')),
+    category         TEXT CHECK (category IN ('BUG', 'INCONVENIENT', 'IDEA', 'GOOD', 'WITHDRAW')),  -- WITHDRAW: 회원 탈퇴 요청 (로그인 필수)
     target           TEXT CHECK (target IN ('judgment', 'score', 'qna', 'documents', 'rules')),
     ref_id           TEXT,                  -- documents: required_document_item.id / rules: evaluation_rule.id / qna: answer_id
     value            TEXT CHECK (value IN ('up', 'down')),
@@ -108,7 +108,8 @@ CREATE TABLE IF NOT EXISTS beta_feedback (
     -- 처리 상태 (관리자): NEW 미확인 → CHECKED 확인함 → DONE 반영함
     status             TEXT NOT NULL DEFAULT 'NEW' CHECK (status IN ('NEW', 'CHECKED', 'DONE')),
     status_updated_at  TEXT,
-    status_updated_by  TEXT REFERENCES app_user(user_id) ON DELETE SET NULL
+    status_updated_by  TEXT REFERENCES app_user(user_id) ON DELETE SET NULL,
+    author_withdrawn   INTEGER NOT NULL DEFAULT 0   -- 보낸 회원이 탈퇴함 → 관리자 화면에 '탈퇴한 회원입니다' (#173)
 );
 
 -- LLM 호출·사용량 기록 (이슈 #56). AI 모듈 사용량 이벤트(ai/llm_usage.py) 한 건 = 한 행.

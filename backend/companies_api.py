@@ -264,8 +264,8 @@ def transfer_owner(db, company_id, new_owner_id, user):
         raise InputError("이미 이 업체의 소유자입니다.")
     if not user["is_admin"] and not (row and row["membership_status"] == "ACTIVE"):
         raise InputError("승인된 구성원에게만 넘길 수 있습니다.")
-    if not db.execute("SELECT 1 FROM app_user WHERE user_id=?", (new_owner_id,)).fetchone():
-        raise InputError("없는 사용자입니다.")
+    if not db.execute("SELECT 1 FROM app_user WHERE user_id=? AND withdrawn_at IS NULL", (new_owner_id,)).fetchone():
+        raise InputError("없는 사용자입니다.")  # 탈퇴한 회원 포함 (#173)
     with db:
         db.execute("UPDATE company_user SET role='MEMBER' WHERE company_id=? AND role='OWNER'", (company_id,))
         db.execute("""INSERT INTO company_user (company_id, user_id, role, membership_status, created_at)

@@ -93,7 +93,7 @@ class AdminMembersTest(unittest.TestCase):
         self.assertEqual(self.row(ADMIN)["delete_blocked"], "관리자 계정은 삭제할 수 없습니다.")
         self.assertEqual(self.row("owner@bidmate.test")["delete_companies"], ["가상전기(주)"])  # 혼자인 업체는 같이 삭제
         self.join()
-        self.assertIn("구성원이 남아 있는", self.row("owner@bidmate.test")["delete_blocked"])
+        self.assertIn("구성원이 있는 업체의 소유자", self.row("owner@bidmate.test")["delete_blocked"])
         company = next(c for c in admin_members.list_members(self.db, self.admin)["company_list"]
                        if c["company_id"] == self.company)  # 업체 탭 소유자 드롭다운: 승인된 구성원, 소유자 먼저
         self.assertEqual([(p["email"], p["role"]) for p in company["people"]],
@@ -107,6 +107,8 @@ class AdminMembersTest(unittest.TestCase):
         self.assertEqual(out["deleted"], "member@bidmate.test")
         self.assertIsNone(self.db.execute("SELECT 1 FROM company_user WHERE user_id=?",
                                           (self.member["user_id"],)).fetchone())  # 소속도 같이 정리
+        self.assertIsNotNone(self.db.execute("SELECT withdrawn_at FROM app_user WHERE user_id=?",
+                                             (self.member["user_id"],)).fetchone()[0])  # 회원은 720시간 보관 (#173)
         out = admin_members.delete(self.db, self.admin, self.owner["user_id"])  # 이제 혼자 → 업체도 삭제
         self.assertEqual(out["deleted_companies"], ["가상전기(주)"])
         self.assertIsNone(self.db.execute("SELECT 1 FROM company WHERE company_id=?", (self.company,)).fetchone())

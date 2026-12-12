@@ -97,8 +97,8 @@ def request_code(db, body, send=None):
         raise InputError("purpose 는 signup 또는 reset 입니다.")
     if not auth.EMAIL_RE.fullmatch(email):
         raise InputError("이메일 형식을 확인하세요.")
-    registered = db.execute("SELECT 1 FROM app_user WHERE email=? AND password_hash IS NOT NULL",
-                            (email,)).fetchone()
+    registered = db.execute("SELECT 1 FROM app_user WHERE email=? AND password_hash IS NOT NULL "
+                            "AND withdrawn_at IS NULL", (email,)).fetchone()  # 탈퇴한 이메일은 다시 가입 가능 (#173)
     if purpose == "SIGNUP" and registered:
         raise InputError("이미 가입된 이메일입니다.")
     if purpose == "RESET" and not registered:
@@ -159,7 +159,7 @@ def reset_password(db, body):
         raise InputError("비밀번호는 8자 이상입니다.")
     check(db, email, "RESET", body.get("code"))
     with db:
-        db.execute("UPDATE app_user SET password_hash=?, updated_at=?, failed_logins=0, locked_at=NULL WHERE email=?",
-                   (auth.hash_password(password), auth._now(), email))
+        db.execute("UPDATE app_user SET password_hash=?, updated_at=?, failed_logins=0, locked_at=NULL "
+                   "WHERE email=? AND withdrawn_at IS NULL", (auth.hash_password(password), auth._now(), email))
         db.execute("DELETE FROM email_code WHERE email=? AND purpose='RESET'", (email,))
     return {"message": "비밀번호를 바꿨습니다. 새 비밀번호로 로그인하세요."}

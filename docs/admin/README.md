@@ -17,7 +17,7 @@
 
 ![대시보드](../assets/admin/dashboard.webp)
 
-- **요약 카드**: 전체 회원(명), 업체(곳), 총 방문자(명)
+- **요약 카드**: 전체 회원(명, 탈퇴한 회원 빼고), 업체(곳), 총 방문자(명)
 - **기간별 추이**
   - 조회기간을 날짜로 직접 지정합니다. 기본값은 최근 7일이고, 최대 730일까지 조회할 수 있습니다.
   - 그래프에서 방문자·방문 횟수·가입·업체 등록 중 하나를 골라 볼 수 있습니다. 가장 높은 날은 진한 주황색으로 표시되고, 점선은 기간 평균입니다.
@@ -47,7 +47,9 @@
   - 이름은 바꿀 수 없습니다.
 - 수정 중에는 잠긴 계정의 상태 칸에 **잠김 풀기**가 나옵니다. 확인창에서 바로 실행되고, 다른 행에서 바꾸던 내용은 그대로 남습니다.
 - 관리자 계정은 이메일을 바꿀 수 없습니다. 관리자 이메일은 서버 `.env`에서 관리합니다.
-- 화면에서 회원을 삭제하는 기능은 없습니다. (`DELETE` API는 남아 있음)
+- 화면에서 회원을 삭제하는 기능은 없습니다. `DELETE` API는 남아 있고, 본인 탈퇴와 똑같이 처리됩니다 (업체 소속은 바로 빠지고 혼자인 업체는 바로 삭제, 회원 정보는 720시간 뒤 삭제).
+- 탈퇴한 회원은 상태 칸에 **탈퇴 (날짜)** 로 보이고, 이메일을 바꿀 수 없습니다. 위 회원 수에는 들어가지 않습니다.
+- 가입 추이는 가입할 때 따로 센 숫자라서, 회원이 탈퇴하거나 지워져도 줄지 않습니다.
 - 회원 정보를 바꾸거나 지우면 바꾸기 전 내용이 서버 로그(journal)에 남습니다.
 
 ## 업체
@@ -78,9 +80,16 @@
 | `PUT /api/admin/members/companies/<업체 id>` `{"company_name"}` | 업체 이름 수정 (그 업체 회원 모두에게 같이 바뀜) |
 | `POST /api/admin/members/<id>/unlock` | 잠김 풀기 |
 | `POST /api/admin/members/<id>/owner` `{"company_id"}` | 업체 소유자로 지정 |
-| `DELETE /api/admin/members/<id>` | 회원 삭제 |
+| `DELETE /api/admin/members/<id>` | 회원 탈퇴 처리 (720시간 뒤 삭제. 관리자, 구성원이나 합류 요청이 있는 업체의 소유자는 불가) |
 
 ## 서버 설정
 
 - 방문자 쿠키와 로그 형식은 `deploy/nginx-bidmate.conf`에 있습니다. 배포 스크립트는 nginx 설정을 올리지 않으니, 바꿨으면 서버에 직접 복사한 뒤 `nginx -t`로 확인하고 reload 합니다.
 - 백엔드(`bidmate` 계정)가 nginx 접속 로그를 읽으려면 `adm` 그룹에 들어가 있어야 합니다. 로그를 못 읽으면 방문 칸이 비어 나옵니다.
+- 탈퇴 회원 삭제 등 개인정보 정리는 매일 04시 `bidmate-cleanup.timer`가 돌립니다 (`backend/retention.py`, 수집과 따로 돌고 실패하면 관리자에게 메일). 타이머 파일과 서버 로그 30일 보관 설정(`deploy/journald-bidmate.conf`)도 배포 스크립트가 올리지 않으니 서버에 직접 설치합니다:
+  ```
+  cp deploy/bidmate-cleanup.service deploy/bidmate-cleanup.timer /etc/systemd/system/
+  systemctl daemon-reload && systemctl enable --now bidmate-cleanup.timer
+  mkdir -p /etc/systemd/journald.conf.d && cp deploy/journald-bidmate.conf /etc/systemd/journald.conf.d/bidmate.conf
+  systemctl restart systemd-journald
+  ```
