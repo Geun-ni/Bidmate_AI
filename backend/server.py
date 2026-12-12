@@ -214,6 +214,8 @@ window.close();</script>""")
                 return (lambda db, b: admin_review.get_review(db, user, kind, no)), True
             case ("GET", ["api", "admin", "reviews", kind, no, "history"]):  # AI 실행·반영 기록, 최초 초안 ↔ 최종 비교 (#140)
                 return (lambda db, b: admin_review.history(db, user, kind, no)), True
+            case ("GET", ["api", "admin", "reviews", kind, no, "runs", rid]):  # AI 실행 1건: 원래 응답·검증 실패 이유 (#177)
+                return (lambda db, b: admin_review.run_detail(db, user, kind, no, rid)), True
             case ("PUT", ["api", "admin", "reviews", kind, no]):     # 임시 저장 {"items": [...]} (사용자에게 안 보임)
                 return (lambda db, b: admin_review.save_draft(db, user, kind, no, b)), True
             case ("POST", ["api", "admin", "reviews", kind, no, "publish"]):  # 서버 반영 (검토 완료)
