@@ -4,7 +4,7 @@ import sqlite3
 import unittest
 import json
 
-from ai.llm_evaluation import apply, load_case, source_version, validate
+from ai.llm_evaluation import apply, load_case, source_version, validate, validate_price_band
 
 
 def database():
@@ -108,6 +108,29 @@ class EvaluationLLMTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "quoted text"):
             validate({"issues": [], "rows": [{**price, "rounding_mode": "ROUND", "rounding_digits": 2}, performance]},
                      mode, sources, existing)
+
+    def test_price_band_checks_both_quoted_bounds(self):
+        quotes = (
+            "추정가격 10억원 미만 3억원 이상인 공사",
+            "추정가격이 3억 원 이상이고 10억 원 미만인 공사",
+            "추정가격 3억원 이상, 추정가격 10억원 미만",
+            "추정가격 10억원 미만 /\n3억원 이상인 공사",
+        )
+        for quote in quotes:
+            band = {"min_krw": 300_000_000, "min_inclusive": True,
+                    "max_krw": 1_000_000_000, "max_inclusive": False, "source_quote": quote}
+            with self.subTest(quote=quote, case="valid"):
+                validate_price_band(band, quote, 300_000_000)
+            for changes in ({"min_krw": 400_000_000}, {"max_krw": 5_000_000_000},
+                            {"min_inclusive": False}, {"max_inclusive": True}, {"min_krw": None}):
+                with self.subTest(quote=quote, changes=changes):
+                    with self.assertRaisesRegex(ValueError, "quoted amount or boundary"):
+                        validate_price_band({**band, **changes}, quote, 500_000_000)
+
+    def test_price_band_ignores_amounts_outside_the_price_clause(self):
+        quote = "추정가격 10억원 미만인 공사. 유사공사 실적은 3억원 이상이어야 한다."
+        band = {"max_krw": 1_000_000_000, "max_inclusive": False, "source_quote": quote}
+        validate_price_band(band, quote, 500_000_000)
 
 
 if __name__ == "__main__":
