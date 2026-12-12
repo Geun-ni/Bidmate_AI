@@ -212,10 +212,19 @@ class FullDraftTest(unittest.TestCase):
 
     def test_fixed_list_types_are_not_document_targets(self):
         from unittest import mock
-        with mock.patch.object(llm_drafts.document_sets, "classify", return_value={"name": "소방시설공사"}):
+        with mock.patch.object(llm_drafts.document_sets, "for_notice", return_value={"mode": "LIST"}):
             self.run_docs(lambda db, no: None, all_notices=True)
-        self.assertEqual(self.calls, [])
-        self.assertFalse(llm_drafts.keeps_list(self.db, "rules", self.new))  # 배점은 그대로 대상
+            self.assertEqual(self.calls, [])                                   # 등록 유형 목록이 나가면 AI 초안 안 만듦
+            self.assertFalse(llm_drafts.keeps_list(self.db, "rules", self.new))  # 배점은 그대로 대상
+
+    def test_type_without_list_is_document_target(self):
+        """등록 유형이어도 그 구간에 목록이 없으면(배전공사 50억 이상 등) 대상으로 남는다"""
+        from unittest import mock
+        for mode in ("EVALUATION", "GUIDE"):
+            self.calls.clear()
+            with mock.patch.object(llm_drafts.document_sets, "for_notice", return_value={"mode": mode}):
+                self.run_docs(lambda db, no: None, all_notices=True)
+            self.assertIn(self.new, self.calls, mode)
 
     def test_states_and_original_result(self):
         seen = {}
