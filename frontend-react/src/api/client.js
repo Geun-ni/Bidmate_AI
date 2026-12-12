@@ -82,19 +82,29 @@ export async function fetchNoticeDetail(no, { fresh = false } = {}) {
   return detail;
 }
 
+/** 목록 행마다 상세를 붙인다. ?detail=1 응답이면 행의 detail(못 받은 공고는 null)을 쓰고 상세 캐시에도 넣는다 (#184).
+ *  detail 칸이 없으면(서버가 옵션을 모르는 이전 버전) 공고마다 상세를 따로 받는다 */
+async function withDetails(rows, fresh) {
+  if (rows.length && "detail" in rows[0]) {
+    for (const row of rows) if (row.detail) detailCache.set(row.notice_no, row.detail);
+    return rows.map((row) => row.detail ?? null);
+  }
+  return mapPool(rows, 8, (row) => fetchNoticeDetail(row.notice_no, { fresh }));
+}
+
 /** 진행 중 공고 목록 + 공고별 상세(조건·첨부·A값). 목록에는 조건이 없어 상세를 함께 받는다. */
 export async function fetchNotices() {
-  const list = await get("/api/notices");
-  const details = await mapPool(list.notices, 8, (row) => fetchNoticeDetail(row.notice_no, { fresh: true }));
+  const list = await get("/api/notices?detail=1");
+  const details = await withDetails(list.notices, true);
   return { notices: list.notices.map((row, i) => toNotice(row, details[i])), lastRun: list.last_run };
 }
 
 /** 마감 공고 중 상세(조건·첨부)를 수집한 것만. 상세 없이 기본정보만 있는 공고는 판정할 수 없어 뺀다 (검색으로는 찾을 수 있음).
  *  except: 이미 가진 공고번호(진행 중 목록) */
 export async function fetchClosedNotices(except = new Set()) {
-  const list = await get("/api/notices?include_closed=1");
+  const list = await get("/api/notices?include_closed=1&detail=1");
   const rows = list.notices.filter((r) => !except.has(r.notice_no) && r.detail_status === "완료");
-  const details = await mapPool(rows, 8, (row) => fetchNoticeDetail(row.notice_no).catch(() => null));
+  const details = await withDetails(rows, false);
   return rows.map((row, i) => (details[i] ? toNotice(row, details[i]) : null)).filter(Boolean);
 }
 
