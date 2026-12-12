@@ -175,10 +175,11 @@ export default function NoticeDetail() {
         <div className="dh-actions no-print">
           <DocStatus documents={notice.documents} />
           <span className="spacer" />
-          <button type="button" className="btn btn-sm btn-primary" onClick={() => (user ? qna.openQna(notice.id) : requireLogin())} title={user ? undefined : "AI 질문은 로그인 후 쓸 수 있습니다"}>💬 이 공고에 대해 묻기</button>
+          <button type="button" className="btn btn-sm btn-primary" onClick={() => (user ? qna.openQna(notice.id) : requireLogin("AI 질문은 로그인 후 이용할 수 있습니다."))} title={user ? undefined : "AI 질문은 로그인 후 쓸 수 있습니다"}>💬 이 공고에 대해 묻기</button>
           {!inactive && (
             <button type="button" className="btn btn-sm" onClick={() => downloadIcs(notice)}>📅 내 캘린더에 추가 (.ics)</button>
           )}
+          <ShareButton notice={notice} />
         </div>
       </header>
 
@@ -229,5 +230,38 @@ function DocStatus({ documents }) {
         );
       })}
     </ul>
+  );
+}
+
+/** 공고 링크 공유: 휴대폰은 공유 창(카톡 등), 그 밖에는 링크 복사. 받는 사람도 로그인해야 공고를 볼 수 있다 */
+function ShareButton({ notice }) {
+  const [done, setDone] = useState("");
+  useEffect(() => {
+    if (!done) return undefined;
+    const t = setTimeout(() => setDone(""), 2500);
+    return () => clearTimeout(t);
+  }, [done]);
+  const url = `${window.location.origin}/notices/${encodeURIComponent(notice.id)}`;
+  const share = async () => {
+    const mobile = window.matchMedia("(pointer: coarse)").matches;
+    if (mobile && navigator.share) {
+      try {
+        await navigator.share({ title: notice.title, url });
+        return;
+      } catch (e) {
+        if (e.name === "AbortError") return; // 공유 창을 닫음
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      setDone("링크를 복사했습니다");
+    } catch {
+      window.prompt("아래 링크를 복사하세요.", url); // 클립보드 권한이 없을 때
+    }
+  };
+  return (
+    <button type="button" className="btn btn-sm" onClick={share} aria-live="polite">
+      {done ? `✓ ${done}` : "🔗 링크 복사"}
+    </button>
   );
 }

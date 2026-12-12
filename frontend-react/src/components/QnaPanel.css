@@ -38,6 +38,12 @@
 .qna-chip button { border: 0; background: transparent; cursor: pointer; color: var(--text-3); padding: 0 6px; font-size: .75rem; }
 
 /* 대화 */
+.qna-list-wrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.qna-tail { flex-shrink: 0; margin-top: -12px; } /* 마지막 질문을 위에 둘 빈 공간 (#192). 높이는 화면이 계산 */
+.qna-down { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); font-size: 1.05rem; box-shadow: 0 4px 14px rgba(0, 0, 0, .14); cursor: pointer; }
+.qna-copy { margin-left: 8px; padding: 0 6px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--text-2); font: inherit; cursor: pointer; }
+.qna-copy:hover { border-color: var(--border-strong); }
+.qna-typing-text { margin-left: 6px; font-style: normal; font-size: .82rem; color: var(--text-2); }
 .qna-list { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 14px 14px 8px; display: flex; flex-direction: column; gap: 12px; }
 .qna-empty { display: grid; gap: 8px; margin-top: 4px; }
 .qna-suggest { display: flex; flex-wrap: wrap; gap: 6px; }

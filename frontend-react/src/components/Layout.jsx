@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { scrollToTop, useScrollReveal, useSmoothScroll } from "../lib/motion.js";
 import { useAppState } from "../state/AppState.jsx";
 import QnaPanel, { QnaProvider } from "./QnaPanel.jsx";
@@ -142,6 +142,7 @@ export default function Layout() {
         <FlashNotice />
         <Outlet />
       </main>
+      <LoginPrompt />
       {/* 하단 안내 줄: 스크롤과 상관없이 화면 맨 아래에 고정. 높이는 --footer-h로 알려 AI 질문 버튼·저장 줄을 그 위로 올린다 (#166) */}
       <footer className="site-footer" ref={footerRef}>
         <div className="wrap">
@@ -170,6 +171,42 @@ function SessionNotice() {
         <Link to="/login" state={{ from: location.pathname + location.search }} className="btn btn-sm btn-primary">다시 로그인</Link>
         <button type="button" className="btn btn-sm btn-ghost" onClick={closeSessionNotice} aria-label="안내 닫기">✕</button>
       </span>
+    </div>
+  );
+}
+
+/** 로그인이 필요한 기능을 눌렀을 때 팝업. [로그인]은 로그인 화면으로 갔다가 보던 화면으로 돌아온다. Esc·바깥 누르기·[닫기]로 닫는다 */
+function LoginPrompt() {
+  const { user, loginPrompt, closeLoginPrompt } = useAppState();
+  const navigate = useNavigate();
+  const okRef = useRef(null);
+  const open = Boolean(loginPrompt) && !user;
+  useEffect(() => {
+    if (!open) return undefined;
+    const back = document.activeElement;
+    okRef.current?.focus();
+    const onKey = (e) => e.key === "Escape" && closeLoginPrompt();
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      back?.focus?.(); // 닫으면 누른 버튼으로 돌아간다
+    };
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!open) return null;
+  const goLogin = () => {
+    closeLoginPrompt();
+    navigate("/login", { state: { from: loginPrompt.from } });
+  };
+  return (
+    <div className="login-prompt-backdrop" onMouseDown={(e) => e.target === e.currentTarget && closeLoginPrompt()}>
+      <div className="login-prompt card" role="alertdialog" aria-modal="true" aria-labelledby="login-prompt-title" aria-describedby="login-prompt-text">
+        <h2 id="login-prompt-title" className="login-prompt-title">로그인이 필요합니다</h2>
+        <p id="login-prompt-text" className="small">{loginPrompt.text}</p>
+        <div className="login-prompt-actions">
+          <button type="button" className="btn btn-sm" onClick={closeLoginPrompt}>닫기</button>
+          <button type="button" className="btn btn-sm btn-primary" ref={okRef} onClick={goLogin}>로그인</button>
+        </div>
+      </div>
     </div>
   );
 }

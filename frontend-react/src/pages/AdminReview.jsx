@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { downloadAttachment, fetchAdminReview, fetchAdminReviewHistory, fetchAdminReviews, fetchEvaluation, publishAdminReview, restoreAdminReview, saveAdminReview } from "../api/client.js";
-import { EmptyState, NoticeBox } from "../components/ui.jsx";
+import { downloadAttachment, fetchAdminReview, fetchAdminReviewHistory, fetchAdminReviewRun, fetchAdminReviews, fetchEvaluation, publishAdminReview, restoreAdminReview, saveAdminReview, uploadAdminAttachment } from "../api/client.js";
+import { EmptyState, NoticeBox, useEscape } from "../components/ui.jsx";
 import { fullDateTime, shortDateTime } from "../lib/format.js";
+import { useLeaveGuard } from "../lib/leaveGuard.js";
 import { useAppState } from "../state/AppState.jsx";
 import "./AdminReview.css";
 
@@ -141,7 +142,74 @@ const withKo = (t, short = false) => {
 /** 실패 사유. 목록은 짧게(short: 한국어만), 상세는 영어 원문까지 */
 const llmWhy = (llm, short = false) => (llm?.state === "FAILED" ? [AI_STATUS[llm.ai_status] ?? llm.ai_status, withKo(llm.reason, short)].filter(Boolean).join(" · ") : "");
 const llmPending = (llm) => llm?.state === "QUEUED" || llm?.state === "RUNNING";
+/** 검증 실패 이유·AI 확인 사항 1건 (문자열 또는 {message|reason}) → 한국어 설명 붙인 글.
+ *  "버린 항목: <영어 사유>"처럼 한국어 머리말이 붙어 있으면 뒤 사유에 설명을 붙인다 */
+const noteText = (x) => {
+  const t = typeof x === "string" ? x : x.message ?? x.reason ?? JSON.stringify(x);
+  const m = t.match(/^([가-힣 ]+: )(.+)$/s);
+  return m ? m[1] + withKo(m[2]) : withKo(t);
+};
 const POLL_MS = 15000; // 대기·생성 중이면 이 간격으로 다시 조회
+
+/* AI 초안에 필요한 원문 상태 (#190, 백엔드 source). AI 실패와 따로 본다 */
+const DOC_KINDS = { CRITERIA: "적격심사기준", NOTICE: "공고문" };
+const SOURCE_STATE = {
+  READ: "읽음",
+  UNREADABLE: "받았지만 읽지 못함 (깨진 파일, 공고 담당자 문의)",
+  DOWNLOAD_FAILED: "SRM 목록에 있지만 받기 실패",
+  MISSING: "첨부 없음",
+  PENDING: "아직 확인 전 (다음 수집에서 다시 받음)",
+};
+const UPLOAD_EXT = /\.(hwp|hwpx|pdf)$/i;
+const UPLOAD_MAX = 20 * 1024 * 1024;
+
+/** 원문 파일 올리기 (source.can_upload일 때만). 올리면 서버가 본문을 읽고 AI 초안을 다시 만든다.
+ *  올린 뒤에는 원문 상태가 바뀌어 이 칸이 사라질 수 있어 완료 안내는 부모(onUploaded)가 보여 준다 */
+function SourceUpload({ no, source, onUploaded }) {
+  const kinds = Object.keys(DOC_KINDS).filter((k) => source[k]);
+  const missing = kinds.find((k) => source[k] === "DOWNLOAD_FAILED" || source[k] === "MISSING");
+  const [docKind, setDocKind] = useState(missing ?? kinds[0] ?? "CRITERIA");
+  const [file, setFile] = useState(null);
+  const [st, setSt] = useState({ busy: false, error: "" });
+  const inputRef = useRef(null);
+  const submit = async () => {
+    if (!file) return setSt({ busy: false, error: "올릴 파일을 먼저 고르세요." });
+    if (!UPLOAD_EXT.test(file.name)) return setSt({ busy: false, error: "hwp·hwpx·pdf 파일만 올릴 수 있습니다." });
+    if (file.size > UPLOAD_MAX) return setSt({ busy: false, error: "파일이 너무 큽니다 (최대 20MB)." });
+    setSt({ busy: true, error: "" });
+    onUploaded(null);
+    try {
+      const r = await uploadAdminAttachment(no, docKind, file);
+      setFile(null);
+      if (inputRef.current) inputRef.current.value = "";
+      setSt({ busy: false, error: "" });
+      onUploaded(r);
+    } catch (e) {
+      setSt({ busy: false, error: e.message });
+    }
+  };
+  return (
+    <div className="arv-upload">
+      <h4 className="small">원본 파일 올리기</h4>
+      <p className="xsmall muted">SRM에서 받은 파일을 올리면 AI 초안을 다시 만듭니다.</p>
+      <Choice value={docKind} options={DOC_KINDS} onChange={setDocKind} label="올릴 원문 종류" />
+      <input
+        ref={inputRef}
+        type="file"
+        accept=".hwp,.hwpx,.pdf"
+        aria-label="올릴 원문 파일"
+        className="xsmall"
+        onChange={(e) => {
+          setFile(e.target.files?.[0] ?? null);
+          setSt({ busy: false, error: "" });
+        }}
+      />
+      <p className="xsmall muted">hwp·hwpx·pdf, 최대 20MB</p>
+      <button type="button" className="btn btn-sm btn-primary" onClick={submit} disabled={st.busy}>{st.busy ? "올리는 중…" : "올리기"}</button>
+      {st.error && <p className="xsmall arv-llm-why" role="alert">{st.error}</p>}
+    </div>
+  );
+}
 
 function LlmBadge({ llm }) {
   if (!llm) return null;
@@ -154,7 +222,7 @@ function LlmPanel({ llm }) {
   if (!llm) return <p className="xsmall muted">이 공고는 AI 초안을 만든 기록이 없습니다.</p>;
   const s = LLM[llm.state] ?? { label: llm.state };
   const failed = llm.state === "FAILED";
-  const notes = [...(llm.validation_errors ?? []), ...(llm.issues ?? [])].map((x) => withKo(typeof x === "string" ? x : x.message ?? x.reason ?? JSON.stringify(x)));
+  const notes = [...(llm.validation_errors ?? []), ...(llm.issues ?? [])].map(noteText);
   return (
     <NoticeBox tone={failed ? "danger" : llmPending(llm) ? "info" : "ok"} icon={failed ? "!" : "i"}>
       <strong>{s.label}</strong>
@@ -198,6 +266,12 @@ export default function AdminReview() {
   const [params, setParams] = useSearchParams();
   const kind = KINDS.some((k) => k.id === params.get("kind")) ? params.get("kind") : "documents";
   const no = params.get("no");
+  // 목록 검색어(q)·상태 필터(st)는 주소에 둔다: 공고를 열었다 목록으로 돌아와도 유지된다
+  const withParams = (patch, replace = false) => {
+    const next = new URLSearchParams(params);
+    Object.entries(patch).forEach(([k, v]) => (v ? next.set(k, v) : next.delete(k)));
+    setParams(next, { replace });
+  };
 
   if (user === undefined) return <p className="muted">불러오는 중…</p>;
   if (!user || !user.is_admin) {
@@ -219,19 +293,35 @@ export default function AdminReview() {
       </div>
       <div className="seg-light" role="group" aria-label="검토 종류">
         {KINDS.map((k) => (
-          <button key={k.id} type="button" aria-pressed={kind === k.id} onClick={() => setParams({ kind: k.id })}>{k.label}</button>
+          <button key={k.id} type="button" aria-pressed={kind === k.id} data-leave={no ? "" : undefined} onClick={() => setParams({ kind: k.id })}>{k.label}</button>
         ))}
       </div>
       {no ? (
-        <ReviewDetail key={`${kind}-${no}`} kind={kind} no={no} onBack={() => setParams({ kind })} />
+        <ReviewDetail key={`${kind}-${no}`} kind={kind} no={no} onBack={() => withParams({ no: "" })} />
       ) : (
-        <ReviewList kind={kind} onOpen={(n) => setParams({ kind, no: n })} />
+        <ReviewList
+          kind={kind}
+          q={params.get("q") ?? ""}
+          st={params.get("st") ?? ""}
+          onFilter={(patch, replace) => withParams(patch, replace)}
+          onOpen={(n) => withParams({ no: n })}
+        />
       )}
     </div>
   );
 }
 
-function ReviewList({ kind, onOpen }) {
+// 목록 상태 필터 (st). 빈 값은 모두
+const LIST_FILTERS = [
+  { id: "", label: "모두", test: () => true },
+  { id: "TODO", label: "검토 전", test: (r) => r.status === "TODO" },
+  { id: "DRAFT", label: "임시 저장", test: (r) => r.status === "DRAFT" },
+  { id: "PUBLISHED", label: "반영됨", test: (r) => r.status === "PUBLISHED" },
+  { id: "LLM_FAILED", label: "AI 실패", test: (r) => r.llm?.state === "FAILED" },
+  { id: "NO_SOURCE", label: "원문 없음", test: (r) => r.source?.can_upload === true },
+];
+
+function ReviewList({ kind, q, st, onFilter, onOpen }) {
   const [data, setData] = useState({ loading: true, error: "", reviews: [] });
   const [tick, setTick] = useState(0);
   useEffect(() => {
@@ -239,7 +329,8 @@ function ReviewList({ kind, onOpen }) {
     if (tick === 0) setData((d) => ({ ...d, loading: true, error: "" }));
     fetchAdminReviews(kind)
       .then((r) => alive && setData({ loading: false, error: "", reviews: r.reviews }))
-      .catch((e) => alive && setData((d) => (tick === 0 ? { loading: false, error: e.message, reviews: [] } : d))); // 다시 조회가 실패하면 보던 목록 유지
+      // 다시 조회가 실패하면 보던 목록 유지. 새 객체로 바꿔 아래에서 다음 조회를 다시 예약한다 (#175)
+      .catch((e) => alive && setData((d) => (tick === 0 ? { loading: false, error: e.message, reviews: [] } : { ...d })));
     return () => {
       alive = false;
     };
@@ -251,26 +342,50 @@ function ReviewList({ kind, onOpen }) {
     if (!pending) return undefined;
     const t = setTimeout(() => setTick((n) => n + 1), POLL_MS);
     return () => clearTimeout(t);
-  }, [pending, data.reviews]);
+  }, [pending, data]);
 
   if (data.error) return <NoticeBox tone="danger" icon="!">{data.error}</NoticeBox>;
   if (data.loading) return <div className="card card-pad"><div className="skeleton" style={{ height: 120 }} /></div>;
   if (!data.reviews.length) return <div className="card"><EmptyState title="검토할 공고가 없습니다">규칙으로 만들지 못했거나 AI 초안 대상이 된 공고가 생기면 여기에 나옵니다.</EmptyState></div>;
 
-  const count = (s) => data.reviews.filter((r) => r.status === s).length;
   const llmCount = (s) => data.reviews.filter((r) => r.llm?.state === s).length;
+  const filter = LIST_FILTERS.find((f) => f.id === st) ?? LIST_FILTERS[0];
+  const words = q.trim().toLowerCase();
+  const shown = data.reviews.filter((r) => filter.test(r) && (!words || `${r.notice_no} ${r.title}`.toLowerCase().includes(words)));
   return (
     <section className="card arv-list" aria-label="검토 대상 공고">
-      <p className="small arv-count">
-        모두 <strong className="num">{data.reviews.length}</strong>건 · 검토 전 <span className="num">{count("TODO")}</span> · 임시 저장 <span className="num">{count("DRAFT")}</span> · 반영됨 <span className="num">{count("PUBLISHED")}</span>
-        {data.reviews.some((r) => r.llm) && (
+      <div className="arv-filter">
+        <input
+          className="input input-sm"
+          type="search"
+          placeholder="공고번호·공고명 검색"
+          aria-label="검토 공고 검색"
+          value={q}
+          onChange={(e) => onFilter({ q: e.target.value }, true)}
+        />
+        <div className="arv-filter-chips" role="group" aria-label="상태 필터">
+          {LIST_FILTERS.map((f) => (
+            <button key={f.id || "all"} type="button" className="arv-chip" aria-pressed={filter.id === f.id} onClick={() => onFilter({ st: f.id }, true)}>
+              {f.label} <span className="num">{data.reviews.filter(f.test).length}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      {data.reviews.some((r) => r.llm) && (
+        <p className="small arv-count">
           <span className="arv-count-llm">
             AI 초안: 대기 <span className="num">{llmCount("QUEUED")}</span> · 생성 중 <span className="num">{llmCount("RUNNING")}</span> · 완료 <span className="num">{llmCount("DONE")}</span> · 실패 <span className="num">{llmCount("FAILED")}</span>
           </span>
-        )}
-      </p>
+        </p>
+      )}
+      {!shown.length && (
+        <p className="small muted arv-none">
+          조건에 맞는 공고가 없습니다.{" "}
+          <button type="button" className="btn btn-sm" onClick={() => onFilter({ q: "", st: "" }, true)}>조건 지우기</button>
+        </p>
+      )}
       <ul>
-        {data.reviews.map((r) => (
+        {shown.map((r) => (
           <li key={r.notice_no}>
             <button type="button" className="arv-row" onClick={() => onOpen(r.notice_no)}>
               <span className="arv-badges">
@@ -285,6 +400,7 @@ function ReviewList({ kind, onOpen }) {
                 초안 <span className="num">{r.draft_count}</span> · 반영 <span className="num">{r.live_count}</span>
                 {r.updated_at && <><br />수정 {shortDateTime(r.updated_at)}</>}
                 {r.llm?.state === "FAILED" && <><br /><span className="arv-llm-why">AI 실패: {llmWhy(r.llm, true) || "사유 없음"}</span></>}
+                {r.source?.can_upload && <><br /><span className="arv-source-note">원문 없음 · 상세에서 원본 파일 올리기</span></>}
               </span>
             </button>
           </li>
@@ -299,27 +415,103 @@ function ReviewDetail({ kind, no, onBack }) {
   const [items, setItems] = useState([]);
   const [dirty, setDirty] = useState(false);
   const [state, setState] = useState({ busy: "", error: "", done: "" });
+  const [fresh, setFresh] = useState(null); // 편집 중에 도착한 서버 초안 (#175)
+  const [uploadMsg, setUploadMsg] = useState(""); // 원문 올리기 완료 안내 (#190)
+  useLeaveGuard(dirty); // 저장하지 않고 나가면 묻는다
+  // 저장·반영·불러오기를 시작하고 끝낼 때마다 올린다. 그 전에 보낸 조회의 응답은 늦게 와도 버린다 (#175 리뷰)
+  const epoch = useRef(0);
+  const bump = () => { epoch.current += 1; };
+  const rvRef = useRef(null);
+  rvRef.current = rv;
 
   const load = useCallback(() => {
     setState({ busy: "", error: "", done: "" });
+    epoch.current += 1;
+    const e = epoch.current;
     fetchAdminReview(kind, no)
       .then((r) => {
+        if (e !== epoch.current) return;
         setRv(r);
         setItems(r.draft ?? []);
         setDirty(false);
+        setFresh(null);
+        setUploadMsg("");
       })
       .catch((e) => setState({ busy: "", error: e.message, done: "" }));
   }, [kind, no]);
   useEffect(() => load(), [load]);
-  // AI 초안 대기·생성 중이면 상태만 다시 받아 바꾼다 (편집 중인 초안은 건드리지 않는다)
+  // AI 초안 대기·생성 중이면 다시 조회한다 (#175).
+  // 편집하지 않았으면 받은 상태·초안을 편집기에 그대로 넣고, 편집 중이면 편집은 두고 새 초안이 있다고만 알린다
+  const keepLocal = useRef(false);
+  keepLocal.current = dirty || Boolean(state.busy);
   const pendingLlm = llmPending(rv?.llm);
+  // 원문을 올린 뒤 새 AI 실행이 보일 때까지도 다시 조회한다 (#190). 값: 올리기 전 마지막 실행 번호
+  const [awaitRun, setAwaitRun] = useState(undefined);
+  const waiting = awaitRun !== undefined;
   useEffect(() => {
-    if (!pendingLlm) return undefined;
+    if (!pendingLlm && !waiting) return undefined;
     const t = setInterval(() => {
-      fetchAdminReview(kind, no).then((r) => setRv((cur) => (cur ? { ...cur, llm: r.llm } : cur))).catch(() => {});
+      const e = epoch.current;
+      fetchAdminReview(kind, no)
+        .then((r) => {
+          if (e !== epoch.current) return; // 조회 중에 저장·반영·불러오기가 있었음
+          if ((r.llm?.run_id ?? null) !== awaitRun) setAwaitRun(undefined); // 새 실행이 생기면 위 대기·생성 중 조회로 넘어간다
+          if (!keepLocal.current) {
+            setRv(r);
+            setItems(r.draft ?? []);
+            return;
+          }
+          setRv((cur) => (cur ? { ...cur, llm: r.llm } : cur));
+          // AI 초안은 성공(DONE)했을 때만 서버 초안으로 저장된다. 실패는 위 AI 상태에만 보인다
+          if (r.llm?.state === "DONE" && r.draft_source === "LLM" && r.updated_at !== rvRef.current?.updated_at) setFresh(r);
+        })
+        .catch(() => {});
     }, POLL_MS);
     return () => clearInterval(t);
-  }, [pendingLlm, kind, no]);
+  }, [pendingLlm, waiting, awaitRun, kind, no]);
+  useEffect(() => {
+    if (!waiting) return undefined;
+    const t = setTimeout(() => setAwaitRun(undefined), 5 * 60 * 1000); // 5분 지나도 안 보이면 그만 (새로고침으로 확인)
+    return () => clearTimeout(t);
+  }, [waiting]);
+  // 올린 뒤 시작된 AI 실행이 끝나면 '만드는 중' 안내를 지운다 (결과는 위 AI 상태 안내에 나온다)
+  const uploadRun = useRef(undefined);
+  useEffect(() => {
+    const llm = rv?.llm;
+    if (uploadRun.current === undefined || !llm || llm.run_id === uploadRun.current || llmPending(llm)) return;
+    uploadRun.current = undefined;
+    setUploadMsg("");
+  }, [rv?.llm]);
+  // 원문을 올리면 첨부·원문 상태를 다시 받는다. 편집 중이면 편집은 그대로 둔다
+  const uploaded = (res) => {
+    if (!res) return setUploadMsg(""); // 다시 올리기 시작
+    const name = DOC_KINDS[res.doc_kind] ?? res.doc_kind;
+    setUploadMsg(
+      res.drafting
+        ? `${name}을 올렸습니다. AI 초안 만드는 중 (1~2분), 끝나면 자동으로 바뀝니다.`
+        : `${name}을 올렸습니다.${res.read_status && res.read_status !== "SUCCESS" ? " 본문을 읽지 못해 AI 초안은 만들지 않았습니다." : ""}`,
+    );
+    if (res.drafting) {
+      setAwaitRun(rv?.llm?.run_id ?? null);
+      uploadRun.current = rv?.llm?.run_id ?? null;
+    }
+    const e = epoch.current;
+    fetchAdminReview(kind, no)
+      .then((r) => {
+        if (e !== epoch.current) return;
+        setRv(r);
+        if (!keepLocal.current) setItems(r.draft ?? []);
+      })
+      .catch((e) => setState((s) => ({ ...s, error: e.message })));
+  };
+  const takeFresh = () => {
+    if (!window.confirm("서버의 새 초안으로 바꿀까요? 저장하지 않은 편집 내용은 사라집니다.")) return;
+    bump();
+    setRv(fresh);
+    setItems(fresh.draft ?? []);
+    setDirty(false);
+    setFresh(null);
+  };
 
   const edit = (next) => {
     setItems(next);
@@ -334,11 +526,14 @@ function ReviewDetail({ kind, no, onBack }) {
       return;
     }
     setState({ busy: "save", error: "", done: "" });
+    bump();
     try {
       const r = await saveAdminReview(kind, no, items);
+      bump();
       setRv(r);
       setItems(r.draft ?? []);
       setDirty(false);
+      setFresh(null); // 저장하면 서버 초안이 이 편집본으로 바뀐다
       setState({ busy: "", error: "", done: "임시 저장했습니다. 아직 사용자 화면에는 나가지 않습니다." });
     } catch (e) {
       setState({ busy: "", error: e.message, done: "" });
@@ -347,8 +542,10 @@ function ReviewDetail({ kind, no, onBack }) {
   const publish = async () => {
     if (!window.confirm("이 내용을 서버에 반영할까요? 사용자 화면에 바로 나갑니다.")) return;
     setState({ busy: "publish", error: "", done: "" });
+    bump();
     try {
       const r = await publishAdminReview(kind, no);
+      bump();
       setRv(r);
       setItems(r.draft ?? []);
       setState({ busy: "", error: "", done: "서버에 반영했습니다. 사용자 화면에 바로 나갑니다." });
@@ -365,11 +562,14 @@ function ReviewDetail({ kind, no, onBack }) {
     ].filter(Boolean).join("\n\n");
     if (!window.confirm(ask)) return;
     setState({ busy: "restore", error: "", done: "" });
+    bump();
     try {
       const r = await restoreAdminReview(kind, no, run.run_id);
+      bump();
       setRv(r);
       setItems(r.draft ?? []);
       setDirty(false);
+      setFresh(null);
       setState({ busy: "", error: "", done: `AI 초안(#${run.run_id})을 편집본으로 불러와 임시 저장했습니다. 원문과 비교해 확인한 뒤 '서버 반영'을 눌러야 사용자 화면이 바뀝니다.` });
     } catch (e) {
       setState({ busy: "", error: e.message, done: "" });
@@ -391,7 +591,7 @@ function ReviewDetail({ kind, no, onBack }) {
   return (
     <div className="arv-detail">
       <div className="arv-detail-head">
-        <button type="button" className="btn btn-sm" onClick={onBack}>← 목록으로</button>
+        <button type="button" className="btn btn-sm" data-leave onClick={onBack}>← 목록으로</button>
         <div className="arv-detail-title">
           <span className="arv-badges arv-badges-row">
             <span className={`badge ${st.cls}`}>{st.label}</span>
@@ -417,6 +617,13 @@ function ReviewDetail({ kind, no, onBack }) {
         onRestore={restore}
       />
 
+      {fresh && (
+        <NoticeBox tone="warn" icon="!">
+          편집하는 동안 AI 초안 만들기가 끝나 서버에 새 초안이 있습니다. 지금 편집 내용은 그대로 두었습니다.{" "}
+          <button type="button" className="btn btn-sm" onClick={takeFresh} disabled={Boolean(state.busy)}>새 초안으로 바꾸기</button>{" "}
+          <button type="button" className="btn btn-sm" onClick={() => setFresh(null)}>닫기</button>
+        </NoticeBox>
+      )}
       {rv.status === "DRAFT" && rv.published_at && (
         <NoticeBox tone="warn" icon="!">반영한 뒤 다시 고쳐 저장한 상태입니다. 다시 반영할 때까지 사용자 화면에는 이전에 반영한 내용이 보입니다.</NoticeBox>
       )}
@@ -429,7 +636,7 @@ function ReviewDetail({ kind, no, onBack }) {
               {rv.attachments.map((a) => (
                 <li key={a.id}>
                   <button type="button" className="arv-file" onClick={() => downloadAttachment(a.id, a.filename).catch((e) => setState((s) => ({ ...s, error: e.message })))}>
-                    <span className="xsmall muted">{a.doc_kind} · #{a.id}</span>
+                    <span className="xsmall muted">{DOC_KINDS[a.doc_kind] ?? a.doc_kind} · #{a.id}{a.source === "ADMIN_UPLOAD" && " · 관리자 업로드"}</span>
                     <span>{a.filename}</span>
                   </button>
                 </li>
@@ -438,6 +645,17 @@ function ReviewDetail({ kind, no, onBack }) {
           ) : (
             <p className="small muted">받아 둔 첨부파일이 없습니다.</p>
           )}
+          {rv.source && (
+            <ul className="arv-source xsmall" aria-label="원문 상태">
+              {Object.keys(DOC_KINDS).filter((k) => rv.source[k]).map((k) => (
+                <li key={k} className={rv.source[k] === "READ" ? "" : "is-bad"}>
+                  <strong>{DOC_KINDS[k]}</strong> {SOURCE_STATE[rv.source[k]] ?? rv.source[k]}
+                </li>
+              ))}
+            </ul>
+          )}
+          {uploadMsg && <p className="xsmall arv-upload-done" role="status">{uploadMsg}</p>}
+          {rv.source?.can_upload && <SourceUpload no={rv.notice_no} source={rv.source} onUploaded={uploaded} />}
           <p className="xsmall muted">지금 사용자에게 보이는 {kind === "documents" ? "서류" : "배점 행"}: <span className="num">{rv.live?.length ?? 0}</span>개</p>
         </aside>
 
@@ -489,12 +707,114 @@ function fieldValue(field, v) {
   if (typeof v === "object") return JSON.stringify(v);
   return FIELD_VALUES[field]?.[v] ?? String(v);
 }
+/** 이력의 original_result(검증 전 AI 응답 그대로) → 항목 목록. 서류는 items, 배점은 rows */
+const rawItems = (r) => {
+  const list = r?.items ?? r?.rows;
+  return Array.isArray(list) ? list : null;
+};
 const clip = (t, n = 80) => (t.length > n ? `${t.slice(0, n)}…` : t);
+
+/** 실행의 AI 응답 분류 (#180, 백엔드 history runs[].response). 성공·실패는 state 배지로 따로 본다. 생성 중(pending)은 배지와 같아 빼고, 서버가 안 주면 "" */
+function responseText(r) {
+  const oc = r.original_count;
+  switch (r.response) {
+    case "none": return "AI 응답 없음";
+    case "empty": return "AI가 항목을 찾지 못함";
+    case "all_rejected": return `응답 ${oc}개 전부 검증 탈락`;
+    case "ok": return oc > r.item_count ? `응답 ${oc}개 중 ${r.item_count}개 통과 · ${oc - r.item_count}개 탈락` : `응답 ${oc}개 모두 통과`;
+    case "unknown": return "응답 모양을 알아볼 수 없음";
+    default: return "";
+  }
+}
+
+/** 실행 1건 상세: 원래 응답 항목·검증 실패 이유 (#180). 펼칠 때만 불러온다 (원래 응답이 최대 약 17KB) */
+function RunDetail({ kind, no, runId }) {
+  const [d, setD] = useState(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let off = false;
+    fetchAdminReviewRun(kind, no, runId)
+      .then((r) => !off && setD(r))
+      .catch((e) => !off && setError(e.message));
+    return () => { off = true; };
+  }, [kind, no, runId]);
+
+  if (error) return <div className="arv-run-detail xsmall muted">실행 기록을 불러오지 못했습니다: {error}</div>;
+  if (!d) return <div className="arv-run-detail xsmall muted">불러오는 중…</div>;
+  const raw = rawItems(d.original_result) ?? [];
+  // 통과 여부는 검증 통과 항목(items)과 이름으로 맞춰 본다 (탈락이 있는 성공 실행만)
+  const passed = new Map();
+  for (const it of d.items ?? []) passed.set(itemLabel(kind, it), (passed.get(itemLabel(kind, it)) ?? 0) + 1);
+  const mark = d.response === "ok" && d.original_count > d.item_count;
+  const errors = (d.validation_errors ?? []).map(noteText);
+  const issues = (d.issues ?? []).map(noteText);
+  const meta = [
+    d.started_at && `시작 ${fullDateTime(d.started_at)}`,
+    d.prompt_version && `프롬프트 ${d.prompt_version}`,
+    d.document_version && `문서 ${d.document_version}`,
+    d.attachment_ids?.length > 0 && `첨부 ${d.attachment_ids.join(", ")}`,
+  ].filter(Boolean);
+
+  return (
+    <div className="arv-run-detail xsmall">
+      {d.response === "none" && <p>AI 응답을 받지 못했습니다{d.reason ? `: ${withKo(d.reason)}` : "."}</p>}
+      {d.response === "empty" && <p>AI가 보낸 항목이 0개입니다.</p>}
+      {errors.length > 0 && (
+        <div>
+          <strong>검증 실패 이유 {errors.length}건</strong>
+          <ul className="arv-run-list">{errors.map((t, i) => <li key={i}>{t}</li>)}</ul>
+        </div>
+      )}
+      {issues.length > 0 && (
+        <div>
+          <strong>AI가 남긴 확인 사항 {issues.length}건</strong>
+          <ul className="arv-run-list">{issues.map((t, i) => <li key={i}>{t}</li>)}</ul>
+        </div>
+      )}
+      {raw.length > 0 && (
+        <div>
+          <strong>AI 원래 응답 {raw.length}개 (검증 전)</strong>
+          <ol className="arv-run-list arv-run-raw">
+            {raw.map((it, i) => {
+              const key = itemLabel(kind, it);
+              const ok = passed.get(key) > 0;
+              if (ok) passed.set(key, passed.get(key) - 1);
+              return (
+                <li key={i}>
+                  {mark && <span className={`arv-run-tag ${ok ? "is-ok" : "is-out"}`}>{ok ? "통과" : "탈락"}</span>}
+                  {key}
+                  <details>
+                    <summary className="muted">값 보기</summary>
+                    <pre>{JSON.stringify(it, null, 2)}</pre>
+                  </details>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      )}
+      {d.response === "unknown" && (
+        <div>
+          <strong>응답 모양을 알아볼 수 없어 받은 그대로 보여 줍니다</strong>
+          <pre>{JSON.stringify(d.original_result, null, 2)}</pre>
+        </div>
+      )}
+      {meta.length > 0 && <p className="muted num">{meta.join(" · ")}</p>}
+    </div>
+  );
+}
 
 function HistoryPanel({ kind, no, version, busy, onRestore }) {
   const [h, setH] = useState(null);
   const [error, setError] = useState("");
   const [open, setOpen] = useState(false);
+  const [openRuns, setOpenRuns] = useState(() => new Set()); // 응답을 펼친 실행
+  const toggleRun = (id) =>
+    setOpenRuns((s) => {
+      const n = new Set(s);
+      if (!n.delete(id)) n.add(id);
+      return n;
+    });
   useEffect(() => {
     let off = false;
     setError("");
@@ -510,11 +830,14 @@ function HistoryPanel({ kind, no, version, busy, onRestore }) {
   const runs = h.runs ?? [];
   const published = new Set((h.publishes ?? []).map((p) => p.llm_run_id).filter((x) => x != null));
   const changes = c?.final ? c.added.length + c.removed.length + c.changed.length : 0;
+  // AI 최초 응답(검증 전)과 검증 통과 초안은 다르다. 비교·불러오기는 검증 통과 초안 기준 (#175)
+  const raw = c ? rawItems(c.original_result) : null;
+  const rawNote = raw && raw.length !== c.original.length ? ` (AI 최초 응답 ${raw.length}개 중)` : "";
   const summary = !c
     ? "비교할 AI 초안 기록이 없습니다"
     : c.final == null
-      ? `처음 AI 초안 ${c.original.length}개 · 아직 서버에 반영하지 않음`
-      : `처음 AI 초안 ${c.original.length}개 → 최종 반영 ${c.final.length}개 · ${changes ? `바뀐 곳 ${changes}개` : "AI 초안 그대로 반영"}`;
+      ? `검증 통과 AI 초안 ${c.original.length}개${rawNote} · 아직 서버에 반영하지 않음`
+      : `검증 통과 AI 초안 ${c.original.length}개${rawNote} → 최종 반영 ${c.final.length}개 · ${changes ? `바뀐 곳 ${changes}개` : "AI 초안 그대로 반영"}`;
 
   return (
     <section className="card card-pad arv-history" aria-labelledby="arv-history-title">
@@ -527,11 +850,11 @@ function HistoryPanel({ kind, no, version, busy, onRestore }) {
         <div className="arv-history-body">
           {c ? (
             <div className="arv-compare">
-              <h4 className="small">처음 AI 초안 (#{c.run_id}) ↔ {c.final ? "마지막 반영본" : "반영본 없음"}</h4>
+              <h4 className="small">검증 통과 AI 초안 (#{c.run_id}) ↔ {c.final ? "마지막 반영본" : "반영본 없음"}</h4>
               {c.final == null ? (
-                <p className="xsmall muted">아직 서버에 반영하지 않아 비교할 최종본이 없습니다. 반영하면 여기에서 처음 AI 초안과 비교합니다.</p>
+                <p className="xsmall muted">아직 서버에 반영하지 않아 비교할 최종본이 없습니다. 반영하면 여기에서 검증 통과 AI 초안과 비교합니다.</p>
               ) : changes === 0 ? (
-                <p className="xsmall muted">처음 AI 초안과 마지막 반영본이 같습니다.</p>
+                <p className="xsmall muted">검증 통과 AI 초안과 마지막 반영본이 같습니다.</p>
               ) : (
                 <ul className="arv-diff">
                   {c.added.map((it, i) => (
@@ -564,9 +887,18 @@ function HistoryPanel({ kind, no, version, busy, onRestore }) {
                 </ul>
               )}
               <details className="arv-original">
-                <summary className="xsmall">처음 AI 초안 {c.original.length}개 보기</summary>
+                <summary className="xsmall">검증 통과 AI 초안 {c.original.length}개 보기 (불러오기에 쓰는 목록)</summary>
                 <ol className="xsmall">{c.original.map((it, i) => <li key={i}>{itemLabel(kind, it)}</li>)}</ol>
               </details>
+              {raw && (
+                <details className="arv-original">
+                  <summary className="xsmall">
+                    AI 최초 응답 {raw.length}개 보기 (검증 전)
+                    {raw.length > c.original.length && ` · 검증에서 ${raw.length - c.original.length}개 제외`}
+                  </summary>
+                  <ol className="xsmall">{raw.map((it, i) => <li key={i}>{itemLabel(kind, it)}</li>)}</ol>
+                </details>
+              )}
             </div>
           ) : (
             <p className="xsmall muted">이 공고는 AI가 만든 초안 기록이 없습니다. 관리자가 직접 입력했거나 기록을 남기기 전에 만든 공고입니다.</p>
@@ -581,7 +913,11 @@ function HistoryPanel({ kind, no, version, busy, onRestore }) {
                     <span className="arv-run-main">
                       <span className="num">#{r.run_id}</span>
                       <LlmBadge llm={r} />
-                      {r.state === "DONE" && <span className="xsmall">{r.item_count}개</span>}
+                      {r.response ? (
+                        <span className="xsmall">{responseText(r)}</span>
+                      ) : (
+                        r.state === "DONE" && <span className="xsmall">{r.item_count}개</span>
+                      )}
                       {c?.run_id === r.run_id && <span className="badge badge-outline">비교 기준</span>}
                       {published.has(r.run_id) && <span className="badge badge-ok">반영에 사용</span>}
                       {r.source_changed && <span className="badge badge-warn">원문 바뀜(정정공고)</span>}
@@ -591,6 +927,11 @@ function HistoryPanel({ kind, no, version, busy, onRestore }) {
                       {r.model && ` · ${r.model}`}
                     </span>
                     {llmWhy(r) && <span className="xsmall arv-llm-why">{llmWhy(r)}</span>}
+                    {r.response && r.response !== "pending" && (
+                      <button type="button" className="btn btn-sm btn-ghost" aria-expanded={openRuns.has(r.run_id)} onClick={() => toggleRun(r.run_id)}>
+                        {openRuns.has(r.run_id) ? "응답 접기 ▴" : "응답 보기 ▾"}
+                      </button>
+                    )}
                     {r.restorable ? (
                       <button type="button" className="btn btn-sm" disabled={busy} onClick={() => onRestore(r)}>이 AI 초안 불러오기</button>
                     ) : (
@@ -600,6 +941,7 @@ function HistoryPanel({ kind, no, version, busy, onRestore }) {
                         </span>
                       )
                     )}
+                    {openRuns.has(r.run_id) && <RunDetail kind={kind} no={no} runId={r.run_id} />}
                   </li>
                 ))}
               </ul>
@@ -803,6 +1145,7 @@ function AddDoc({ stage, names, onAdd }) {
 
 /** 비슷한 공고 고르기: 공고명 낱말이 많이 겹치는 순. 검색어로 좁힐 수 있다 */
 function ImportPanel({ sources, title, onPick, onClose }) {
+  useEscape(onClose);
   const [q, setQ] = useState("");
   const mine = words(title);
   const list = useMemo(() => {
@@ -940,6 +1283,7 @@ function toDraftRows(rules) {
 const IMPORT_MAX = 20; // 가져오기 목록에 보이는 공고 수
 function RulesImport({ noticeNo, title, hasItems, onApply, onClose }) {
   const { notices } = useAppState();
+  useEscape(onClose);
   const [no, setNo] = useState("");
   const [st, setSt] = useState({ loading: false, error: "", found: null });
   // 검색어(공고명·공고번호)에 맞는 공고. 비우면 이 공고와 이름이 비슷한 순. 기준서가 있는 공고만 (PQ 제외)

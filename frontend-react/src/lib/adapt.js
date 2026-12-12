@@ -20,7 +20,7 @@ function toDay(value) {
 }
 
 const KIND = { NOTICE: "공고문", CRITERIA: "적격심사기준" };
-const ORIGIN = { OPEN_API: "공식 Open API", SRM_FALLBACK: "SRM 추가 조회" };
+const ORIGIN = { OPEN_API: "공식 Open API", SRM_FALLBACK: "SRM 추가 조회", ADMIN_UPLOAD: "관리자 업로드" };
 
 function fileSize(bytes) {
   if (!bytes && bytes !== 0) return "";
