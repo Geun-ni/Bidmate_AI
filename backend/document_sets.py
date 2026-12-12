@@ -17,7 +17,7 @@ import re
 
 from backend import participation
 
-RULES_VERSION = "2026-12-12.1"  # 목록·판정 규칙을 바꾸면 올린다 → 저장된 공고를 다시 분석한다
+RULES_VERSION = "2026-12-12.2"  # 목록·판정 규칙을 바꾸면 올린다 → 저장된 공고를 다시 분석한다
 
 GUIDE = "그 밖에 필요한 서류는 공고의 적격심사기준과 입찰공고문을 직접 확인하세요."
 
@@ -55,7 +55,8 @@ def common(group, key, condition=None):
 
 
 # 전기공사업 송변전 공사 두 목록이 같이 쓰는 앞·뒤 부분
-ELECTRIC_BASIC = [common(BASIC, k) for k in ("사업자등록증", "등기부", "인감", "전기공사업면허", "변전전문수첩")]
+ELECTRIC_BASIC = [common(BASIC, k) for k in ("사업자등록증", "등기부", "인감", "전기공사업면허")] + [
+    common(BASIC, "변전전문수첩", "해당시")]  # 공고에 제한경쟁입찰자격이 있으면 그 자격 등록 증빙 (영래 12-12)
 ELECTRIC_TAIL = [common(QUALIFY, "경영상태"), common(QUALIFY, "부정당"), common(QUALIFY, "산재"),
                  common(QUALIFY, "신인도", "가점 필요시")]
 

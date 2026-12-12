@@ -61,7 +61,8 @@ class DocumentSetsTest(unittest.TestCase):
         r = self.notice("N1", "Construction", ["전기공사업"], ["복도체 가공송전선로 건설공사"])
         self.assertEqual((r["mode"], r["type"]["name"], r["type"]["basis"]), ("LIST", "가공송전", "제한경쟁입찰자격"))
         self.assertEqual(r["type"]["matched"], "복도체 가공송전선로 건설공사")
-        self.assertIn("제한경쟁입찰자격에 해당하는 변전전문업체 등록 수첩", self.names(r))  # 받은 문장 그대로 (확인 예정)
+        by_name = {i["name"]: i for i in r["items"]}  # 받은 문장 그대로, 자격 있으면 내는 서류라 해당시 (영래 12-12)
+        self.assertEqual(by_name["제한경쟁입찰자격에 해당하는 변전전문업체 등록 수첩"]["condition"], "해당시")
 
     def test_conditions_and_alternatives_kept(self):
         r = self.notice("N1", "Construction", ["전기공사업"], ["복도체 가공송전선로 건설공사"])
