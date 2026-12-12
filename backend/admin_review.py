@@ -411,14 +411,70 @@ def history(db, user, kind, notice_no):
                    "final": final, "final_publish_id": pubs[0]["id"] if pubs else None,
                    **(diff(kind, original, final) if final is not None else {"added": [], "removed": [], "changed": []})}
     return {"kind": kind, "notice_no": notice_no, "compare": compare,
-            "runs": [{"run_id": r["id"], "state": r["state"], "ai_status": r["ai_status"], "reason": r["reason"],
-                      "model": r["model"], "response_id": r["response_id"], "queued_at": r["queued_at"],
-                      "finished_at": r["finished_at"], "item_count": len(json.loads(r["items"] or "[]")),
-                      "source_changed": None if r["source_sha"] is None else r["source_sha"] != current,
-                      "restorable": r["state"] == "DONE" and bool(json.loads(r["items"] or "[]"))
-                      and r["source_sha"] == current} for r in runs],
+            "runs": [_run_summary(kind, r, current) for r in runs],
             "publishes": [{"id": p["id"], "llm_run_id": p["llm_run_id"], "published_at": p["published_at"],
                            "published_by": p["published_by"], "item_count": len(json.loads(p["items"]))} for p in pubs]}
+
+
+# AI 원래 응답에서 항목 목록이 든 키 (ai/llm_documents.py 제출서류 {"items"}, 배점 {"rows"})
+ORIGINAL_KEYS = {"documents": "items", "rules": "rows"}
+
+
+def _loads(text):
+    try:
+        return json.loads(text) if text else None
+    except ValueError:  # 깨진 기록이어도 이력 화면은 열리게
+        return None
+
+
+def response_kind(kind, run):
+    """실행의 AI 응답 분류 → (분류, 원래 항목 수). 성공·실패는 state 로 따로 본다 (저장 단계 실패도 있음)
+    pending 아직 안 끝남 / none 응답 못 받음(API 실패·첨부 없음·오늘 한도 등, reason 참고) / empty 빈 목록 /
+    all_rejected 항목은 왔지만 전부 검증 탈락 / ok 1개 이상 통과 (탈락 수는 original_count - item_count) /
+    unknown 응답 모양을 못 알아봄"""
+    if run["state"] in ("QUEUED", "RUNNING"):
+        return "pending", None
+    original = _loads(run["original_result"])
+    if original is None:
+        return "none", None
+    rows = original.get(ORIGINAL_KEYS[kind]) if isinstance(original, dict) else None
+    if not isinstance(rows, list):
+        return "unknown", None
+    if not rows:
+        return "empty", 0
+    if not _loads(run["items"]):
+        return "all_rejected", len(rows)
+    return "ok", len(rows)
+
+
+def _run_summary(kind, r, current):
+    """이력 목록의 실행 1줄 (원래 응답 본문은 빼고 분류·개수만)"""
+    items = _loads(r["items"]) or []
+    response, count = response_kind(kind, r)
+    return {"run_id": r["id"], "state": r["state"], "ai_status": r["ai_status"], "reason": r["reason"],
+            "model": r["model"], "response_id": r["response_id"], "queued_at": r["queued_at"],
+            "finished_at": r["finished_at"], "item_count": len(items), "response": response, "original_count": count,
+            "source_changed": None if r["source_sha"] is None else r["source_sha"] != current,
+            "restorable": r["state"] == "DONE" and bool(items) and r["source_sha"] == current}
+
+
+def run_detail(db, user, kind, notice_no, run_id):
+    """GET /api/admin/reviews/<kind>/<공고번호>/runs/<run_id> — 실행 1건: 검증 전 원래 응답·검증 실패 이유 (#177).
+    실패한 실행도 볼 수 있다 (불러오기는 여전히 성공한 실행만). 다른 공고·종류의 실행이면 None → 404"""
+    _require_admin(user)
+    kind = _kind(kind)
+    try:
+        run_id = int(run_id)
+    except (TypeError, ValueError):
+        return None
+    r = db.execute("SELECT * FROM llm_draft_run WHERE id=? AND notice_no=? AND kind=?", (run_id, notice_no, kind)).fetchone()
+    if r is None:
+        return None
+    return {"kind": kind, "notice_no": notice_no, **_run_summary(kind, r, source_fingerprint(db, notice_no)),
+            "original_result": _loads(r["original_result"]), "items": _loads(r["items"]) or [],
+            "issues": _loads(r["issues"]) or [], "validation_errors": _loads(r["validation_errors"]) or [],
+            "prompt_version": r["prompt_version"], "document_version": r["document_version"],
+            "attachment_ids": _loads(r["attachment_ids"]) or [], "started_at": r["started_at"]}
 
 
 def restore(db, user, kind, notice_no, body):

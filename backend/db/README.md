@@ -2,7 +2,7 @@
 
 > 기준 문서: [기능명세서 §5](../../docs/planning/기능명세서.md), [업체정보 데이터 정의서 v0.2](../../docs/planning/업체정보_데이터_정의서.md) · 최종 갱신 2026-12-11
 
-SQLite 파일 하나(`bidmate.sqlite3`)에 **테이블 40개와 뷰 1개**가 있습니다 (`schema/*.sql` 기준, 2026-12-11). 운영 DB에는 `ai/rag_index.py`가 만드는 챗봇 검색용 표 7개(FTS 내부 표 포함)와 예전 표 `qna_llm_daily` 1개가 더 있어, 40 + 7 + 1 = 48개입니다 (§2 아래 참고). SQL 파일은 업무 영역별로 나뉘어 있으며, **초기화 진입점은 `init_db.py` 하나**입니다. 스키마가 언제 어떻게 바뀌었는지는 [SCHEMA_HISTORY.md](SCHEMA_HISTORY.md)에 시간순으로 정리되어 있습니다.
+SQLite 파일 하나(`bidmate.sqlite3`)에 **테이블 41개와 뷰 1개**가 있습니다 (`schema/*.sql` 기준, 2026-12-12). 운영 DB에는 `ai/rag_index.py`가 만드는 챗봇 검색용 표 7개(FTS 내부 표 포함)와 예전 표 `qna_llm_daily` 1개가 더 있어, 41 + 7 + 1 = 49개입니다 (§2 아래 참고). SQL 파일은 업무 영역별로 나뉘어 있으며, **초기화 진입점은 `init_db.py` 하나**입니다. 스키마가 언제 어떻게 바뀌었는지는 [SCHEMA_HISTORY.md](SCHEMA_HISTORY.md)에 시간순으로 정리되어 있습니다.
 
 ## 1. 초기화 순서와 실행 명령
 
@@ -30,7 +30,7 @@ python -m backend.collector.collect --limit 5         # ④ 공고 수집
 | 파일 | 영역 | 테이블 | 참조하는 파일 |
 |---|---|---|---|
 | `schema/01_reference.sql` | A. 기준정보 (5) | `license_master`, `restricted_qualification_master`, `restricted_qualification_equivalence`, `srm_region_group_master`, `srm_region_district_master` | — |
-| `schema/02_company.sql` | B. 업체·사용자 (8) | `company`, `company_license`, `company_restricted_qualification`, `app_user`, `company_user`, `email_code`, `notification`, `notification_job` | 01 |
+| `schema/02_company.sql` | B. 업체·사용자 (9) | `company`, `company_license`, `company_restricted_qualification`, `app_user`, `signup_daily`, `company_user`, `email_code`, `notification`, `notification_job` | 01 |
 | `schema/03_bid_collection.sql` | C. 공고·첨부·수집 이력 (7) | `bid_notice`, `bid_restriction_snapshot`, `bid_restriction_category`, `bid_restriction_item`, `bid_attachment`, `bid_document_content`, `collect_run` | — |
 | `schema/04_document_analysis.sql` | D. 문서 분석 상태 (1) | `notice_analysis_cache` | 03 |
 | `schema/05_evaluation.sql` | E. 자격 판정·배점·점수 (4) | `company_bid_eligibility`, `evaluation_rule`, `company_uploaded_criteria`, `company_evaluation_draft` | 02, 03 |
@@ -56,9 +56,10 @@ python -m backend.collector.collect --limit 5         # ④ 공고 수집
 | 테이블 | 쓰는 모듈 | 데이터 출처 | 읽는 모듈 |
 |---|---|---|---|
 | `license_master`, `restricted_qualification_master`, `restricted_qualification_equivalence`, `srm_region_group_master`, `srm_region_district_master` | `db/seed_reference` | 참고 엑셀 3종, 업체정보 정의서 §5.3·§6.2 | `companies_api` (선택 목록·검증). `restricted_qualification_equivalence`는 읽는 코드 없음 |
-| `company`, `company_license`, `company_restricted_qualification` | `companies_api`, `admin_members`(혼자인 업체 삭제) | 사용자 입력 (사업자번호 중복만 막음) | `companies_api`, `notifications` |
-| `app_user`, `company_user` | `auth`, `companies_api`(합류·소유자), `email_code`(비밀번호 재설정), `notifications`(메일 설정), `admin_members`(관리자 회원관리: 이메일·잠김 풀기·삭제) | 회원가입·업체 합류 | 모든 로그인 API |
-| `email_code` | `email_code` | 회원가입·비밀번호 찾기 인증번호 | `email_code` |
+| `company`, `company_license`, `company_restricted_qualification` | `companies_api`, `retention`(탈퇴할 때 혼자인 업체 삭제) | 사용자 입력 (사업자번호 중복만 막음) | `companies_api`, `notifications` |
+| `app_user`, `company_user` | `auth`, `companies_api`(합류·소유자), `email_code`(비밀번호 재설정), `notifications`(메일 설정), `admin_members`(관리자 회원관리: 이메일·잠김 풀기), `retention`(탈퇴 표시·720시간 뒤 삭제) | 회원가입·업체 합류 | 모든 로그인 API |
+| `signup_daily` | `auth`(가입할 때 +1), `db/init_db`(처음 한 번 기존 회원으로 채움) | 회원가입 | `admin_members`(가입 추이. 회원이 지워져도 안 줄어듦) |
+| `email_code` | `email_code`, `retention`(만료된 번호 삭제) | 회원가입·비밀번호 찾기 인증번호 | `email_code` |
 | `notification`, `notification_job` | `notifications` | 관심공고 일정·새 공고 → 화면 알림·메일 | `notifications` |
 
 **C. 공고·첨부·수집**
@@ -88,7 +89,7 @@ python -m backend.collector.collect --limit 5         # ④ 공고 수집
 | `required_document_item` | `collector/analyze_documents`(규칙), `admin_review`(관리자 반영), `ai/*`(LLM, 직접 실행할 때만) | 적격심사기준 원문 | `notices_api`, `document_sets`, `briefing`, `ai/qna` |
 | `favorite_notice` | `favorites` | 사용자 별표 | `schedule` |
 | `notice_schedule_event` | `schedule` | 공고 일정 | `schedule`, `collector/collect` |
-| `beta_feedback` | `feedback` | 사용자 의견 | `feedback`(관리자 목록·CSV), `ai/feedback_report` |
+| `beta_feedback` | `feedback`, `retention`(탈퇴 표시, 1년 지난 의견의 회원정보 삭제) | 사용자 의견 | `feedback`(관리자 목록·CSV), `ai/feedback_report` |
 | `llm_usage_event`, `llm_failure_case` | `llm_usage_store` | LLM 호출 기록·실패 응답 | `llm_usage_store`(관리자 조회). `llm_usage_report`는 표가 아니라 서버 로그를 읽음 |
 | `admin_review` | `admin_review` | 관리자 초안 (사용자에게 안 보임) | `notices_api`(반영 여부), `briefing`, `llm_drafts` |
 | `llm_draft_run` | `llm_drafts` | AI 초안 실행 1건 (최초 응답 원본·읽은 첨부 해시) | `admin_review`(비교·불러오기) |

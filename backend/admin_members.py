@@ -7,14 +7,15 @@
     PUT    /api/admin/members/<id>         {"email"} 이메일(로그인 아이디) 바꾸기
     PUT    /api/admin/members/companies/<id>  {"company_name"} 업체 이름 바꾸기 (그 업체 회원 모두에게 같이 바뀜)
     POST   /api/admin/members/<id>/unlock  로그인 7번 실패로 잠긴 계정 풀기
-    DELETE /api/admin/members/<id>         회원 삭제
+    DELETE /api/admin/members/<id>         회원 탈퇴 처리 (본인 탈퇴와 같음: 720시간 뒤 삭제, backend/retention.py)
     POST   /api/admin/members/<id>/owner   {"company_id"} 이 회원을 그 업체 소유자로 (원래 소유자는 구성원이 된다)
 
 - 로그인: 이 화면 전용 쿠키(COOKIE, 경로 COOKIE_PATH 아래에만 감)가 있으면 그 계정, 없으면 본사이트 쿠키.
   본사이트에 일반 계정으로 로그인한 채로 이 화면에서 관리자로 로그인해도 본사이트 로그인은 안 바뀐다.
 - 관리자 계정(.env ADMIN_EMAIL)은 삭제·이메일 수정 불가. 다른 회원을 관리자 이메일로 바꾸는 것도 막는다.
-- 업체 소유자는 그 업체에 승인된 구성원이 남아 있으면 삭제 불가. 혼자인 업체는 업체도 같이 지운다.
-- 회원에 딸린 업체 소속·알림·관심공고 등은 DB 외래키(ON DELETE CASCADE / SET NULL)로 정리된다.
+- 삭제 = 탈퇴 처리 (#173): 업체 소속은 바로 빠지고 혼자인 업체는 바로 지운다. 회원 정보는 720시간 뒤 정리 작업이 지운다.
+  승인된 구성원이나 합류 요청이 있는 업체의 소유자는 삭제 불가. 탈퇴한 회원은 목록에 '탈퇴'로 보이고 이메일 수정 불가.
+- 가입 추이는 signup_daily (가입할 때 센 날짜별 수) 기준이라 회원이 지워져도 줄지 않는다. 회원 수에 탈퇴한 회원은 안 센다.
 - 바꾸기 전 회원 정보는 서버 로그(journal)에 한 줄 JSON 으로 남긴다 (event=admin_member_*).
 - 방문자: nginx 가 브라우저마다 심는 익명 쿠키 번호(bm_vid, deploy/nginx-bidmate.conf) 기준. 접속 로그에서
   화면 JS(/assets/index-*.js)를 받은 줄만 센다 (봇 제외, 한국 날짜, 팀원 포함).
@@ -32,7 +33,7 @@ import re
 from collections import defaultdict
 from datetime import datetime, timedelta
 
-from backend import auth, companies_api
+from backend import auth, companies_api, retention
 
 DAYS = 7           # 기본 조회 기간 (최근 7일)
 MAX_DAYS = 730     # 한 번에 볼 수 있는 기간 (2년)
@@ -63,22 +64,9 @@ def _log(event, **fields):
 
 def _companies(db, user_id):
     return [dict(r) for r in db.execute("""
-        SELECT c.company_id, c.company_name, cu.role, cu.membership_status,
-               (SELECT count(*) FROM company_user o WHERE o.company_id = c.company_id AND o.user_id <> cu.user_id
-                  AND o.membership_status = 'ACTIVE') AS other_members
+        SELECT c.company_id, c.company_name, cu.role, cu.membership_status
         FROM company_user cu JOIN company c ON c.company_id = cu.company_id
         WHERE cu.user_id = ? ORDER BY c.company_name""", (user_id,))]
-
-
-def _delete_check(email, companies):
-    """→ (막는 이유 또는 None, 같이 지워질 업체 이름들)"""
-    if email.lower() in auth.admin_emails():
-        return "관리자 계정은 삭제할 수 없습니다.", []
-    owned = [c for c in companies if c["role"] == "OWNER"]
-    busy = [c["company_name"] for c in owned if c["other_members"]]
-    if busy:
-        return f"구성원이 남아 있는 업체의 소유자입니다: {', '.join(busy)}", []
-    return None, [c["company_name"] for c in owned]
 
 
 _parsed = {}  # 로그 파일 → ((수정 시각, 크기), [(쿠키 번호, 시각)]). 지난 로그(.gz)는 안 바뀌어 한 번만 읽는다
@@ -150,15 +138,13 @@ def list_members(db, user, start="", end="", today=None):
     today = today or datetime.now().strftime("%Y-%m-%d")
     admins = auth.admin_emails()
     members = []
-    for r in db.execute("SELECT user_id, email, display_name, created_at, failed_logins, locked_at "
+    for r in db.execute("SELECT user_id, email, display_name, created_at, failed_logins, locked_at, withdrawn_at "
                         "FROM app_user ORDER BY created_at DESC"):
-        companies = _companies(db, r["user_id"])
-        blocked, also = _delete_check(r["email"], companies)
-        members.append({**dict(r), "is_admin": r["email"].lower() in admins, "companies": companies,
+        blocked, also = ("이미 탈퇴 처리된 계정입니다.", []) if r["withdrawn_at"] else \
+            retention.check(db, r["user_id"], r["email"], "삭제")
+        members.append({**dict(r), "is_admin": r["email"].lower() in admins, "companies": _companies(db, r["user_id"]),
                         "delete_blocked": blocked, "delete_companies": also})
-    signups = defaultdict(int)
-    for m in members:
-        signups[(m["created_at"] or "")[:10]] += 1
+    signups = dict(db.execute("SELECT day, signups FROM signup_daily").fetchall())
     company_days = defaultdict(int)
     for (created,) in db.execute("SELECT created_at FROM company"):
         company_days[(created or "")[:10]] += 1
@@ -200,13 +186,13 @@ def list_members(db, user, start="", end="", today=None):
         c["people"] = people[c["company_id"]]
     return {"me": user["email"], "today": today, "from": days[0], "to": days[-1], "members": members, "company_list": company_list, "trend": trend,
             "visitors_available": stats is not None, "visitors_since": since,
-            "summary": {"members": len(members), "companies": len(company_list),
+            "summary": {"members": sum(not m["withdrawn_at"] for m in members), "companies": len(company_list),
                         "visitors": stats["total"] if since else None}}  # 총 방문자: 서버 로그가 남은 기간 전체
 
 
 def _target(db, user_id):
-    row = db.execute("SELECT user_id, email, display_name, created_at, failed_logins, locked_at FROM app_user "
-                     "WHERE user_id=?", (user_id,)).fetchone()
+    row = db.execute("SELECT user_id, email, display_name, created_at, failed_logins, locked_at, withdrawn_at "
+                     "FROM app_user WHERE user_id=?", (user_id,)).fetchone()
     return dict(row) if row else None
 
 
@@ -222,6 +208,8 @@ def update_email(db, user, user_id, body):
     admins = auth.admin_emails()
     if target["email"].lower() in admins:
         raise MemberError("관리자 계정의 이메일은 바꿀 수 없습니다 (.env ADMIN_EMAIL 로 관리).")
+    if target["withdrawn_at"]:
+        raise MemberError("탈퇴한 회원의 이메일은 바꿀 수 없습니다.")
     if email in admins:
         raise MemberError("관리자 이메일로는 바꿀 수 없습니다.")
     if email == target["email"]:
@@ -276,23 +264,17 @@ def make_owner(db, user, user_id, body):
 
 
 def delete(db, user, user_id):
-    """DELETE /api/admin/members/<id> → {"deleted", "deleted_companies"}"""
+    """DELETE /api/admin/members/<id> → {"deleted", "deleted_companies", "withdrawn_at"} — 본인 탈퇴와 같은 처리"""
     _require_admin(user)
-    with db:  # 확인부터 업체·회원 삭제까지 한 트랜잭션: 중간에 실패하면 전부 되돌린다
-        db.execute("BEGIN IMMEDIATE")  # 확인과 삭제 사이에 다른 요청이 구성원을 바꾸지 못하게
-        target = _target(db, user_id)
-        if not target:
-            return None
-        companies = _companies(db, user_id)
-        blocked, _ = _delete_check(target["email"], companies)
-        if blocked:
-            raise MemberError(blocked)
-        owned = [c for c in companies if c["role"] == "OWNER"]
-        for c in owned:  # 혼자인 업체: 업체 데이터까지 지운다 (구성원 남은 업체는 위에서 막음, 하위 데이터는 FK CASCADE)
-            db.execute("DELETE FROM company WHERE company_id=?", (c["company_id"],))
-        db.execute("DELETE FROM app_user WHERE user_id=?", (user_id,))
-    _log("admin_member_delete", by=user["email"], before=target, companies=companies)
-    return {"deleted": target["email"], "deleted_companies": [c["company_name"] for c in owned]}
+    target = _target(db, user_id)
+    if not target:
+        return None
+    try:
+        out = retention.withdraw(db, user_id, "삭제")
+    except retention.WithdrawError as exc:
+        raise MemberError(str(exc)) from None
+    _log("admin_member_delete", by=user["email"], before=target, deleted_companies=out["deleted_companies"])
+    return {"deleted": out["email"], "deleted_companies": out["deleted_companies"], "withdrawn_at": out["withdrawn_at"]}
 
 
 def render_page(user):
@@ -545,7 +527,8 @@ function emailInput(m) {
   if (!editing.members) return esc(m.email);
   return `<input class="cell-input${pending.members[key] ? " changed" : ""}" type="email" aria-label="이메일" value="${esc(v)}" ` +
     `data-key="${key}" data-orig="${esc(m.email)}" onchange="pick('members',this)" ` +
-    (m.is_admin ? "disabled title='관리자 이메일은 서버 설정(.env)으로 관리해요'" : "title='이메일(로그인 아이디)'") + ">";
+    (m.is_admin ? "disabled title='관리자 이메일은 서버 설정(.env)으로 관리해요'"
+      : m.withdrawn_at ? "disabled title='탈퇴한 회원이에요'" : "title='이메일(로그인 아이디)'") + ">";
 }
 function companyInput(c, tab = "members") {  // 업체 이름: 같은 업체는 모든 회원에게 같이 바뀐다
   const key = "cname|" + c.company_id, v = pending[tab][key] ?? c.company_name;
@@ -650,6 +633,7 @@ function renderMembers() {
   $("rows").innerHTML = shown.map(m => {
     const comp = m.companies.map(c => `<div class="co">${companyInput(c)}</div>`).join("") || '<span class="dim">–</span>';
     const extra = (m.is_admin ? '<span class="t-admin">관리자</span>' : "") +
+      (m.withdrawn_at ? `<span class="t-lock" title="720시간 뒤 삭제돼요">탈퇴 ${esc(dt(m.withdrawn_at).slice(0, 10))}</span>` : "") +
       (m.locked_at ? `<span class="t-lock" title="${esc(dt(m.locked_at))}">잠김</span>` : "") +
       (m.locked_at && editing.members ? `<button class="link" onclick="unlockUser('${m.user_id}')">잠김 풀기</button>` : "");
     const roles = m.companies.map(c => c.membership_status === "ACTIVE" ? roleSelect(m, c)  // 업체 칸 줄과 같은 순서

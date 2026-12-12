@@ -99,6 +99,8 @@ COLUMN_MIGRATIONS = [
     ("app_user", "email_prefs", "TEXT"),  # 2026-12-07 메일 받을 알림 종류 (JSON 목록)
     ("admin_review", "llm_run_id", "INTEGER REFERENCES llm_draft_run(id) ON DELETE SET NULL"),  # 2026-12-10 #140
     ("llm_draft_run", "source_sha", "TEXT"),  # 2026-12-11 #140 2차: 정정공고 확인
+    ("app_user", "withdrawn_at", "TEXT"),  # 2026-12-12 #173 회원 탈퇴
+    ("beta_feedback", "author_withdrawn", "INTEGER NOT NULL DEFAULT 0"),  # 2026-12-12 #173
 ]
 
 # 시군구 이름을 시/군/구 칸으로 나눈다. region_name 은 'X시', 'X군', 'X구', 'X시 Y구' 네 꼴뿐 (253건 확인)
@@ -153,6 +155,11 @@ def migrate(db):
     # 전체 AI 초안(#140)은 이 표가 처음 생긴 때(배포 시각) 이후 수집한 공고부터 자동으로 돈다
     db.execute("INSERT OR IGNORE INTO llm_draft_policy (id, full_draft_since) VALUES (1, ?)",
                (datetime.now().astimezone().isoformat(timespec="seconds"),))
+    # 가입 추이(#173): 표가 처음 생겼을 때 지금 회원으로 채운다 (이후는 가입할 때마다 auth 가 센다)
+    user_columns = {r[1] for r in db.execute("PRAGMA table_info(app_user)")}
+    if "created_at" in user_columns and not db.execute("SELECT 1 FROM signup_daily LIMIT 1").fetchone():
+        db.execute("INSERT INTO signup_daily (day, signups) SELECT substr(created_at, 1, 10), count(*) FROM app_user "
+                   "GROUP BY substr(created_at, 1, 10)")
     db.commit()
     return added
 

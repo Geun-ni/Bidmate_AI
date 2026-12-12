@@ -63,7 +63,14 @@ CREATE TABLE IF NOT EXISTS app_user (
     locked_at          TEXT,                             -- 7번 실패로 잠긴 시각. 비밀번호 찾기로만 풀림
     email_prefs        TEXT,                             -- 메일로도 받을 알림 종류 JSON 목록 (예: ["JOIN_REQUEST"]). NULL·[] 이면 메일 안 감, 화면 알림은 항상
     created_at         TEXT NOT NULL,
-    updated_at         TEXT NOT NULL
+    updated_at         TEXT NOT NULL,
+    withdrawn_at       TEXT                              -- 탈퇴 시각 (#173). 로그인·알림 막고 720시간 뒤 정리 작업이 지운다 (backend/retention.py)
+);
+
+-- 날짜별 가입 수 (관리자 가입 추이). 회원이 탈퇴·삭제돼도 숫자가 줄지 않게 따로 센다 (#173)
+CREATE TABLE IF NOT EXISTS signup_daily (
+    day      TEXT PRIMARY KEY,                     -- YYYY-MM-DD
+    signups  INTEGER NOT NULL DEFAULT 0
 );
 
 -- 업체 소속 (한 업체에 여러 사용자). 업체 데이터 API는 membership_status='ACTIVE' 인 소속만 조회·수정 허용

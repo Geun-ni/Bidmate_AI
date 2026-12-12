@@ -11,8 +11,8 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from ai.summary import summarize_notice
 from ai import qna
-from backend import (admin_members, admin_review, admin_upload, auth, briefing, companies_api, email_code, favorites, feedback, llm_usage_store, notices_api, notifications, schedule,
-                     scoring, uploaded_criteria)
+from backend import (admin_members, admin_review, admin_upload, auth, briefing, companies_api, email_code, favorites, feedback, llm_usage_store, notices_api, notifications, retention,
+                     schedule, scoring, uploaded_criteria)
 from backend.matching import match_notice
 
 
@@ -206,7 +206,7 @@ window.close();</script>""")
                 return (lambda db, b: admin_members.unlock(db, user, uid)), True
             case ("POST", ["api", "admin", "members", uid, "owner"]):   # 업체 소유자로 지정 {"company_id"} (원래 소유자는 구성원)
                 return (lambda db, b: admin_members.make_owner(db, user, uid, b)), True
-            case ("DELETE", ["api", "admin", "members", uid]):        # 회원 삭제 (관리자·구성원 남은 업체 소유자는 불가)
+            case ("DELETE", ["api", "admin", "members", uid]):        # 회원 탈퇴 처리 (720시간 뒤 삭제. 관리자·구성원·합류 요청 있는 업체 소유자는 불가)
                 return (lambda db, b: admin_members.delete(db, user, uid)), True
             case ("GET", ["api", "admin", "reviews"]):               # 검토 대상 공고 (관리자만, ?kind=documents|rules)
                 return (lambda db, b: admin_review.list_reviews(db, user, q("kind"))), True
@@ -214,6 +214,8 @@ window.close();</script>""")
                 return (lambda db, b: admin_review.get_review(db, user, kind, no)), True
             case ("GET", ["api", "admin", "reviews", kind, no, "history"]):  # AI 실행·반영 기록, 최초 초안 ↔ 최종 비교 (#140)
                 return (lambda db, b: admin_review.history(db, user, kind, no)), True
+            case ("GET", ["api", "admin", "reviews", kind, no, "runs", rid]):  # AI 실행 1건: 원래 응답·검증 실패 이유 (#177)
+                return (lambda db, b: admin_review.run_detail(db, user, kind, no, rid)), True
             case ("PUT", ["api", "admin", "reviews", kind, no]):     # 임시 저장 {"items": [...]} (사용자에게 안 보임)
                 return (lambda db, b: admin_review.save_draft(db, user, kind, no, b)), True
             case ("POST", ["api", "admin", "reviews", kind, no, "publish"]):  # 서버 반영 (검토 완료)
@@ -317,6 +319,19 @@ window.close();</script>""")
             return
         self.send_json(200, {"user": user}, cookie=token, keep=auth.remember(body))
 
+    def handle_withdraw(self, db, body):
+        """DELETE /api/auth/me {password} → 200 {message} + 로그인 쿠키 삭제 / 400 {error} (비밀번호·막힘) / 401 (로그인 안 됨)"""
+        user = self.session_user(db)
+        if user is None:
+            self.send_json(401, {"error": "로그인이 필요합니다."})
+            return
+        try:
+            result = auth.withdraw(db, user, body)
+        except retention.WithdrawError as exc:
+            self.send_json(400, {"error": str(exc)})
+            return
+        self.send_json(200, result, cookie="")
+
     def handle_api(self, method, url):
         parts = [unquote(p) for p in url.path.strip("/").split("/")]
         raw = method == "PUT" and len(parts) == 5 and (parts[3] == "uploaded-criteria" or  # 파일 그대로 받음
@@ -339,12 +354,13 @@ window.close();</script>""")
                     return
                 body = self.rfile.read(length)
             else:
-                body = self.read_json() if method in ("POST", "PUT") else {}
+                body = self.read_json() if method in ("POST", "PUT") or parts == ["api", "auth", "me"] else {}
         except ValueError:
             self.send_json(400, {"error": "JSON 형식이 아닙니다."})
             return
         is_auth = method == "POST" and len(parts) == 3 and parts[:2] == ["api", "auth"] and \
             parts[2] in ("signup", "login", "logout")
+        withdraw = method == "DELETE" and parts == ["api", "auth", "me"]  # 회원 탈퇴 {password} (#173)
         admin_login = method == "POST" and len(parts) == 4 and parts[:3] == ["api", "admin", "members"] and \
             parts[3] in ("login", "logout")
         try:
@@ -358,6 +374,9 @@ window.close();</script>""")
                 return
             if admin_login:
                 self.handle_admin_login(parts[3], db, body)
+                return
+            if withdraw:
+                self.handle_withdraw(db, body)
                 return
             user = self.session_user(db, admin_page=parts[:3] == ["api", "admin", "members"])
             found = self.route(method, parts, parse_qs(url.query), user)
@@ -392,7 +411,7 @@ window.close();</script>""")
         except companies_api.DuplicateCompany as exc:  # 이미 등록된 사업자번호 → 그 업체로 합류 안내
             self.send_json(409, {"error": str(exc), "company": exc.company})
         except (companies_api.InputError, uploaded_criteria.UploadError, admin_review.ReviewError,
-                admin_members.MemberError) as exc:
+                admin_members.MemberError, retention.WithdrawError) as exc:
             self.send_json(400, {"error": str(exc)})
         except (TypeError, ValueError, IndexError, KeyError) as exc:  # 입력값 형식 오류
             self.send_json(400, {"error": f"입력값을 확인하세요: {exc}"})
@@ -435,7 +454,7 @@ window.close();</script>""")
         self.wfile.write(data)
 
     def handle_notices(self, url):
-        """GET /api/notices[?include_closed=1] · GET /api/notices/<공고번호>[/evaluation] — 수집기 DB 조회."""
+        """GET /api/notices[?include_closed=1][&detail=1] · GET /api/notices/<공고번호>[/evaluation] — 수집기 DB 조회."""
         try:
             db = notices_api.connect()
         except notices_api.DatabaseMissing as exc:
@@ -450,7 +469,8 @@ window.close();</script>""")
                 query = parse_qs(url.query)
                 include_closed = query.get("include_closed", ["0"])[0] in ("1", "true")
                 keyword = query.get("q", [""])[0]
-                self.send_json(200, notices_api.list_notices(db, include_closed, q=keyword))
+                detail = query.get("detail", ["0"])[0] in ("1", "true")  # 공고마다 상세를 붙여서 (화면 1번 요청)
+                self.send_json(200, notices_api.list_notices(db, include_closed, q=keyword, detail=detail))
                 return
             parts = url.path.strip("/").split("/")  # ['api', 'notices', 공고번호(, 'evaluation')]
             if len(parts) == 4 and parts[3] == "evaluation":
