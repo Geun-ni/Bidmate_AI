@@ -214,6 +214,17 @@ def attachment_version(db, notice_no):
     return ",".join(shas)
 
 
+def failed_kinds(db, notice_no, since=None):
+    """받기에 실패한 첨부가 있는 문서 종류 (since: 이 시각 이후 기록만)"""
+    return {r[0] for r in db.execute("SELECT doc_kind FROM bid_attachment WHERE notice_no=? AND download_status='FAILED' "
+                                     "AND fetched_at >= ?", (notice_no, since or ""))}
+
+
+def admin_uploaded_kinds(db, notice_no):
+    return {r[0] for r in db.execute("SELECT doc_kind FROM bid_attachment WHERE notice_no=? AND source='ADMIN_UPLOAD' "
+                                     "AND download_status='SUCCESS'", (notice_no,))}
+
+
 def save_attachment(db, notice_no, kind, filename, source, data=None, error=None):
     """첨부 1건 기록. 받은 내용이 문서가 아니면(HTML 오류 페이지 등) 파일을 남기지 않고 FAILED 로 기록한다.
     → 문서를 확보했으면 True (False 면 호출자가 SRM 보완을 시도)."""
@@ -415,6 +426,7 @@ def process_notice(db, srm, row):
     notice_no = row["no"]
     started = now()
     old_version = attachment_version(db, notice_no)
+    failed_before = failed_kinds(db, notice_no)
     found = collect_api_documents(db, srm, row)
     db.commit()
     finished = False
@@ -425,15 +437,20 @@ def process_notice(db, srm, row):
         # SRM 보완 도중 차단·오류로 끝나면 '없음(0)'이 아니라 '미확인(NULL)'으로 남겨 다음 실행에서 다시 찾게 한다
         # (예전엔 0으로 저장돼 완료로 간주 → E012608004 공고문·기준서를 다시 찾지 않았음)
         # 오늘 공고된 건도 못 받으면 미확인: SRM 이 당일 첨부를 아직 못 줄 수 있어 다음 실행에서 다시 받는다 (2026-12-03 감리 3건)
+        # 목록에 있는데 받기만 처음 실패한 종류도 미확인: 다음 수집에서 한 번 더 받고, 또 실패하면 없음 (#181)
         today = re.sub(r"\D", "", row.get("noticeDate") or "")[:8] == datetime.now().strftime("%Y%m%d")
-        flag = lambda kind: 1 if kind in found else (0 if finished and not today else None)
+        found |= admin_uploaded_kinds(db, notice_no)  # 관리자가 올린 파일은 SRM 에서 못 받아도 있음
+        retry = failed_kinds(db, notice_no, since=started) - failed_before
+        flag = lambda kind: 1 if kind in found else (0 if finished and not today and kind not in retry else None)
         db.execute("UPDATE bid_notice SET notice_doc_found=?, criteria_doc_found=? WHERE notice_no=?",
                    (flag("NOTICE"), flag("CRITERIA"), notice_no))
         db.commit()
     snap = db.execute("SELECT fetch_status FROM bid_restriction_snapshot WHERE notice_no=?", (notice_no,)).fetchone()
     if snap and snap[0] == "SUCCESS":
         # 이번 수집에서 다시 받지 않은 첨부 = 정정으로 빠진 파일 → 삭제 (원문은 CASCADE, AI 추출은 SET NULL)
-        db.execute("DELETE FROM bid_attachment WHERE notice_no=? AND fetched_at < ?", (notice_no, started))
+        # 관리자가 올린 파일(ADMIN_UPLOAD)은 SRM 에 없으니 남긴다
+        db.execute("DELETE FROM bid_attachment WHERE notice_no=? AND fetched_at < ? AND source <> 'ADMIN_UPLOAD'",
+                   (notice_no, started))
         # 첨부 내용이 바뀌었으면 AI 분석 캐시 무효화 → AI 파트가 재분석 대상으로 인식
         if old_version and attachment_version(db, notice_no) != old_version:
             db.execute("UPDATE notice_analysis_cache SET analysis_status='INVALIDATED', invalidated_at=? "

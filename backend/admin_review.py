@@ -88,6 +88,10 @@ def list_reviews(db, user, kind, now=None):
     nos |= {r[0] for r in db.execute(f"SELECT DISTINCT r.notice_no FROM llm_draft_run r JOIN bid_notice n "
                                      f"USING(notice_no) WHERE r.kind=:kind AND {_OPEN} AND {_NOT_PQ}",
                                      {"kind": kind, "now": now})}
+    # 상세 수집을 마쳤는데 필요한 원문이 없는 공고 (받기 실패·첨부 없음): 관리자가 파일을 올릴 수 있게 보여 준다 (#181)
+    found = " OR ".join(f"n.{FOUND[doc]} = 0" for doc in NEEDS[kind])
+    nos |= {r[0] for r in db.execute(f"SELECT n.notice_no FROM bid_notice n WHERE n.last_collected_at IS NOT NULL "
+                                     f"AND ({found}) AND {_OPEN} AND {_NOT_PQ}", {"now": now})}
     out = []
     for no in sorted(nos):
         n = db.execute("SELECT title, attend_req_close_at FROM bid_notice WHERE notice_no=?", (no,)).fetchone()
@@ -96,7 +100,7 @@ def list_reviews(db, user, kind, now=None):
                     "status": _state(r), "draft_count": len(json.loads(r["draft"])) if r else 0,
                     "live_count": db.execute(LIVE_COUNT[kind], (no,)).fetchone()[0],
                     "updated_at": r["updated_at"] if r else None, "published_at": r["published_at"] if r else None,
-                    "llm": llm_state(db, kind, no)})
+                    "llm": llm_state(db, kind, no), "source": source_state(db, kind, no)})
     order = {"TODO": 0, "DRAFT": 1, "PUBLISHED": 2}
     out.sort(key=lambda x: (order[x["status"]], x["attend_req_close_at"] or ""), reverse=False)
     return {"kind": kind, "reviews": out}
@@ -119,10 +123,39 @@ def _live(db, kind, notice_no):
              "source_quote": r["source_quote"]} for r in rows]
 
 
+NEEDS = {"documents": ("NOTICE", "CRITERIA"), "rules": ("CRITERIA",)}  # AI 초안에 필요한 원문 종류
+FOUND = {"NOTICE": "notice_doc_found", "CRITERIA": "criteria_doc_found"}  # 수집기가 남긴 확보 여부 (NULL=미확인)
+
+
+def source_state(db, kind, notice_no):
+    """AI 초안에 필요한 원문 상태 (#181). AI 실패와 따로 본다.
+    종류별: READ(읽음) / UNREADABLE(받았는데 못 읽음·깨진 파일) / DOWNLOAD_FAILED(목록에 있는데 받기 실패)
+            / MISSING(첨부 없음) / PENDING(아직 미확인, 다음 수집에서 다시 받음)
+    can_upload: 받기 실패·첨부 없음이 있으면 관리자가 파일을 올릴 수 있다 (깨진 파일은 공고 담당자 문의)"""
+    n = db.execute("SELECT notice_doc_found, criteria_doc_found FROM bid_notice WHERE notice_no=?",
+                   (notice_no,)).fetchone()
+    out = {}
+    for doc in NEEDS[kind]:
+        rows = db.execute("""SELECT a.download_status, d.read_status, trim(coalesce(d.text, '')) <> '' AS has_text
+            FROM bid_attachment a LEFT JOIN bid_document_content d ON d.attachment_id = a.id
+            WHERE a.notice_no=? AND a.doc_kind=?""", (notice_no, doc)).fetchall()
+        if any(r["read_status"] == "SUCCESS" and r["has_text"] for r in rows):
+            out[doc] = "READ"
+        elif any(r["download_status"] == "SUCCESS" for r in rows):
+            out[doc] = "UNREADABLE"
+        elif n is None or n[FOUND[doc]] is None:
+            out[doc] = "PENDING"
+        else:
+            out[doc] = "DOWNLOAD_FAILED" if rows else "MISSING"
+    return {**out, "can_upload": any(v in ("DOWNLOAD_FAILED", "MISSING") for v in out.values())}
+
+
 def llm_state(db, kind, notice_no, detail=False):
     """가장 최근 AI 초안 실행 상태 (#140). 관리자 검토 상태(TODO/DRAFT/PUBLISHED)와 따로 본다.
-    state: QUEUED(초안 대기) / RUNNING(생성 중) / DONE(생성 완료) / FAILED(사유 ai_status·reason). 실행 없으면 None"""
-    r = db.execute("SELECT * FROM llm_draft_run WHERE notice_no=? AND kind=? ORDER BY id DESC LIMIT 1",
+    state: QUEUED(초안 대기) / RUNNING(생성 중) / DONE(생성 완료) / FAILED(사유 ai_status·reason). 실행 없으면 None
+    예전에 '원문 없음(source_unavailable)'으로 남긴 실행은 AI 실패가 아니라 빼고 본다 (#181, 원문 상태는 source_state)"""
+    r = db.execute("""SELECT * FROM llm_draft_run WHERE notice_no=? AND kind=?
+                      AND coalesce(ai_status, '') <> 'source_unavailable' ORDER BY id DESC LIMIT 1""",
                    (notice_no, kind)).fetchone()
     if r is None:
         return None
@@ -148,9 +181,9 @@ def get_review(db, user, kind, notice_no):
             "draft": json.loads(r["draft"]) if r else live, "draft_source": r["draft_source"] if r else None,
             "live": live, "updated_at": r["updated_at"] if r else None,
             "published_at": r["published_at"] if r else None,
-            "llm": llm_state(db, kind, notice_no, detail=True),
+            "llm": llm_state(db, kind, notice_no, detail=True), "source": source_state(db, kind, notice_no),
             "attachments": [{**dict(a), "url": f"/api/attachments/{a['id']}"} for a in db.execute(
-                """SELECT id, filename, doc_kind FROM bid_attachment WHERE notice_no=? AND download_status='SUCCESS'
+                """SELECT id, filename, doc_kind, source FROM bid_attachment WHERE notice_no=? AND download_status='SUCCESS'
                    ORDER BY id""", (notice_no,))]}
 
 

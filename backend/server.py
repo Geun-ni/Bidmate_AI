@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from ai.summary import summarize_notice
 from ai import qna
-from backend import (admin_members, admin_review, auth, briefing, companies_api, email_code, favorites, feedback, llm_usage_store, notices_api, notifications, schedule,
+from backend import (admin_members, admin_review, admin_upload, auth, briefing, companies_api, email_code, favorites, feedback, llm_usage_store, notices_api, notifications, schedule,
                      scoring, uploaded_criteria)
 from backend.matching import match_notice
 
@@ -220,6 +220,8 @@ window.close();</script>""")
                 return (lambda db, b: admin_review.publish(db, user, kind, no)), True
             case ("POST", ["api", "admin", "reviews", kind, no, "restore"]):  # AI 초안 불러오기 {"run_id"} → 편집본만 (#140)
                 return (lambda db, b: admin_review.restore(db, user, kind, no, b)), True
+            case ("PUT", ["api", "admin", "notices", no, "attachments"]):  # 원문 파일 올리기 (본문=파일, ?kind=&filename=) → AI 초안 (#181)
+                return (lambda db, b: admin_upload.upload(db, user, no, q("kind"), q("filename"), b)), True
             case ("GET", ["api", "admin", "llm-failures"]):           # LLM 실패 사례 목록·유형별 건수 (관리자만, ?days=&task=&limit=)
                 return (lambda db, b: llm_usage_store.list_failures(
                     db, user, q("days") or 30, q("task") or None, q("limit") or 100)), True
@@ -317,7 +319,8 @@ window.close();</script>""")
 
     def handle_api(self, method, url):
         parts = [unquote(p) for p in url.path.strip("/").split("/")]
-        raw = method == "PUT" and len(parts) == 5 and parts[3] == "uploaded-criteria"  # 파일 그대로 받음
+        raw = method == "PUT" and len(parts) == 5 and (parts[3] == "uploaded-criteria" or  # 파일 그대로 받음
+                                                       parts[1:3] == ["admin", "notices"] and parts[4] == "attachments")
         try:
             if method == "POST" and parts == ["api", "qna"]:
                 length = int(self.headers.get("Content-Length") or 0)

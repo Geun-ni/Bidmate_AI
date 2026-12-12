@@ -120,13 +120,14 @@ class LlmDraftsTest(unittest.TestCase):
         self.assertIn(self.ok, out["documents"]["saved"])
         self.assertIn(self.ok, out["rules"]["saved"])
 
-    def test_confirmed_missing_is_recorded(self):  # 확보 여부가 확인됐는데(0·1) 원문이 없으면 지금처럼 '원문 없음'
+    def test_confirmed_missing_is_not_ai_failure(self):  # 확보 여부가 확인됐는데(0·1) 원문이 없어도 AI 실패로 안 남김 (#181)
         with self.db:
             self.db.execute("UPDATE bid_notice SET notice_doc_found=1, criteria_doc_found=0 WHERE notice_no=?",
                             (self.empty,))
         out = llm_drafts.run(self.db, self.drafts_ok(), now="2000-01-01", log=lambda s: None)
         self.assertIn(self.empty, out["documents"]["skipped"])
-        self.assertEqual(sorted(self.runs(self.empty)), [("documents", "FAILED"), ("rules", "FAILED")])
+        self.assertEqual(self.runs(self.empty), [])
+        self.assertNotIn(("documents", self.empty), self.calls)
 
     def test_none_and_failure_retry_next_day(self):
         def boom(no):

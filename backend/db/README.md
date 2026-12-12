@@ -23,7 +23,7 @@ python -m backend.collector.collect --limit 5         # ④ 공고 수집
   ```
 - **다시 실행해도 안전합니다.** 테이블은 `CREATE TABLE IF NOT EXISTS`로 만들기 때문에 기존 데이터가 그대로 유지되며, 뷰(07)만 지운 뒤 다시 만듭니다(뷰에는 데이터가 없습니다). 시드는 UPSERT 방식이라 여러 번 실행해도 결과가 같습니다.
 - **컬럼을 추가할 때는 `init_db.py`의 `COLUMN_MIGRATIONS`에도 등록해야 합니다.** `CREATE TABLE IF NOT EXISTS`는 이미 있는 테이블에 새 컬럼을 추가하지 않습니다. 따라서 SQL 파일에 컬럼을 추가했다면 같은 정의를 이 목록에도 넣어, 기존 DB에도 `ALTER TABLE ADD COLUMN`이 적용되도록 합니다.
-- **표 삭제와 재정의는 `init_db.py`의 `RETIRED_TABLES`·`REDEFINED_TABLES`에서 관리합니다.** 스키마를 적용하기 전에 해당 표를 지우지만, **데이터가 1건이라도 있으면 지우지 않고 멈춥니다.** 데이터를 두고 CHECK 조건만 바꿀 때는 표를 새로 만들어 행을 옮깁니다(`widen_feedback_targets()`, `beta_feedback.target`).
+- **표 삭제와 재정의는 `init_db.py`의 `RETIRED_TABLES`·`REDEFINED_TABLES`에서 관리합니다.** 스키마를 적용하기 전에 해당 표를 지우지만, **데이터가 1건이라도 있으면 지우지 않고 멈춥니다.** 데이터를 두고 CHECK 조건만 바꿀 때는 표를 새로 만들어 행을 옮깁니다(`widen_feedback_targets()` `beta_feedback.target`, `widen_attachment_sources()` `bid_attachment.source`).
 
 ## 2. 파일 구조 (적용 순서 = 외래키·뷰 의존 순서)
 
@@ -67,7 +67,7 @@ python -m backend.collector.collect --limit 5         # ④ 공고 수집
 |---|---|---|---|
 | `bid_notice` | `collector/collect`, `db/fill_place_name`, `db/fix_overhead_cost`, `db/init_db`(빈 칸 채우기) | Open API + SRM `findBidBasicInfo` | `notices_api`, `favorites`, `schedule`, `briefing`, `scoring`, `admin_review`, `llm_drafts`, `notifications`, `ai/*` |
 | `bid_restriction_snapshot`, `bid_restriction_category`, `bid_restriction_item` | `collector/collect`, `db/fix_license_main` | SRM `/router` 투찰제한 | `notices_api`, `document_sets`, `db/extract_evaluation_rules` |
-| `bid_attachment` | `collector/collect` | Open API `filenlink` / SRM 첨부 | `notices_api`, `admin_review`, `llm_drafts`, 문서 분석, `ai/*` |
+| `bid_attachment` | `collector/collect`, `admin_upload`(관리자 업로드) | Open API `filenlink` / SRM 첨부 / 관리자가 올린 파일 | `notices_api`, `admin_review`, `llm_drafts`, 문서 분석, `ai/*` |
 | `bid_document_content` | `collector/collect`, `db/reparse_documents`, `db/extract_evaluation_rules`(추출 여부) | 다운로드한 HWP/HWPX/PDF 전처리 본문 | 문서 분석, `admin_review`, `llm_drafts`, `ai/*` |
 | `collect_run` | `collector/collect` | 수집 실행 결과 | `notices_api`(마지막 갱신 시각), `notifications` |
 

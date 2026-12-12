@@ -6,8 +6,9 @@
   · 규칙 행이 있어도 전체 초안을 만드는 공고: 전체 초안 적용(llm_draft_policy) 이후 처음 본 공고만 자동.
     그 전 공고는 --all (호출량 확인 후) 또는 --notice 로 직접.
   · 제출서류는 소방시설공사·광학진단·VLF진단 목록 공고를 뺀다 (정해 둔 목록을 그대로 쓴다)
-- 본문이 안 읽힌 공고는 AI 를 안 부르고 '원문 부족'으로 남긴다 (불러도 실패만 함).
-  단 필요한 첨부가 아직 미확인(당일 공고·SRM 중단)이면 기록 없이 넘겨 다음 수집 뒤 같은 날에도 다시 본다.
+- 본문이 안 읽힌 공고는 AI 를 안 부르고 실행 기록 없이 넘긴다 (AI 실패가 아니라 원문이 없는 것, #181).
+  첨부가 아직 미확인(당일 공고·SRM 중단·받기 첫 실패)이면 다음 수집 뒤 같은 날에도 다시 본다.
+  관리자가 파일을 올리면(admin_upload) 그 공고만 바로 돈다.
 - 실패한 공고는 다음 날 다시 (같은 날 반복 호출 안 함).
 - 최초 AI 응답(original_result)과 검증 통과 목록을 이력에 그대로 남긴다. 관리자가 고쳐도 이력은 안 바뀐다.
 - 실제 표(required_document_item·evaluation_rule)에는 안 넣는다. 관리자가 반영해야 사용자에게 보인다.
@@ -142,9 +143,8 @@ def run(db, drafters=None, now=None, log=print, all_notices=False, notices=None)
                 if pending(db, kind, no):  # 첨부 미확인: 기록 없이 넘기고 원문을 받은 뒤(같은 날이어도) 대상이 된다
                     res["pending"].append(no)
                     continue
+                # 원문이 없으면 AI 실패가 아니다: 실행 기록 없이 넘긴다. 관리자 검토 목록은 원문 상태(source)로 보여 준다 (#181)
                 res["skipped"].append(no)
-                _new_run(db, kind, no, "FAILED", ai_status="source_unavailable", reason="읽은 원문 없음",
-                         finished_at=admin_review._now())
                 continue
             queued.append((no, _new_run(db, kind, no, "QUEUED")))  # 초안 대기
         for no, run_id in queued:
