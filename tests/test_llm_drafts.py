@@ -13,9 +13,9 @@ from pathlib import Path
 from backend import admin_review, llm_drafts, notices_api
 from backend.db.init_db import DEFAULT_DB_PATH, init_db
 
-READABLE = """SELECT a.notice_no FROM bid_attachment a JOIN bid_document_content c ON c.attachment_id = a.id
+READABLE = f"""SELECT a.notice_no FROM bid_attachment a JOIN bid_document_content c ON c.attachment_id = a.id
               WHERE c.read_status = 'SUCCESS' AND trim(coalesce(c.text, '')) <> '' AND a.doc_kind IN ('NOTICE', 'CRITERIA')
-                AND a.notice_no NOT IN (SELECT notice_no FROM bid_notice WHERE instr(title, 'PQ') > 0)  -- PQ 는 검토·초안 대상이 아니다
+                AND a.notice_no NOT IN (SELECT n.notice_no FROM bid_notice n WHERE {admin_review.PQ_SQL})  -- PQ 는 검토·초안 대상이 아니다
               GROUP BY a.notice_no HAVING count(DISTINCT a.doc_kind) = 2"""
 
 
@@ -212,10 +212,19 @@ class FullDraftTest(unittest.TestCase):
 
     def test_fixed_list_types_are_not_document_targets(self):
         from unittest import mock
-        with mock.patch.object(llm_drafts.document_sets, "classify", return_value={"name": "소방시설공사"}):
+        with mock.patch.object(llm_drafts.document_sets, "for_notice", return_value={"mode": "LIST"}):
             self.run_docs(lambda db, no: None, all_notices=True)
-        self.assertEqual(self.calls, [])
-        self.assertFalse(llm_drafts.keeps_list(self.db, "rules", self.new))  # 배점은 그대로 대상
+            self.assertEqual(self.calls, [])                                   # 등록 유형 목록이 나가면 AI 초안 안 만듦
+            self.assertFalse(llm_drafts.keeps_list(self.db, "rules", self.new))  # 배점은 그대로 대상
+
+    def test_type_without_list_is_document_target(self):
+        """등록 유형이어도 그 구간에 목록이 없으면(배전공사 50억 이상 등) 대상으로 남는다"""
+        from unittest import mock
+        for mode in ("EVALUATION", "GUIDE"):
+            self.calls.clear()
+            with mock.patch.object(llm_drafts.document_sets, "for_notice", return_value={"mode": mode}):
+                self.run_docs(lambda db, no: None, all_notices=True)
+            self.assertIn(self.new, self.calls, mode)
 
     def test_states_and_original_result(self):
         seen = {}

@@ -69,7 +69,7 @@ class AdminReviewTest(unittest.TestCase):
 
     def test_documents_skip_not_collected(self):
         """원문(첨부)을 아직 못 받은 공고는 서류 0개여도 검토 목록에 안 올린다"""
-        no = self.db.execute("""SELECT notice_no FROM bid_notice n WHERE instr(n.title, 'PQ') = 0 AND NOT EXISTS (SELECT 1 FROM bid_attachment a
+        no = self.db.execute(f"""SELECT notice_no FROM bid_notice n WHERE {admin_review._NOT_PQ} AND NOT EXISTS (SELECT 1 FROM bid_attachment a
             WHERE a.notice_no = n.notice_no) LIMIT 1""").fetchone()[0]
         with self.db:
             self.db.execute("""INSERT OR REPLACE INTO notice_analysis_cache (notice_no, analysis_status, analyzed_at)

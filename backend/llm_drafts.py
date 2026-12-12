@@ -5,7 +5,8 @@
   · 규칙으로 하나도 못 만든 공고 (예전부터 대상)
   · 규칙 행이 있어도 전체 초안을 만드는 공고: 전체 초안 적용(llm_draft_policy) 이후 처음 본 공고만 자동.
     그 전 공고는 --all (호출량 확인 후) 또는 --notice 로 직접.
-  · 제출서류는 소방시설공사·광학진단·VLF진단 목록 공고를 뺀다 (정해 둔 목록을 그대로 쓴다)
+  · 제출서류는 등록 유형(15개) 목록이 나가는 공고를 뺀다 (정해 둔 목록이 정답). 유형이어도 그 추정가격 구간에
+    목록이 없거나 추정가격이 없어 목록을 못 고른 공고는 대상
 - 본문이 안 읽힌 공고는 AI 를 안 부르고 실행 기록 없이 넘긴다 (AI 실패가 아니라 원문이 없는 것, #181).
   첨부가 아직 미확인(당일 공고·SRM 중단·받기 첫 실패)이면 다음 수집 뒤 같은 날에도 다시 본다.
   관리자가 파일을 올리면(admin_upload) 그 공고만 바로 돈다.
@@ -29,7 +30,6 @@ from backend.db.init_db import DEFAULT_DB_PATH, init_db
 
 SYSTEM = {"is_admin": True, "user_id": None}
 NEEDS = {"documents": {"NOTICE", "CRITERIA"}, "rules": {"CRITERIA"}}  # 본문이 읽혀 있어야 하는 첨부 종류
-KEEP_LISTS = {"소방시설공사", "광학진단", "VLF진단"}  # 제출서류는 정해 둔 목록 그대로 (AI 초안 안 만듦)
 SAVED = ("ready", "needs_review")  # 이 결과만 관리자 초안으로 저장
 
 
@@ -60,8 +60,7 @@ def pending(db, kind, notice_no):
 def keeps_list(db, kind, notice_no):
     if kind != "documents":
         return False
-    found = document_sets.classify(db, notice_no)
-    return bool(found) and found["name"] in KEEP_LISTS
+    return document_sets.for_notice(db, notice_no)["mode"] == "LIST"  # 등록 유형 목록이 나감 → AI 초안 안 만듦
 
 
 def _failed_today(db, kind, notice_no, today):
