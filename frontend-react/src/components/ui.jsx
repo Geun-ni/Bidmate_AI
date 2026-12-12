@@ -75,6 +75,23 @@ export function Money({ value, showKorean = true }) {
   );
 }
 
+/** 펼친 패널을 Esc로 닫는다. 닫으면 패널을 열 때 누른 버튼으로 포커스를 돌려준다.
+ *  안쪽 선택 목록처럼 Esc를 먼저 처리한 곳(preventDefault)이 있으면 패널은 그대로 둔다 */
+export function useEscape(onClose) {
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    const opener = document.activeElement;
+    const onKey = (e) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      close.current();
+      opener?.focus?.();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
+}
+
 /* ───────── 용어 툴팁 ───────── */
 export function Term({ children, term, tabbable = true }) {
   const key = term ?? children;

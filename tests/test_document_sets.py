@@ -61,7 +61,8 @@ class DocumentSetsTest(unittest.TestCase):
         r = self.notice("N1", "Construction", ["전기공사업"], ["복도체 가공송전선로 건설공사"])
         self.assertEqual((r["mode"], r["type"]["name"], r["type"]["basis"]), ("LIST", "가공송전", "제한경쟁입찰자격"))
         self.assertEqual(r["type"]["matched"], "복도체 가공송전선로 건설공사")
-        self.assertIn("제한경쟁입찰자격에 해당하는 변전전문업체 등록 수첩", self.names(r))  # 받은 문장 그대로 (확인 예정)
+        by_name = {i["name"]: i for i in r["items"]}  # 받은 문장 그대로, 자격 있으면 내는 서류라 해당시 (영래 12-12)
+        self.assertEqual(by_name["제한경쟁입찰자격에 해당하는 변전전문업체 등록 수첩"]["condition"], "해당시")
 
     def test_conditions_and_alternatives_kept(self):
         r = self.notice("N1", "Construction", ["전기공사업"], ["복도체 가공송전선로 건설공사"])
@@ -127,7 +128,7 @@ class DocumentSetsTest(unittest.TestCase):
                  ("154kV 아산-예산T/L 용량증대 전선교체공사 감리용역(PQ)", ["감리업(전력종합감리)"], "송변전감리", "T/L"),
                  ("고흥 다랑도 #1~#4호 해월철탑 보강공사 감리용역(PQ)", both, "송변전감리", "철탑"),
                  ("신서산S/S 345kV #5Sh.R 불량교체공사 감리용역(PQ)", ["감리업(전력종합감리)"], "송변전감리", "345kV"),
-                 ("조도 군도, 손죽도 배전철탑 보수 및 항공등 설치공사 감리용역", both, "배전감리", None),
+                 ("조도 군도, 손죽도 배전철탑 보수 및 항공등 설치공사 감리용역", both, "송변전감리", "철탑"),
                  ("문경S/S 모곡D/L 일반 1회선 신설공사 감리용역", ["감리업(전력종합감리)"], "배전감리", None),
                  ("154kV 군산 배전 감리용역", ["감리업(전력전문감리)"], "배전감리", None))  # 154kV 는 기준 아님
         for n, (title, licenses, kind, matched) in enumerate(cases):
@@ -270,6 +271,39 @@ class DocumentSetsTest(unittest.TestCase):
         r = self.notice("N1", "Construction", ["전기공사업"], criteria="제1조 지중송전 공사 적격심사기준")
         self.assertEqual((r["type"]["name"], r["type"]["basis"]), ("지중송전", "적격심사기준 문구"))
         self.assertNotEqual(r["mode"], "LIST")                    # 지중송전 목록은 아직 없음
+
+    def test_criteria_text_only_gets_no_list(self):
+        """게시판 목록 조건은 제한경쟁입찰자격 → 기준서 문구로만 변전·가공송전을 짐작한 공고는 목록 없음 (12-12)"""
+        for no, text, kind in (("N1", "추정가격 50억원 미만 변전 건설공사 적격심사기준\n변전전기원 양성실적", "변전"),
+                               ("N2", "송전기능인력 양성 및 투입실적", "가공송전")):
+            r = self.notice(no, "Construction", ["전기공사업"], criteria=text)
+            self.assertEqual((r["type"]["name"], r["type"]["basis"]), (kind, "적격심사기준 문구"))
+            self.assertNotEqual(r["mode"], "LIST")
+        r = self.notice("N3", "Construction", ["전기공사업"], ["변전전문 변압기2급"])
+        self.assertEqual(r["mode"], "LIST")                                # 자격으로 판정하면 그대로 목록
+
+    def test_continuity_test_by_license_and_band(self):
+        """도통시험: 공고면허제한 전기공사업 + 제한경쟁 도통시험 유자격, 추정가격 50억 미만만 목록 (게시판 12-12)"""
+        q = ["도통시험 유자격 인증업체(규격 : 100mm)"]
+        r = self.notice("N1", "Construction", ["전기공사업"], q, price=195_000_000)
+        self.assertEqual((r["mode"], r["type"]["name"], r["band"]), ("LIST", "도통시험", "추정가격 50억 미만"))
+        self.assertIn("도통시험 유자격 업체 인증서", self.names(r))
+        self.assertIn("한전에서 발행한 장비 인증 문서", self.names(r))
+        self.assertEqual(len(r["items"]), 11)
+        r = self.notice("N2", "Construction", ["전기공사업"], q, price=6_000_000_000)
+        self.assertNotEqual(r["mode"], "LIST")                             # 50억 이상은 목록 없음
+        r = self.notice("N3", "Service", ["측량업(측지측량업)", "측량업(기타-공공측량업)"], q, price=86_000_000,
+                        title="지중화공사 위치탐사 및 도통시험 동시공법")
+        self.assertIsNone(r["type"])                                       # 측량업 동시공법 용역은 유형 아님
+
+    def test_distribution_tower_with_overhead_exemption(self):
+        """배전철탑: 자격 칸의 '복도체 가공송전선로'는 실적증명 생략 예외 → 공고문·기준서가 배전공사면 배전공사"""
+        q = ["복도체 가공송전선로 건설공사"]
+        r = self.notice("N1", "Construction", ["전기공사업"], q, price=233_000_000,
+                        criteria="배전공사 적격심사기준\n제1조 목적", notice_text="배전공사 전자입찰 공고문\n1. 공 사 명 : 배전철탑 철거공사")
+        self.assertEqual((r["mode"], r["type"]["name"], r["band"]), ("LIST", "배전공사", "추정가격 1.6억 이상 3억 미만"))
+        r = self.notice("N2", "Construction", ["전기공사업"], q, criteria="가공송전 공사 적격심사기준")
+        self.assertEqual(r["type"]["name"], "가공송전")                     # 배전공사 문서가 아니면 그대로
 
     # 2. 심사항목 보완
     def test_evaluation_documents_need_own_evidence(self):

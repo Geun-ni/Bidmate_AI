@@ -53,7 +53,14 @@ _OPEN = "(n.attend_req_close_at IS NULL OR n.attend_req_close_at >= :now)"
 # 원문(첨부 본문)을 읽은 공고만. 못 받은 공고는 서류 0개여도 검토 대상·"검토 중"이 아니다
 _READ = """EXISTS (SELECT 1 FROM bid_attachment a JOIN bid_document_content d ON d.attachment_id = a.id
                    WHERE a.notice_no = n.notice_no AND d.read_status = 'SUCCESS')"""
-_NOT_PQ = "instr(coalesce(n.title, ''), 'PQ') = 0"  # PQ 공고는 배점·서류 요약을 안 해서 검토·AI 초안 대상이 아니다
+# PQ(사전심사) 공고: 공고명에 'PQ' 가 있거나, 공고문 첫 줄 공고 종류 칸에 PQ 가 있음 ('전자공개입찰 공고문[용역, PQ]',
+# '용역 전자입찰 공고문[PQ + SOQ]'). 공고명에 PQ 가 빠진 공고가 있다
+_FIRST_LINE = "ltrim(c.text, ' ' || char(9) || char(10) || char(13))"
+PQ_SQL = f"""(instr(coalesce(n.title, ''), 'PQ') > 0 OR EXISTS (
+    SELECT 1 FROM bid_attachment a JOIN bid_document_content c ON c.attachment_id = a.id
+    WHERE a.notice_no = n.notice_no AND a.doc_kind = 'NOTICE' AND c.read_status = 'SUCCESS'
+      AND substr({_FIRST_LINE}, 1, instr({_FIRST_LINE} || char(10), char(10))) LIKE '%공고문%[%PQ%]%'))"""
+_NOT_PQ = f"NOT {PQ_SQL}"  # PQ 공고는 배점·서류 요약을 안 해서 검토·AI 초안 대상이 아니다
 TARGETS = {
     "documents": f"""SELECT n.notice_no FROM bid_notice n JOIN notice_analysis_cache c ON c.notice_no = n.notice_no
                     WHERE c.analysis_status = 'DONE'
