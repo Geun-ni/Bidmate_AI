@@ -458,10 +458,22 @@ def get_evaluation_draft(db, company_id, notice_no, user):
     draft = dict(row)
     draft["inputs"] = json.loads(draft["inputs"])
     draft["item_scores"] = json.loads(draft["item_scores"])
-    # 저장한 점수는 저장 당시 산식 기준이라, 입력값은 두고 지금 공개된 산식으로 다시 계산해 준다
-    # (검토 중이면 보류, 관리자가 새 산식을 반영하면 새 산식 점수)
+    # 저장한 점수는 저장 당시 산식 기준이라 지금 공개된 산식으로 다시 계산해 준다 (검토 중이면 보류).
+    # 입력은 항목 순번(key)으로 저장돼 있어, 항목 구성(순번·이름·배점)이 바뀌었으면 다른 항목에 들어갈 수 있다
+    # → 계산하지 않고 다시 입력하라고 알린다 (입력값은 그대로 둔다)
     result = scoring.calculate(db, notice_no, draft["inputs"], company_id=company_id)
-    status = {"CALCULATED": "CALCULATED", "IN_PROGRESS": "IN_PROGRESS"}.get((result or {}).get("status"), "ON_HOLD")
-    draft.update(item_scores=result["items"] if result else [], total_score=result["total"] if result else None,
-                 calculation_status=status)
+    items = result["items"] if result else []
+    changed = bool(items) and _shape(items) != _shape(draft["item_scores"])
+    status = "ON_HOLD" if changed else \
+        {"CALCULATED": "CALCULATED", "IN_PROGRESS": "IN_PROGRESS"}.get((result or {}).get("status"), "ON_HOLD")
+    draft.update(item_scores=[] if changed else items, total_score=None if changed else result["total"],
+                 calculation_status=status, rules_changed=changed)
     return draft
+
+
+def _shape(items):
+    """점수 항목 구성 (순번·이름·분류·배점, 하위 항목 포함). 같으면 저장한 입력을 그대로 써도 된다"""
+    if not isinstance(items, list):
+        return None
+    return [(i.get("key"), i.get("name"), i.get("category"), i.get("max_score"), _shape(i.get("children") or []))
+            for i in items if isinstance(i, dict)]

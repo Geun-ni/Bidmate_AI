@@ -103,6 +103,19 @@ def targets(db, kind, now, all_notices=False, notices=None):
     return out
 
 
+def _stale(db, kind, notice_no, run_id):
+    """저장 직전 확인 → (ai_status, 이유) 또는 None.
+    AI 호출은 오래 걸려 그사이 원문이 바뀌거나(정정공고) 관리자가 초안을 저장했을 수 있다.
+    저장하면 옛 원문 초안이 올라가거나 관리자 편집본을 덮어쓴다"""
+    run = db.execute("SELECT source_sha FROM llm_draft_run WHERE id=?", (run_id,)).fetchone()
+    if run and run[0] != admin_review.source_fingerprint(db, notice_no):
+        return "source_changed", "AI 초안을 만드는 동안 첨부 원문이 바뀜 (정정공고). 다음 실행에서 새 원문으로 다시 만든다"
+    review = db.execute("SELECT reopened_at FROM admin_review WHERE notice_no=? AND kind=?", (notice_no, kind)).fetchone()
+    if review and not review[0]:
+        return "admin_saved", "AI 초안을 만드는 동안 관리자가 먼저 저장함"
+    return None
+
+
 def _js(v):
     return None if v is None else json.dumps(v, ensure_ascii=False)
 
@@ -174,6 +187,11 @@ def run(db, drafters=None, now=None, log=print, all_notices=False, notices=None)
                 _update_run(db, run_id, "FAILED", **{**cols, "ai_status": status if status not in SAVED else "empty",
                                                      "reason": why})
                 res["failed"].append((no, f"{status}: {why}"))
+                continue
+            stale = _stale(db, kind, no, run_id)
+            if stale:  # AI 를 부르는 동안 정정공고가 들어왔거나 관리자가 먼저 저장함 → 초안을 넣지 않는다
+                _update_run(db, run_id, "FAILED", **{**cols, "ai_status": stale[0], "reason": stale[1]})
+                res["failed"].append((no, f"{stale[0]}: {stale[1]}"))
                 continue
             try:
                 admin_review.save_draft(db, SYSTEM, kind, no, {"items": items}, source="LLM", llm_run_id=run_id)

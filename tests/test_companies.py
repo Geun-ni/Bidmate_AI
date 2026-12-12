@@ -2,6 +2,7 @@
 
     python -m unittest tests.test_companies -v
 """
+import json
 import shutil
 import tempfile
 import unittest
@@ -57,19 +58,38 @@ class CompanyTest(unittest.TestCase):
         self.assertEqual(draft["calculation_status"], "ON_HOLD")
 
     def test_saved_scores_follow_current_rules(self):
-        """저장 점수는 저장 당시 산식 기준 → 조회할 때 입력값으로 지금 산식에 맞춰 다시 계산"""
+        """저장 점수는 저장 당시 산식 기준 → 항목 구성이 같으면 입력값으로 지금 산식에 맞춰 다시 계산"""
         c = companies_api.create_company(self.db, self.body, self.user)
         cid, no = c["company_id"], "E012608220"
         inputs = {"bid_price": 1}
         companies_api.save_evaluation(self.db, cid, no, inputs, self.user)
-        self.db.execute("UPDATE company_evaluation_draft SET item_scores='[{\"score\":95}]', total_score=95, "
-                        "calculation_status='CALCULATED' WHERE company_id=? AND notice_no=?", (cid, no))
-        draft = companies_api.get_evaluation_draft(self.db, cid, no, self.user)
         expected = scoring.calculate(self.db, no, inputs, company_id=cid)
+        stale = [{**i, "score": 95} for i in expected["items"]]
+        self.db.execute("UPDATE company_evaluation_draft SET item_scores=?, total_score=95, "
+                        "calculation_status='CALCULATED' WHERE company_id=? AND notice_no=?",
+                        (json.dumps(stale), cid, no))
+        draft = companies_api.get_evaluation_draft(self.db, cid, no, self.user)
         self.assertEqual(draft["inputs"], inputs)
         self.assertEqual(draft["item_scores"], expected["items"])
         self.assertEqual(draft["total_score"], expected["total"])
-        self.assertNotEqual(draft["total_score"], 95)
+        self.assertFalse(draft["rules_changed"])
+
+    def test_saved_inputs_are_not_reused_when_items_changed(self):
+        """입력은 항목 순번으로 저장 → 항목 순서·구성이 바뀌면 다시 계산하지 않고 다시 입력하라고 알린다"""
+        c = companies_api.create_company(self.db, self.body, self.user)
+        cid, no = c["company_id"], "E012608220"
+        inputs = {"bid_price": 1}
+        companies_api.save_evaluation(self.db, cid, no, inputs, self.user)
+        saved = scoring.calculate(self.db, no, inputs, company_id=cid)["items"]
+        swapped = [saved[1], saved[0], *saved[2:]]  # 저장 당시엔 항목 순서가 달랐다
+        self.db.execute("UPDATE company_evaluation_draft SET item_scores=? WHERE company_id=? AND notice_no=?",
+                        (json.dumps(swapped), cid, no))
+        draft = companies_api.get_evaluation_draft(self.db, cid, no, self.user)
+        self.assertEqual(draft["inputs"], inputs)
+        self.assertEqual(draft["item_scores"], [])
+        self.assertIsNone(draft["total_score"])
+        self.assertEqual(draft["calculation_status"], "ON_HOLD")
+        self.assertTrue(draft["rules_changed"])
 
     def test_create_and_get(self):
         c = companies_api.create_company(self.db, self.body, self.user)

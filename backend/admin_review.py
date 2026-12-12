@@ -92,10 +92,12 @@ def list_reviews(db, user, kind, now=None):
     nos = {r[0] for r in db.execute(TARGETS[kind], {"now": now})}
     nos |= {r[0] for r in db.execute(f"SELECT r.notice_no FROM admin_review r JOIN bid_notice n USING(notice_no) "
                                      f"WHERE r.kind=? AND {_NOT_PQ}", (kind,))}
-    # AI 초안 대상이 된 공고 (규칙 행이 있어도 전체 초안을 만드는 공고, #140)
-    nos |= {r[0] for r in db.execute(f"SELECT DISTINCT r.notice_no FROM llm_draft_run r JOIN bid_notice n "
-                                     f"USING(notice_no) WHERE r.kind=:kind AND {_OPEN} AND {_NOT_PQ}",
-                                     {"kind": kind, "now": now})}
+    # AI 초안 대상이 된 공고 (규칙 행이 있어도 전체 초안을 만드는 공고, #140).
+    # 단 지금은 검토 없이 바로 공개되는 공고(정정 뒤 완전 추출 등)는 예전 실행 기록만으로 보여 주지 않는다
+    ran = {r[0] for r in db.execute(f"SELECT DISTINCT r.notice_no FROM llm_draft_run r JOIN bid_notice n "
+                                    f"USING(notice_no) WHERE r.kind=:kind AND {_OPEN} AND {_NOT_PQ}",
+                                    {"kind": kind, "now": now})}
+    nos |= {no for no in ran - nos if not publishes_without_review(db, kind, no)}
     # 상세 수집을 마쳤는데 필요한 원문이 없는 공고 (받기 실패·첨부 없음): 관리자가 파일을 올릴 수 있게 보여 준다 (#181)
     found = " OR ".join(f"n.{FOUND[doc]} = 0" for doc in NEEDS[kind])
     nos |= {r[0] for r in db.execute(f"SELECT n.notice_no FROM bid_notice n WHERE n.last_collected_at IS NOT NULL "
@@ -350,6 +352,8 @@ def publish(db, user, kind, notice_no):
         if not db.execute("SELECT 1 FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone():
             return None
         raise ReviewError("저장한 초안이 없습니다. 먼저 저장하세요.")
+    if r["reopened_at"]:  # 정정 전에 열어 둔 화면에서 옛 초안을 반영하는 것을 막는다
+        raise ReviewError("정정공고로 첨부 원문이 바뀌었습니다. 새 원문으로 초안을 다시 저장한 뒤 반영하세요.")
     draft = CHECK[kind](db, notice_no, json.loads(r["draft"]))  # 저장 뒤 첨부가 바뀌었을 수도 있어 다시 검사
     now = _now()
     with db:
@@ -510,6 +514,14 @@ def restore(db, user, kind, notice_no, body):
         db.execute("INSERT INTO admin_review_restore (notice_no, kind, llm_run_id, restored_at, restored_by) "
                    "VALUES (?,?,?,?,?)", (notice_no, kind, run_id, _now(), user.get("user_id")))
     return out
+
+
+def publishes_without_review(db, kind, notice_no):
+    """검토 없이 바로 공개되는 결과: 완전 추출 산식, 등록 유형 서류 목록 (db.row_factory 는 sqlite3.Row)"""
+    if kind == "rules":
+        return rules_complete(db, notice_no)
+    from backend import document_sets
+    return document_sets.for_notice(db, notice_no)["mode"] == "LIST"
 
 
 def rules_complete(db, notice_no):

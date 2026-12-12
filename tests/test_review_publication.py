@@ -183,6 +183,74 @@ class ReviewPublicationTest(unittest.TestCase):
         self.assertEqual(llm_drafts.targets(self.db, "documents", "2000-01-01"), [])
         self.assert_hidden()  # 반영 전까지는 계속 숨김
 
+    def reopen_published_rules(self):
+        from backend.collector.collect import reopen_review
+        self.db.execute("UPDATE bid_notice SET attend_req_close_at='2099-01-01 18:00:00'")
+        user = {"is_admin": True}
+        rule = {"category": "PASS_SCORE", "item_name": "승인 기준점수", "rule_type": "THRESHOLD",
+                "parameters": {"pass_score": 90}}
+        self.run_state("rules", "DONE")
+        admin_review.save_draft(self.db, user, "rules", "N1", {"items": [rule]})
+        admin_review.publish(self.db, user, "rules", "N1")
+        self.db.execute("DELETE FROM evaluation_rule")  # 정정 → 관리자 행 삭제, 새 원문으로 파서가 다시 넣음
+        self.db.execute("""INSERT INTO evaluation_rule (notice_no,position,category,item_name,rule_type,parameters,
+            verification_status,updated_by,extracted_at,updated_at) VALUES ('N1',1,'PASS_SCORE','기준점수','THRESHOLD',
+            '{"pass_score":95}','VERIFIED','PARSER','now','now')""")
+        reopen_review(self.db, "N1", "rules")
+        return user, rule
+
+    def test_reopened_notice_that_now_publishes_directly_leaves_review_list(self):
+        """정정 뒤 완전 추출이면 '다시 검토'를 지우고, 예전 AI 실행 기록만으로 목록에 남지 않는다"""
+        from backend.collector.collect import settle_reopened
+        user, _ = self.reopen_published_rules()
+        settle_reopened(self.db, "N1")  # 아직 일부 추출 → 그대로 다시 검토
+        self.assertEqual(admin_review.list_reviews(self.db, user, "rules", "2000-01-01")["reviews"][0]["status"], "TODO")
+        self.complete_rules()
+        settle_reopened(self.db, "N1")
+        self.assertIsNone(self.db.execute("SELECT 1 FROM admin_review WHERE kind='rules'").fetchone())
+        self.assertEqual(self.db.execute("SELECT count(*) FROM admin_review_publish").fetchone()[0], 1)
+        self.assertEqual(admin_review.list_reviews(self.db, user, "rules", "2000-01-01")["reviews"], [])
+        self.assertEqual(notices_api.get_evaluation(self.db, "N1")["summary"]["pass_score"], 95)
+        with patch("backend.document_sets.for_notice", return_value={"mode": "LIST"}):
+            self.run_state("documents", "DONE")
+            self.assertEqual(admin_review.list_reviews(self.db, user, "documents", "2000-01-01")["reviews"], [])
+
+    def test_reopened_review_cannot_publish_pre_correction_draft(self):
+        """정정 전 초안은 반영 거부, 새로 저장하면 반영 가능"""
+        user, rule = self.reopen_published_rules()
+        with self.assertRaises(admin_review.ReviewError):
+            admin_review.publish(self.db, user, "rules", "N1")
+        self.assert_hidden()
+        admin_review.save_draft(self.db, user, "rules", "N1", {"items": [{**rule, "item_name": "새 기준점수"}]})
+        admin_review.publish(self.db, user, "rules", "N1")
+        self.assertEqual(notices_api.get_evaluation(self.db, "N1")["summary"]["pass_score"], 90)
+
+    def test_ai_draft_is_not_saved_when_source_or_admin_changed_during_call(self):
+        """AI 를 부르는 동안 정정공고가 들어오거나 관리자가 먼저 저장하면 초안을 넣지 않는다"""
+        user, rule = self.reopen_published_rules()
+        ai_row = {**rule, "item_name": "AI 기준점수"}
+
+        def correction(db, no):
+            db.execute("UPDATE bid_attachment SET sha256='new' WHERE notice_no=?", (no,))
+            return {"status": "ready", "rows": [ai_row]}
+
+        def admin_first(db, no):
+            admin_review.save_draft(db, user, "rules", no, {"items": [{**rule, "item_name": "관리자 편집"}]})
+            return {"status": "ready", "rows": [ai_row]}
+
+        for drafter, status in ((correction, "source_changed"), (admin_first, "admin_saved")):
+            with self.subTest(status=status):
+                if status == "admin_saved":
+                    self.db.execute("UPDATE admin_review SET reopened_at='now'")
+                res = llm_drafts.run(self.db, {"rules": (drafter, "rows")}, now="2000-01-01 00:00:00",
+                                     log=lambda *_: None)["rules"]
+                self.assertEqual(res["saved"], [])
+                last = self.db.execute("SELECT state, ai_status FROM llm_draft_run ORDER BY id DESC LIMIT 1").fetchone()
+                self.assertEqual(tuple(last), ("FAILED", status))
+                draft = admin_review.get_review(self.db, user, "rules", "N1")["draft"]
+                self.assertNotIn("AI 기준점수", [d["item_name"] for d in draft])
+        self.assertEqual(admin_review.get_review(self.db, user, "rules", "N1")["draft"][0]["item_name"], "관리자 편집")
+
     def test_uncollected_notice_without_parser_results_keeps_existing_pending_state(self):
         self.db.execute("DELETE FROM required_document_item")
         self.db.execute("DELETE FROM evaluation_rule")

@@ -30,6 +30,7 @@ import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from backend import admin_review
 from backend.collector import analyze_documents, clients
 from backend.collector.doc_reader import PARSER_VERSION, document_problem, detect_ext, read_document
 from backend.db.extract_evaluation_rules import refresh_notice as refresh_evaluation_rules, top_tables
@@ -423,6 +424,24 @@ def reopen_review(db, notice_no, kind):
                   reopened_at=?, updated_at=? WHERE notice_no=? AND kind=?""", (now(), now(), notice_no, kind))
 
 
+def settle_reopened(db, notice_no):
+    """정정 뒤 규칙을 다시 돌린 결과가 검토 없이 공개되는 것(완전 추출 산식, 등록 유형 서류 목록)이면
+    '다시 검토' 기록을 지운다. 남겨 두면 할 일 없는 공고가 관리자 목록에 '검토 전'으로 계속 쌓인다.
+    반영 이력(admin_review_publish)은 남는다. 실패해도 수집은 계속한다"""
+    factory, db.row_factory = db.row_factory, sqlite3.Row
+    try:
+        for kind in ("rules", "documents"):
+            if (db.execute("SELECT 1 FROM admin_review WHERE notice_no=? AND kind=? AND reopened_at IS NOT NULL",
+                           (notice_no, kind)).fetchone() and admin_review.publishes_without_review(db, kind, notice_no)):
+                db.execute("DELETE FROM admin_review WHERE notice_no=? AND kind=?", (notice_no, kind))
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        print(f"    다시 검토 정리 실패: {type(exc).__name__}: {exc}"[:300])
+    finally:
+        db.row_factory = factory
+
+
 def invalidate_edited_rules(db, notice_no):
     """정정으로 첨부(기준서)가 바뀐 공고: LLM·사용자가 옛 기준서로 넣은 배점 행을 지운다.
     지우지 않으면 파서가 이 공고를 '고친 공고'로 보고 건드리지 않아 옛 배점이 계속 쓰인다.
@@ -490,6 +509,7 @@ def process_notice(db, srm, row):
             db.rollback()
             print(f"    배점·일정 갱신 실패: {type(exc).__name__}: {exc}"[:300])
         analyze_now(db, notice_no)
+        settle_reopened(db, notice_no)
     return found
 
 
