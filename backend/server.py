@@ -451,7 +451,7 @@ window.close();</script>""")
         self.wfile.write(data)
 
     def handle_notices(self, url):
-        """GET /api/notices[?include_closed=1] · GET /api/notices/<공고번호>[/evaluation] — 수집기 DB 조회."""
+        """GET /api/notices[?include_closed=1][&detail=1] · GET /api/notices/<공고번호>[/evaluation] — 수집기 DB 조회."""
         try:
             db = notices_api.connect()
         except notices_api.DatabaseMissing as exc:
@@ -466,7 +466,8 @@ window.close();</script>""")
                 query = parse_qs(url.query)
                 include_closed = query.get("include_closed", ["0"])[0] in ("1", "true")
                 keyword = query.get("q", [""])[0]
-                self.send_json(200, notices_api.list_notices(db, include_closed, q=keyword))
+                detail = query.get("detail", ["0"])[0] in ("1", "true")  # 공고마다 상세를 붙여서 (화면 1번 요청)
+                self.send_json(200, notices_api.list_notices(db, include_closed, q=keyword, detail=detail))
                 return
             parts = url.path.strip("/").split("/")  # ['api', 'notices', 공고번호(, 'evaluation')]
             if len(parts) == 4 and parts[3] == "evaluation":
