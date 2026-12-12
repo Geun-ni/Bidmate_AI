@@ -787,8 +787,7 @@ function NoRules({ notice, ev, user, company, testMode }) {
   // 수집한 기준서가 있는데 배점표 모양 때문에 못 읽은 경우, 같은 파일을 또 올려도 같은 이유로 못 읽는다.
   // 이때는 올리기 칸을 숨기고 관리자 검토(배점 등록)를 기다린다. (이미 올린 파일이 있으면 지울 수 있게 칸을 둔다)
   const hasCollected = notice.attachments.some((f) => f.ok && f.kind === "적격심사기준");
-  const uploadNeeded = !ev.evaluation.under_review &&
-    (!(hasCollected && /AI 분석 대기/.test(ev.evaluation.reason ?? "")) || Boolean(up));
+  const uploadNeeded = !(hasCollected && /AI 분석 대기/.test(ev.evaluation.reason ?? "")) || Boolean(up);
 
   const upload = async () => {
     setBusy(true);

@@ -17,7 +17,7 @@ export function useEvaluation(noticeId, companyId) {
     (async () => {
       const evaluation = await fetchEvaluation(noticeId);
       let uploaded = null;
-      if (!evaluation.rules.length && !evaluation.under_review && companyId) {
+      if (!evaluation.rules.length && companyId) {
         uploaded = await fetchUploadedCriteria(companyId, noticeId).catch(() => null);
       }
       const effective = uploaded?.evaluation?.rules?.length ? uploaded.evaluation : evaluation;

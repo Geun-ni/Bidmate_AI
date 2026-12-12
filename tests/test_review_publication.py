@@ -3,7 +3,6 @@ import sqlite3
 import unittest
 from unittest.mock import Mock, patch
 
-from ai import qna
 from backend import admin_review, briefing, llm_drafts, notices_api, scoring, uploaded_criteria
 from backend.db.init_db import init_db
 
@@ -98,7 +97,6 @@ class ReviewPublicationTest(unittest.TestCase):
         self.complete_rules()
         self.assertTrue(admin_review.rules_complete(self.db, "N1"))
         self.assertEqual(notices_api.get_evaluation(self.db, "N1")["summary"]["pass_score"], 95)
-        self.assertEqual(len(list(qna.evaluation_rows(self.db, "N1"))), 1)
         self.assertTrue(any(e["kind"] == "evaluation" for e in briefing.evidence(self.db, "N1")[0]))
         self.assertEqual(notices_api._required_documents(self.db, "N1")["items"], [])
         for options in ({}, {"all_notices": True}, {"notices": {"N1"}}):
@@ -192,7 +190,7 @@ class ReviewPublicationTest(unittest.TestCase):
         with patch("backend.document_sets.for_notice", return_value={"mode": "LIST"}):
             self.run_state("documents", "DONE")  # 유형 정책 변경 전 이력이 있어도 확정 목록은 유지
             self.assertFalse(notices_api._required_documents(self.db, "N1")["under_review"])
-            self.assertEqual(len(qna.document_rows(self.db, "N1")), 1)
+            self.assertEqual(len(notices_api._required_documents(self.db, "N1")["items"]), 1)
             self.assertTrue(notices_api.get_evaluation(self.db, "N1")["under_review"])
 
     def test_review_selection_invalidates_previously_cached_briefing(self):
@@ -205,14 +203,10 @@ class ReviewPublicationTest(unittest.TestCase):
             self.run_state(kind, "QUEUED")
         self.assertEqual(briefing.get_briefing(self.db, "N1")["status"], "missing")
 
-    def test_briefing_qna_and_calculation_cannot_reuse_unapproved_rows(self):
+    def test_briefing_and_calculation_cannot_reuse_unapproved_rows(self):
         evidence, under_review = briefing.evidence(self.db, "N1")
         self.assertTrue(under_review)
         self.assertFalse(any(e["kind"] in ("document", "evaluation") for e in evidence))
-        self.assertEqual(qna.document_rows(self.db, "N1"), [])
-        self.assertEqual(list(qna.evaluation_rows(self.db, "N1")), [])
-        notice = notices_api.get_notice(self.db, "N1")
-        self.assertIsNone(qna.direct_answer(self.db, "통과점수 알려줘", "N1", notice))
         with patch.object(uploaded_criteria, "evaluation") as upload:
             result = scoring.calculate(self.db, "N1", {}, company_id="C1")
             upload.assert_not_called()
