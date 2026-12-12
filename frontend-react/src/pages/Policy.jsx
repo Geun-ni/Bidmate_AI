@@ -4,13 +4,13 @@ import "./Policy.css";
 /* 개인정보처리방침·이용약관 (#166). 법률 검토를 받은 문구가 아니다.
    수집 항목·보관 기간·위탁처가 바뀌면 이 파일을 같이 고치고 시행일을 새로 적는다 */
 export const CONTACT_EMAIL = "bidmate123@gmail.com";
-const EFFECTIVE = "2026년 12월 11일";
+const EFFECTIVE = "2026년 12월 12일";
 const OPERATOR = "입찰메이트 운영팀";
-export const WITHDRAW_DAYS = 30; // 탈퇴 후 보관 기간 (탈퇴 API가 생긴 뒤)
-// 본인 탈퇴 API(DELETE /api/auth/me, #173)가 배포됐는지. 그전에는 업체정보 화면에서 탈퇴 요청(의견 보내기로 접수)을 받아
-// 운영팀이 확인 뒤 바로 삭제한다. 로그인할 수 없으면 메일로 받는다 (#175).
-// true 로 바꾸면 탈퇴 화면과 아래 탈퇴·보관 문구가 바뀌므로 EFFECTIVE(시행일)도 새로 적는다
-export const WITHDRAW_READY = false;
+export const WITHDRAW_DAYS = 30; // 탈퇴 후 보관 기간 (백엔드 retention.WITHDRAW_HOURS 720시간)
+// 본인 탈퇴 API(DELETE /api/auth/me, #173·#178)가 배포됐는지. false 면 업체정보 화면에서 탈퇴 요청(의견 보내기로 접수)을 받는다 (#175).
+// 탈퇴하면 바로 로그인이 막히고 30일 뒤 삭제. 복구 기능은 없고, 같은 이메일로 다시 가입하면 예전 계정을 바로 지우고 새로 만든다.
+// 값이나 아래 탈퇴·보관 문구를 바꾸면 EFFECTIVE(시행일)도 새로 적는다
+export const WITHDRAW_READY = true;
 export const WITHDRAW_MAILTO = `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent("[입찰메이트] 회원 탈퇴 요청")}`;
 
 const Mail = () => <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>;
@@ -61,10 +61,12 @@ export function PrivacyPolicy() {
         </thead>
         <tbody>
           <tr><td>회원·업체정보</td><td>{WITHDRAW_READY
-            ? <>회원 탈퇴 후 {WITHDRAW_DAYS}일. 실수로 탈퇴한 경우의 복구와 부정 이용 방지를 위해 보관하며, 이 기간에는 로그인·화면 노출·알림 발송 등 다른 용도로 쓰지 않습니다.</>
+            ? <>회원 탈퇴 후 {WITHDRAW_DAYS}일 (같은 이메일로 다시 가입하면 그때 바로 삭제). 이 기간에는 로그인·화면 노출·알림 발송 등 다른 용도로 쓰지 않습니다.</>
             : "회원 탈퇴 때까지. 탈퇴 요청을 확인하면 바로 삭제합니다."}</td></tr>
           {!WITHDRAW_READY && <tr><td>회원 탈퇴 요청 기록</td><td>요청 후 1년 (처리 확인용. 요청한 이메일·업체명·사유를 의견 보내기와 함께 보관)</td></tr>}
-          <tr><td>의견 보내기</td><td>접수 후 1년</td></tr>
+          <tr><td>의견 보내기</td><td>{WITHDRAW_READY
+            ? "접수 후 1년. 그 뒤에는 회원 연결·답변 받을 이메일·첨부 이미지를 지우고 내용만 남깁니다. 보낸 회원이 탈퇴하면 답변 받을 이메일은 바로 지웁니다."
+            : "접수 후 1년"}</td></tr>
           <tr><td>이메일 인증번호</td><td>발송 후 10분 (사용하거나 시간이 지나면 무효)</td></tr>
           <tr><td>접속 기록(IP·브라우저 정보)</td><td>14일</td></tr>
           <tr><td>방문자 구분 쿠키(<code>bm_vid</code>)</td><td>브라우저에 1년</td></tr>
@@ -161,7 +163,7 @@ export function Terms() {
           : <>회원은 언제든지 업체정보 화면의 [회원 탈퇴]에서 탈퇴를 요청할 수 있으며(로그인할 수 없으면 가입한 이메일 계정에서 <Mail />으로), 운영팀은 확인 뒤 처리합니다.</>}</li>
         <li>운영팀은 회원이 제4조를 위반한 경우 이용을 제한하거나 회원 자격을 없앨(탈퇴시킬) 수 있습니다. 이때 원칙적으로 미리 이유를 이메일로 알리고, 정보 도용 등 급한 경우에는 먼저 제한한 뒤 알립니다.</li>
         <li>{WITHDRAW_READY
-          ? <>탈퇴한 회원의 정보는 {WITHDRAW_DAYS}일 동안 보관한 뒤 삭제합니다. 그 기간에는 로그인할 수 없고 같은 이메일로 다시 가입할 수 없으며, 복구를 원하면 <Mail />으로 요청할 수 있습니다.</>
+          ? <>탈퇴한 회원의 정보는 {WITHDRAW_DAYS}일 동안 보관한 뒤 삭제합니다. 탈퇴는 되돌릴 수 없고, 그 기간에는 로그인할 수 없습니다. 같은 이메일로 다시 가입하면 이전 정보는 바로 삭제하고 새 계정을 만듭니다.</>
           : "탈퇴한 회원의 정보는 바로 삭제하며, 삭제한 뒤에는 복구할 수 없습니다. 같은 이메일로 새로 가입할 수 있습니다."}</li>
       </ol>
 

@@ -693,7 +693,8 @@ function CompanyExit({ company, owner, onDone }) {
 }
 
 /** 알림 설정 칸 (사용자 개인 설정: 내 아이디, 메일로 받을 알림) */
-/** 회원 탈퇴 (#166). 비밀번호를 확인하고 탈퇴 상태로 바꾼다 (30일 보관 뒤 삭제).
+/** 회원 탈퇴 (#166). 비밀번호를 확인하고 탈퇴 상태로 바꾼다 (30일 보관 뒤 삭제, 복구 없음).
+ *  막는 경우(관리자·구성원 있는 업체 소유자 등)와 비밀번호 틀림은 서버 400 문구를 그대로 보여 준다.
  *  탈퇴 API(#173)가 배포되기 전(WITHDRAW_READY=false)에는 비밀번호 칸 없이 화면에서 탈퇴 요청을 보낸다 (#175).
  *  배포 뒤에도 서버가 404면 메일로 요청하도록 안내한다. 업체정보 화면 form 안에 들어가므로 form 을 쓰지 않는다 */
 function Withdraw() {
@@ -788,7 +789,7 @@ function WithdrawForm() {
     setState({ busy: true, error: "", missing: false });
     try {
       await api.withdraw(password);
-      window.alert(`탈퇴했습니다. 회원 정보는 ${WITHDRAW_DAYS}일 뒤 삭제됩니다. 그 안에 복구하려면 ${CONTACT_EMAIL}으로 요청해 주세요.`);
+      window.alert(`탈퇴했습니다. 회원 정보는 ${WITHDRAW_DAYS}일 뒤 삭제됩니다.`);
       await signOut();
       navigate("/", { replace: true });
     } catch (e) {
@@ -802,16 +803,16 @@ function WithdrawForm() {
       <h2 id="sec-withdraw" className="card-title">회원 탈퇴</h2>
       {!open ? (
         <>
-          <p className="small muted">입찰메이트 계정을 없앱니다. 탈퇴 후 {WITHDRAW_DAYS}일 동안은 복구할 수 있습니다.</p>
+          <p className="small muted">입찰메이트 계정을 없앱니다. 탈퇴는 되돌릴 수 없습니다.</p>
           <div><button type="button" className="btn btn-sm btn-danger" onClick={() => setOpen(true)}>회원 탈퇴</button></div>
         </>
       ) : (
         <>
           <ul className="withdraw-notes small">
             <li>탈퇴하면 바로 로그아웃되고, 이 계정으로 다시 로그인할 수 없습니다.</li>
-            <li>회원·업체 정보는 {WITHDRAW_DAYS}일 동안 보관한 뒤 삭제합니다. 그동안 같은 이메일로 다시 가입할 수 없습니다.</li>
-            <li>{WITHDRAW_DAYS}일 안에 복구하려면 <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>으로 요청해 주세요.</li>
-            <li>업체 소유자라면 먼저 소유자를 넘기거나 업체를 삭제해야 할 수 있습니다.</li>
+            <li>회원 정보는 {WITHDRAW_DAYS}일 동안 보관한 뒤 삭제하며, 탈퇴는 되돌릴 수 없습니다. 같은 이메일로 다시 가입하면 새 계정으로 시작합니다.</li>
+            <li>혼자 쓰던 업체는 바로 삭제되고, 다른 업체 소속과 합류 요청도 바로 빠집니다.</li>
+            <li>구성원이 있거나 합류 요청이 와 있는 업체의 소유자는 먼저 업체 구성원에서 소유자를 넘기거나 요청을 처리해야 합니다.</li>
             <li>자세한 내용은 <Link to="/privacy" target="_blank" rel="noreferrer">개인정보처리방침</Link>을 확인하세요.</li>
           </ul>
           <label className="field">
