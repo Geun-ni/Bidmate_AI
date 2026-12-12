@@ -71,7 +71,15 @@ function conditionAnswer(n, key, company) {
   return { text: lines.join("\n"), sources: [src(n, "공고 상세 · 판정표")] };
 }
 
-function scheduleAnswer(n) {
+/** 날짜가 오늘(0)·내일(1)·그 밖(null)인지 (내 컴퓨터 시간 기준) */
+const dayOffset = (iso) => {
+  const a = new Date(iso); const b = new Date();
+  a.setHours(0, 0, 0, 0); b.setHours(0, 0, 0, 0);
+  const d = Math.round((a - b) / 86400000);
+  return d === 0 || d === 1 ? d : null;
+};
+
+function scheduleAnswer(n, q = "") {
   const s = n.schedule;
   const row = (label, iso) => `· ${label}: ${iso ? fullDateTime(iso) : "미정"}${iso && timeLeft(iso) ? ` (${timeLeft(iso)})` : iso ? " (지남)" : ""}`;
   const lines = [
@@ -80,11 +88,25 @@ function scheduleAnswer(n) {
     row("투찰 마감", s.bidEnd),
     row("개찰", s.opening),
   ];
+  // 물어본 일정을 첫 문장에 답한다 (개찰 / 투찰 / 참가신청, 없으면 다음 마감)
+  const asked = /개찰/.test(q) ? ["개찰", s.opening] : /투찰/.test(q) ? ["투찰 마감", s.bidEnd] : /신청/.test(q) ? ["참가신청 마감", s.applyEnd] : null;
   const d = nextDeadline(n);
   const left = d.iso && timeLeft(d.iso);
-  const lead = left
-    ? `다음 마감은 ${d.label} ${fullDateTime(d.iso)}입니다(${left}).`
-    : "참가신청과 투찰 마감이 모두 지났습니다.";
+  let lead;
+  if (asked) {
+    const [label, iso] = asked;
+    lead = !iso ? `${topic(label)} 아직 정해지지 않았습니다.`
+      : `${topic(label)} ${fullDateTime(iso)}입니다${timeLeft(iso) ? `(${timeLeft(iso)})` : "(이미 지났습니다)"}.`;
+  } else if (/오늘|내일/.test(q)) {
+    const day = /오늘/.test(q) ? 0 : 1;
+    const word = day ? "내일" : "오늘";
+    lead = left && dayOffset(d.iso) === day
+      ? `네, 이 공고는 ${word} 마감입니다. ${d.label} ${fullDateTime(d.iso)}입니다(${left}).`
+      : left ? `아니요, 이 공고는 ${word} 마감이 아닙니다. 다음 마감은 ${d.label} ${fullDateTime(d.iso)}입니다(${left}).`
+        : "아니요, 이 공고는 참가신청과 투찰 마감이 모두 지났습니다.";
+  } else {
+    lead = left ? `다음 마감은 ${d.label} ${fullDateTime(d.iso)}입니다(${left}).` : "참가신청과 투찰 마감이 모두 지났습니다.";
+  }
   return { text: `${lead}\n\n전체 일정은 다음과 같습니다.\n${lines.join("\n")}`, sources: [src(n, "공고 상세 · 일정")] };
 }
 
@@ -92,10 +114,16 @@ function amountAnswer(n, q) {
   const lines = [];
   const wantA = /a값|에이값/i.test(q);
   const val = (v) => (v ? price(v) : null);
-  if (!wantA || /추정|기초/.test(q)) {
-    lines.push(val(n.estimatedPrice) ? `이 공고의 추정가격은 ${val(n.estimatedPrice)}입니다.` : "이 공고는 추정가격 정보가 없습니다.");
-    lines.push(val(n.basePrice) ? `기초금액은 ${val(n.basePrice)}입니다.` : "기초금액은 아직 공개되지 않았습니다.");
+  const est = () => lines.push(val(n.estimatedPrice) ? `이 공고의 추정가격은 ${val(n.estimatedPrice)}입니다.` : "이 공고는 추정가격 정보가 없습니다.");
+  const base = () => lines.push(val(n.basePrice) ? `이 공고의 기초금액은 ${val(n.basePrice)}입니다.` : "기초금액은 아직 공개되지 않았습니다.");
+  // 물어본 금액을 먼저 말한다
+  if (/예정\s*가격/.test(q)) {
+    lines.push("예정가격은 개찰 때 정해져 공개되므로 지금은 알 수 없습니다.");
+    base();
+    return { text: lines.join("\n"), sources: [src(n, "공고 상세 · 금액")] };
   }
+  if (/기초/.test(q)) { base(); if (/추정/.test(q)) est(); }
+  else if (!wantA || /추정/.test(q)) { est(); base(); }
   if (n.aAmount === 0) lines.push("A값은 없습니다. SRM에 0으로 등록되어 있으며, 주로 A값을 쓰지 않는 용역 공고입니다.");
   else lines.push(n.aAmount == null ? "A값은 아직 수집되지 않았습니다." : `A값은 ${price(n.aAmount)}입니다.`);
   return { text: lines.join("\n"), sources: [src(n, "공고 상세 · 금액")] };
@@ -178,6 +206,15 @@ function listAnswer(q, ctx) {
     list = list.filter((n) => n.areas?.some((c) => area[1].includes(c)));
     conds.push(`${area[0]} 지역(지역 제한 또는 발주 본부 기준)`);
   }
+  // 추정가격 기준 ("10억 이상", "5억 미만")
+  const amt = q.match(/(\d+(?:\.\d+)?)\s*억\s*(?:원\s*)?(이상|넘|초과|이하|미만|아래|안\s*되)/);
+  if (amt) {
+    const v = Number(amt[1]) * 1e8;
+    const op = amt[2] === "이상" ? "이상" : amt[2] === "이하" ? "이하" : /넘|초과/.test(amt[2]) ? "초과" : "미만";
+    const ok = { 이상: (p) => p >= v, 이하: (p) => p <= v, 초과: (p) => p > v, 미만: (p) => p < v }[op];
+    list = list.filter((n) => n.estimatedPrice != null && ok(n.estimatedPrice));
+    conds.push(`추정가격 ${amt[1]}억 ${op}`);
+  }
   const now = Date.now();
   const within = (days) => (n) => new Date(nextDeadline(n).iso).getTime() - now <= days * 86400000;
   if (/오늘/.test(q)) {
@@ -228,24 +265,46 @@ export async function answer(question, ctx) {
   const asksMeaning = /(뭐야|뭔가요|뭐예요|무엇|뜻|의미|이란|란\?|설명해)/.test(q);
   const term = findTerm(q);
 
+  // 0) 짧은 인사·감사 인사
+  if (q.length <= 15 && /^(안녕|하이|hi\b|hello)/i.test(q)) return { text: "안녕하세요. 공고나 입찰에 대해 궁금한 점을 물어봐 주세요.", sources: [] };
+  if (q.length <= 15 && /고마워|고맙|감사|땡큐|ㄳ|ㄱㅅ/.test(q)) return { text: "도움이 되어 다행입니다. 더 궁금한 점이 있으면 물어봐 주세요.", sources: [] };
+
   // 1) 용어 설명 ("A값이 뭐야?") — 단, 공고 기준에서 '얼마'를 물으면 금액으로
   if (term && asksMeaning && !(n && /얼마|금액은|몇/.test(q))) {
     return termAnswer(term);
   }
 
   // 2) 공고 1건에 대한 질문
-  const listy = /(공고|목록).*(알려|보여|찾아|있어|몇)|몇\s*(개|건)|이번\s*주|오늘|내일|일주일|7일/.test(q) && !/이\s*공고/.test(q);
+  // 날짜 단어는 입찰 관련 단어와 함께일 때만 공고 찾기로 본다 ("오늘 날씨"는 제외).
+  // 공고를 연 상태에서 "오늘 마감이야?"는 이 공고의 일정 질문이라 '공고·목록·추천'이 있어야 찾기로 본다
+  const dated = /이번\s*주|오늘|내일|일주일|7일/.test(q) && (n ? /(공고|목록|추천)/ : /(공고|마감|일정|목록|입찰|개찰|투찰|추천)/).test(q);
+  const listy = (/(공고|목록).*(알려|보여|찾아|있어|몇)|몇\s*(개|건)/.test(q) || dated) && !/이\s*공고|정정/.test(q);
   if (n && !listy) {
-    if (/서류/.test(q) && /(기한|언제|마감|제출|까지)/.test(q)) return docDueAnswer(n, ctx);
+    const source = [src(n, "공고 상세 · 원본 문서")];
+    if (/(얼마로|얼마에|얼마를)\s*(써|쓰|투찰|넣|내)|투찰\s*(금액|가)\s*(추천|정해|얼마)/.test(q)) {
+      return { text: "입찰메이트는 투찰 금액을 추천하지 않습니다.\n공고 상세의 '점수 계산' 탭에서 금액을 넣어 보면 예상 가격점수를 계산할 수 있습니다.", sources: [src(n, "점수 계산 탭")] };
+    }
+    if (/정정/.test(q)) return { text: n.correction ?? "이 공고는 정정 공고로 표시되어 있지 않습니다. 최신 내용은 공고 원문에서 확인해 주세요.", sources: source };
+    if (/서류/.test(q) && /(기한|언제|마감|까지)/.test(q)) return docDueAnswer(n, ctx);
+    if (/서류/.test(q)) return { text: "제출 서류 목록은 공고 상세의 '필요서류' 탭에서 확인해 주세요.", sources: [src(n, "공고 상세 · 필요서류")] };
     if (/면허/.test(q)) return conditionAnswer(n, "license", ctx.company) ?? judgmentAnswer(n, ctx.company);
     if (/지역/.test(q)) return conditionAnswer(n, "region", ctx.company) ?? judgmentAnswer(n, ctx.company);
     if (/주력\s*분야/.test(q)) return conditionAnswer(n, "licenseMain", ctx.company) ?? judgmentAnswer(n, ctx.company);
-    if (/제한경쟁|자격\s*조건/.test(q)) return conditionAnswer(n, "qualification", ctx.company) ?? judgmentAnswer(n, ctx.company);
+    if (/제한경쟁|자격\s*조건|중소기업|소기업|소상공인/.test(q)) return conditionAnswer(n, "qualification", ctx.company) ?? judgmentAnswer(n, ctx.company);
     if (/(기준\s*점수|통과|커트|배점|산식|점수|적격\s*심사)/.test(q)) return evaluationAnswer(n, ctx);
-    if (/(추정\s*가격|기초\s*금액|a값|에이값|금액|얼마|가격)/i.test(q)) return amountAnswer(n, q);
-    if (/(마감|언제|일정|개찰|투찰|남은|시간|며칠)/.test(q)) return scheduleAnswer(n);
-    if (/(참가|참여|입찰할\s*수|자격|가능|될까|되나|돼\?)/.test(q)) return judgmentAnswer(n, ctx.company);
+    // 화면 데이터에 없는 항목은 다른 값으로 대신 답하지 않는다
+    if (/보증금|공동\s*(수급|도급)|하도급|실적|공사\s*기간|공기\s*는|현장\s*설명|하한율|낙찰률/.test(q)) {
+      return { text: "이 내용은 입찰메이트 화면에 정리된 정보에 없습니다. 공고문 원문에서 확인해 주세요.\n원문은 공고 상세의 '원본 문서'에서 내려받을 수 있습니다.", sources: source };
+    }
+    if (/(추정\s*가격|기초\s*금액|예정\s*가격|a값|에이값|금액|얼마|가격|규모)/i.test(q)) return amountAnswer(n, q);
+    if (/(마감|언제|일정|개찰|투찰|남은|시간|며칠)/.test(q)) return scheduleAnswer(n, q);
+    if (/(참가|참여|입찰할\s*수|자격|가능|될까|되나)/.test(q)) return judgmentAnswer(n, ctx.company);
     if (/(어디|발주|부서|요약|정리|알려|뭐야|무슨)/.test(q)) return summaryAnswer(n);
+  }
+
+  // 공고를 열지 않고 한 공고에 대한 것을 물으면 공고부터 고르도록 안내한다
+  if (!n && !listy && /이\s*공고|정정|마감\s*(언제|이야|일|까지)|언제\s*마감|(추정\s*가격|기초\s*금액|예정\s*가격|a값|에이값).*얼마|기준\s*점수|통과\s*(점수|기준)|참가할\s*수|입찰할\s*수|(면허|지역)\s*조건|서류/i.test(q)) {
+    return { text: "어느 공고에 대한 질문인지 알 수 없어 답하지 못했습니다.\n공고 상세에서 '💬 이 공고에 대해 묻기'를 누르거나, 질문에 공고번호(예: E012608362)를 넣어 주세요.", sources: [] };
   }
 
   // 3) 공고 찾기·개수
