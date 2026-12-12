@@ -307,7 +307,7 @@ def calculate(db, notice_no, inputs, company_id=None):
     ev = notices_api.get_evaluation(db, notice_no)
     if ev is None:
         return None
-    if not ev["rules"] and company_id and not ev.get("pq"):  # PQ 는 올린 기준서로도 계산 안 함
+    if not ev["rules"] and company_id and not ev.get("pq") and not ev.get("under_review"):
         from backend import uploaded_criteria
         ev = uploaded_criteria.evaluation(db, company_id, notice_no) or ev
     if not ev["rules"]:

@@ -105,7 +105,8 @@ def list_reviews(db, user, kind, now=None):
         r = db.execute("SELECT * FROM admin_review WHERE notice_no=? AND kind=?", (no, kind)).fetchone()
         out.append({"notice_no": no, "title": n["title"], "attend_req_close_at": n["attend_req_close_at"],
                     "status": _state(r), "draft_count": len(json.loads(r["draft"])) if r else 0,
-                    "live_count": db.execute(LIVE_COUNT[kind], (no,)).fetchone()[0],
+                    "live_count": 0 if awaiting_publication(db, kind, no) else
+                                  db.execute(LIVE_COUNT[kind], (no,)).fetchone()[0],
                     "updated_at": r["updated_at"] if r else None, "published_at": r["published_at"] if r else None,
                     "llm": llm_state(db, kind, no), "source": source_state(db, kind, no)})
     order = {"TODO": 0, "DRAFT": 1, "PUBLISHED": 2}
@@ -114,7 +115,7 @@ def list_reviews(db, user, kind, now=None):
 
 
 def _live(db, kind, notice_no):
-    """지금 사용자에게 보이는 내용을 초안 형식으로"""
+    """현재 저장된 결과를 편집 초안 형식으로 (공개 여부는 호출자가 판단)."""
     if kind == "documents":
         return [dict(r) for r in db.execute("""
             SELECT stage, submit_to, name, requirement_type, alternative_group, condition_note, validity_note,
@@ -183,9 +184,10 @@ def get_review(db, user, kind, notice_no):
     if n is None:
         return None
     r = db.execute("SELECT * FROM admin_review WHERE notice_no=? AND kind=?", (notice_no, kind)).fetchone()
-    live = _live(db, kind, notice_no)
+    current = _live(db, kind, notice_no)
+    live = [] if awaiting_publication(db, kind, notice_no) else current
     return {"kind": kind, **dict(n), "status": _state(r),
-            "draft": json.loads(r["draft"]) if r else live, "draft_source": r["draft_source"] if r else None,
+            "draft": json.loads(r["draft"]) if r else current, "draft_source": r["draft_source"] if r else None,
             "live": live, "updated_at": r["updated_at"] if r else None,
             "published_at": r["published_at"] if r else None,
             "llm": llm_state(db, kind, notice_no, detail=True), "source": source_state(db, kind, notice_no),
@@ -509,9 +511,41 @@ def restore(db, user, kind, notice_no, body):
     return out
 
 
+def awaiting_publication(db, kind, notice_no):
+    """LLM 검토 대상의 미승인 파서 결과는 공개하지 않는다 (#140).
+
+    이미 승인한 공개본은 재편집 중에도 유지한다. 등록 유형 서류 목록과
+    전체 초안 정책 적용 전 공고는 기존 공개 정책을 유지한다.
+    """
+    review = db.execute("SELECT published_at FROM admin_review WHERE notice_no=? AND kind=?",
+                        (notice_no, kind)).fetchone()
+    if review and review["published_at"]:
+        return False
+    if kind == "documents":
+        from backend import document_sets
+        if document_sets.for_notice(db, notice_no)["mode"] == "LIST":
+            return False
+    if review or db.execute("SELECT 1 FROM llm_draft_run WHERE notice_no=? AND kind=? LIMIT 1",
+                            (notice_no, kind)).fetchone():
+        return True
+    # 워커가 수집 종료 후 실행되기 전에도 새 정책 대상의 파서 결과를 숨긴다.
+    row = db.execute("SELECT first_seen_at FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone()
+    policy = db.execute("SELECT full_draft_since FROM llm_draft_policy WHERE id=1").fetchone()
+    if not row or not row[0] or not policy:
+        return False
+    try:
+        first, since = (datetime.fromisoformat(value) for value in (row[0], policy[0]))
+        first = first.replace(tzinfo=KST) if first.tzinfo is None else first
+        since = since.replace(tzinfo=KST) if since.tzinfo is None else since
+        return first >= since and db.execute(LIVE_COUNT[kind], (notice_no,)).fetchone()[0] > 0
+    except ValueError:
+        return False
+
+
 def documents_under_review(db, notice_no, items, status):
-    """공고 상세 required_documents.under_review: 원문을 읽었는데 규칙으로 목록을 못 만들었고 아직 관리자가 반영 안 함.
-    원문을 못 받은 공고(수집 전·다운로드 실패)는 검토 목록(TARGETS)에도 없으니 검토 중이 아니다"""
+    """미승인 전체 초안 대상 또는 원문은 읽었지만 규칙 목록이 없는 공고의 검토 안내."""
+    if awaiting_publication(db, "documents", notice_no):
+        return True
     if items or status != "DONE":
         return False
     if not db.execute(f"SELECT 1 FROM bid_notice n WHERE n.notice_no=? AND {_READ}", (notice_no,)).fetchone():

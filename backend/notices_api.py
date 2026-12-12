@@ -156,12 +156,13 @@ def _required_documents(db, notice_no):
         SELECT stage, submit_to, position, name, requirement_type, alternative_group, condition_note, validity_note,
                source_attachment_id, source_location, source_quote, verification_status, updated_by
         FROM required_document_item WHERE notice_no=? ORDER BY stage, position""", (notice_no,))]
+    under_review = admin_review.documents_under_review(db, notice_no, items,
+                                                      cache["analysis_status"] if cache else None)
     return {"status": cache["analysis_status"] if cache else None,
             "analyzed_at": cache["analyzed_at"] if cache else None,
-            "band": cache["document_band"] if cache else None, "note": cache["document_note"] if cache else None,
-            "items": items,
-            "under_review": admin_review.documents_under_review(db, notice_no, items,
-                                                                cache["analysis_status"] if cache else None)}
+            "band": cache["document_band"] if cache and not under_review else None,
+            "note": cache["document_note"] if cache and not under_review else None,
+            "items": [] if under_review else items, "under_review": under_review}
 
 
 FILES_ROOT = Path(__file__).resolve().parents[1]  # 수집기가 local_path 를 이 폴더 기준 상대경로로 저장
@@ -205,6 +206,9 @@ def get_evaluation(db, notice_no):
     if is_pq(db, notice_no):
         return {"notice_no": notice_no, "status": "확인 필요", "reason": PQ_MESSAGE, "summary": None, "rules": [],
                 "pq": True}
+    if admin_review.awaiting_publication(db, "rules", notice_no):
+        return {"notice_no": notice_no, "status": "확인 필요", "reason": "관리자 검토 중",
+                "summary": None, "rules": [], "under_review": True}
     rows = db.execute("""SELECT e.*, a.filename FROM evaluation_rule e LEFT JOIN bid_attachment a ON a.id = e.attachment_id
                          WHERE e.notice_no=? ORDER BY e.position""", (notice_no,)).fetchall()
     if not rows:

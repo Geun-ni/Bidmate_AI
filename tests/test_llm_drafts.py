@@ -176,7 +176,7 @@ class FullDraftTest(unittest.TestCase):
                             "WHERE notice_no=?", ("2026-12-01T09:00:00+09:00", self.old))  # 적용 전 공고
         self.att = self.db.execute("SELECT id FROM bid_attachment WHERE notice_no=? AND doc_kind='NOTICE'",
                                    (self.new,)).fetchone()[0]
-        self.parser_docs = notices_api._required_documents(self.db, self.new)["items"]
+        self.parser_docs = admin_review._live(self.db, "documents", self.new)
         self.calls = []
 
     def tearDown(self):
@@ -245,9 +245,10 @@ class FullDraftTest(unittest.TestCase):
         listed = {r["notice_no"]: r for r in admin_review.list_reviews(
             self.db, llm_drafts.SYSTEM, "documents", "2000-01-01")["reviews"]}
         self.assertEqual(listed[self.new]["llm"]["state"], "DONE")
-        # 반영 전에는 사용자 화면에 규칙 목록이 그대로
+        # 미승인 파서 결과는 관리자에게만 남고 공개 목록에서는 숨긴다 (#140).
         self.assertEqual([d["name"] for d in self.parser_docs], ["입찰참가신청서"])
-        self.assertEqual(notices_api._required_documents(self.db, self.new)["items"], self.parser_docs)
+        self.assertEqual(notices_api._required_documents(self.db, self.new)["items"], [])
+        self.assertTrue(notices_api._required_documents(self.db, self.new)["under_review"])
 
     def test_empty_and_failures_are_not_done(self):
         out = self.run_docs(lambda db, no: self.full(no, [], status="empty") | {"reason": "Model returned no items"},

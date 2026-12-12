@@ -116,7 +116,10 @@ export function criteriaHint(reason = "", notice, { inScoreTab = false } = {}) {
   const hasFile = notice.attachments.some((f) => f.ok && f.kind === "적격심사기준");
   const upload = inScoreTab ? "아래에서 올려 주세요" : "점수 계산 탭에서 올려 주세요";
   let lines;
-  if (/AI 분석 대기/.test(reason) && hasFile) {
+  if (reason === "관리자 검토 중") {
+    lines = ["관리자가 기준서와 배점을 확인하고 있습니다. 확인 후 반영되면 점수를 계산할 수 있습니다.",
+      "그동안 아래 기준서를 열어 배점을 직접 확인하세요."];
+  } else if (/AI 분석 대기/.test(reason) && hasFile) {
     lines = [
       "기준서 파일은 받았지만 배점표 모양이 달라 자동으로 읽지 못했습니다.",
       "관리자가 기준서를 확인해 배점을 등록하는 중이며, 등록되면 이곳에서 바로 계산할 수 있습니다.",

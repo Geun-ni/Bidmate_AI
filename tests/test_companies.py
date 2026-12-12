@@ -39,6 +39,21 @@ class CompanyTest(unittest.TestCase):
         self.db.close()
         shutil.rmtree(self.tmp, ignore_errors=True)
 
+    def test_saved_scores_hidden_when_notice_enters_review(self):
+        c = companies_api.create_company(self.db, self.body, self.user)
+        cid, no = c["company_id"], "E012608220"
+        companies_api.save_evaluation(self.db, cid, no, {"bid_price": 1}, self.user)
+        self.db.execute("UPDATE company_evaluation_draft SET item_scores='[{\"score\":95}]', total_score=95 "
+                        "WHERE company_id=? AND notice_no=?", (cid, no))
+        self.db.execute("DELETE FROM admin_review WHERE notice_no=? AND kind='rules'", (no,))
+        self.db.execute("INSERT INTO llm_draft_run (notice_no,kind,state,queued_at,state_updated_at) "
+                        "VALUES (?,'rules','QUEUED','now','now')", (no,))
+        draft = companies_api.get_evaluation_draft(self.db, cid, no, self.user)
+        self.assertEqual(draft["inputs"], {"bid_price": 1})
+        self.assertEqual(draft["item_scores"], [])
+        self.assertIsNone(draft["total_score"])
+        self.assertEqual(draft["calculation_status"], "ON_HOLD")
+
     def test_create_and_get(self):
         c = companies_api.create_company(self.db, self.body, self.user)
         self.assertEqual(c["business_registration_no"], "1234567890")

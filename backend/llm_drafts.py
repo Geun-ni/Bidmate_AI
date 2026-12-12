@@ -13,7 +13,7 @@
 - 실패한 공고는 다음 날 다시 (같은 날 반복 호출 안 함).
 - 최초 AI 응답(original_result)과 검증 통과 목록을 이력에 그대로 남긴다. 관리자가 고쳐도 이력은 안 바뀐다.
 - 실제 표(required_document_item·evaluation_rule)에는 안 넣는다. 관리자가 반영해야 사용자에게 보인다.
-  그때까지 사용자 화면에는 규칙으로 만든 목록이 그대로 보인다.
+  그때까지 미승인 규칙 결과도 숨긴다. 이미 승인한 공개본과 등록 유형 서류 목록은 유지한다.
 
     python -m backend.llm_drafts                      # 자동 대상
     python -m backend.llm_drafts --notice E012608553  # 이 공고만 (오늘 실패했어도)

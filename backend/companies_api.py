@@ -14,7 +14,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from backend import auth, notices_api, nts, scoring
+from backend import admin_review, auth, notices_api, nts, scoring
 from backend.db.init_db import DEFAULT_DB_PATH
 
 
@@ -458,4 +458,6 @@ def get_evaluation_draft(db, company_id, notice_no, user):
     draft = dict(row)
     draft["inputs"] = json.loads(draft["inputs"])
     draft["item_scores"] = json.loads(draft["item_scores"])
+    if admin_review.awaiting_publication(db, "rules", notice_no):
+        draft.update(item_scores=[], total_score=None, calculation_status="ON_HOLD")
     return draft

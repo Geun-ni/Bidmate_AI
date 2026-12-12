@@ -14,7 +14,7 @@ from ai import rag_index
 from ai.env import load_env
 from ai.llm_documents import DEFAULT_MODEL, call_openai, parse_response
 from ai.llm_usage import event
-from backend import notices_api, schedule
+from backend import admin_review, notices_api, schedule
 
 
 LOG = logging.getLogger(__name__)
@@ -155,11 +155,7 @@ def direct_answer(db, question, no, notice):
             return response("\n".join(lines), [source(no, f"공고 기본정보 · {label}", field) for field, label in fields])
     if re.search(r"통과\s*(?:점수|기준)|커트라인|기준\s*점수", question) and not re.search(
             r"산식|배점|비교|구간|계산|경우|차이|이유", question):
-        rows = db.execute("""SELECT e.parameters,e.verification_status,e.source_location,a.filename
-            FROM evaluation_rule e LEFT JOIN bid_attachment a
-              ON a.id=e.attachment_id AND a.notice_no=e.notice_no
-            WHERE e.notice_no=? AND e.category='PASS_SCORE'
-              AND (e.source_sha256 IS NULL OR e.source_sha256=a.sha256)""", (no,)).fetchall()
+        rows = list(evaluation_rows(db, no, pass_only=True))
         if len(rows) == 1 and rows[0]["parameters"]:
             row = rows[0]
             try:
@@ -197,6 +193,8 @@ def participation_answer(no, notice, restrictions, refs):
 
 
 def evaluation_rows(db, no, pass_only=False):
+    if admin_review.awaiting_publication(db, "rules", no):
+        return []
     return db.execute("""SELECT e.item_name,e.category,e.max_score,e.formula,e.parameters,
         e.rounding_digits,e.rounding_mode,e.verification_status,e.source_location,e.source_quote,a.filename
         FROM evaluation_rule e LEFT JOIN bid_attachment a
@@ -255,6 +253,8 @@ def matching_rows(rows, terms, required, limit):
 
 
 def document_rows(db, no):
+    if admin_review.awaiting_publication(db, "documents", no):
+        return []
     columns = {row[1] for row in db.execute("PRAGMA table_info(required_document_item)")}
     quote = "i.source_quote" if "source_quote" in columns else "NULL"
     freshness = ("AND (i.source_sha256 IS NULL OR i.source_sha256=a.sha256)"

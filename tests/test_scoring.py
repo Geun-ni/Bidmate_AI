@@ -7,10 +7,13 @@
 기준치 부채비율 120.77%·유동비율 142.57% / 통과 95점. A값 10,171,627원, 사정액 271,946,271원.
 """
 import json
+import shutil
+import tempfile
 import unittest
+from pathlib import Path
 
 from backend import notices_api, scoring
-from backend.db.init_db import DEFAULT_DB_PATH
+from backend.db.init_db import DEFAULT_DB_PATH, init_db
 
 NOTICE = "E012608220"
 A = 10_171_627
@@ -35,7 +38,13 @@ def full_inputs(**over):
 @unittest.skipUnless(DEFAULT_DB_PATH.exists(), "수집 DB 없음")
 class ScoringTest(unittest.TestCase):
     def setUp(self):
-        self.db = notices_api.connect()
+        # 공개 정책을 조회하므로 최신 스키마를 적용한 사본에서 계산한다.
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        path = Path(self.tmp.name) / "t.sqlite3"
+        shutil.copy(DEFAULT_DB_PATH, path)
+        init_db(path).close()
+        self.db = notices_api.connect(path)
 
     def tearDown(self):
         self.db.close()
