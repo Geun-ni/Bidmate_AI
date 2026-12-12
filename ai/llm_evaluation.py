@@ -42,7 +42,11 @@ SCHEMA = {"type": "object", "additionalProperties": False, "required": ["issues"
                          "rows": {"type": "array", "items": {"type": "object",
                                   "additionalProperties": False, "required": list(ROW_FIELDS),
                                   "properties": ROW_FIELDS}}}}
-PRICE_BOUND = re.compile(r"추정\s*가격\s*(?:이|은|:)?\s*([0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?)\s*(억|만)?\s*원\s*(이상|초과|이하|미만)")
+PRICE_BOUND = re.compile(r"([0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?)\s*(억|만)?\s*원\s*(이상|초과|이하|미만)")
+PRICE_BAND = re.compile(
+    rf"추정\s*가격\s*(?:이|은|:)?\s*{PRICE_BOUND.pattern}"
+    rf"(?:\s*(?:(?:[,/·]|및|이고|이면서|하고)\s*)?{PRICE_BOUND.pattern})?"
+)
 
 
 def source_version(sources, rows=()):
@@ -150,13 +154,12 @@ def validate_price_band(band, source, price):
         if bound is not None and (type(bound) is not int or bound < 0 or type(band.get(key)) is not bool):
             raise ValueError("Price band requires won amounts and explicit boundary inclusivity")
     lo, hi = bounds
-    matches = PRICE_BOUND.findall(quote)
-    if len(matches) == 1:
-        value, unit, relation = matches[0]
-        amount = Decimal(value.replace(",", "")) * {"억": 100000000, "만": 10000, "": 1}[unit]
-        key = "min" if relation in ("이상", "초과") else "max"
-        if band.get(f"{key}_krw") != amount or band.get(f"{key}_inclusive") != (relation in ("이상", "이하")):
-            raise ValueError("Price band does not match the quoted amount or boundary")
+    for clause in PRICE_BAND.finditer(quote):
+        for value, unit, relation in PRICE_BOUND.findall(clause.group()):
+            amount = Decimal(value.replace(",", "")) * {"억": 100000000, "만": 10000, "": 1}[unit]
+            key = "min" if relation in ("이상", "초과") else "max"
+            if band.get(f"{key}_krw") != amount or band.get(f"{key}_inclusive") != (relation in ("이상", "이하")):
+                raise ValueError("Price band does not match the quoted amount or boundary")
     if lo is not None and hi is not None and (
             lo > hi or (lo == hi and not (band["min_inclusive"] and band["max_inclusive"]))):
         raise ValueError("Price band has an empty range")
@@ -218,7 +221,7 @@ def validate(result, mode, sources, existing, presumed_price=None, *, allow_empt
                 raise ValueError("parameters must be a JSON object string")
             if "price_band" in params:
                 validate_price_band(params["price_band"], source["content"], presumed_price)
-        if PRICE_BOUND.search(row["source_quote"]) and "price_band" not in params:
+        if PRICE_BAND.search(row["source_quote"]) and "price_band" not in params:
             raise ValueError("An explicitly quoted price band must be supplied")
         if row["category"] == "PASS_SCORE":
             score = params.get("pass_score")
