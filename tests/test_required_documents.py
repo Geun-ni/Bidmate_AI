@@ -38,7 +38,7 @@ class RequiredDocumentsTest(unittest.TestCase):
     def test_not_analyzed_yet(self):
         self.assertEqual(notices_api.get_notice(self.db, self.no)["required_documents"],
                          {"status": None, "analyzed_at": None, "band": None, "note": None, "items": [],
-                          "under_review": False})
+                          "under_review": False, "review_reason": None})
 
     def test_rule_saves_parser_items(self):
         analyze_notice(self.db, self.no)

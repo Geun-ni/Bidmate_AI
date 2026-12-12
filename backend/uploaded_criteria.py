@@ -77,6 +77,9 @@ def _row(db, company_id, notice_no):
 
 def evaluation(db, company_id, notice_no):
     """업로드한 기준서의 배점·산식 (notices_api.get_evaluation 과 같은 모양) 또는 None. 권한 확인은 호출자가 한다."""
+    public = notices_api.get_evaluation(db, notice_no)
+    if public and public.get("under_review"):
+        return public
     row = _row(db, company_id, notice_no)
     if row is None:
         return None

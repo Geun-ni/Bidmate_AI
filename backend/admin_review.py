@@ -10,12 +10,14 @@
     python -m backend.admin_review import --kind rules <초안 파일…>                # LLM 초안 → 임시 저장(DRAFT)
 """
 import argparse
+import hashlib
 import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from backend.db.init_db import DEFAULT_DB_PATH, init_db
+from backend.db.tx import read_snapshot, write_lock
 
 KINDS = ("documents", "rules")
 STAGES = ("BASIC", "ELIGIBILITY", "QUALIFICATION", "SUPERVISOR")
@@ -24,6 +26,9 @@ REQUIREMENTS = ("REQUIRED", "CONDITIONAL", "OPTIONAL")
 CATEGORIES = ("PRICE", "PERFORMANCE", "MANAGEMENT", "OFFICE", "BONUS", "PENALTY", "PASS_SCORE")
 RULE_TYPES = ("GROUP", "FORMULA", "TABLE", "FIXED", "THRESHOLD")
 ROUNDING = ("ROUND", "FLOOR", "CEIL")
+# 화면이 본 버전(관리자 source_version·draft_version, 점수 rules_version)이 없는 요청도 거부할지.
+# 버전을 보내는 화면이 배포되면 True 로 바꾼다. 그 전에는 보낸 버전만 비교한다 (정정된 공고의 관리자 저장·반영은 항상 필수)
+REQUIRE_VERSIONS = False
 
 
 class ReviewError(ValueError):
@@ -77,9 +82,17 @@ LIVE_COUNT = {"documents": "SELECT count(*) FROM required_document_item WHERE no
               "rules": "SELECT count(*) FROM evaluation_rule WHERE notice_no=?"}
 
 
-def _state(row):
-    """검토 전(TODO) / 임시 저장(DRAFT) / 반영됨(PUBLISHED). 반영 후 다시 저장하면 DRAFT + published_at 있음"""
-    return row["status"] if row else "TODO"
+def _state(db, row):
+    """검토 전(TODO) / 임시 저장(DRAFT) / 반영됨(PUBLISHED). 반영 후 다시 저장하면 DRAFT + published_at 있음.
+    정정공고로 다시 검토해야 하는 공고(reopened_at), 승인한 뒤 원문이 바뀐 공고는 검토 전"""
+    if row is None or row["reopened_at"] or (row["published_at"] and _approval_outdated(db, row)):
+        return "TODO"
+    return row["status"]
+
+
+def _approval_outdated(db, row):
+    """승인할 때 본 원문(published_source_sha)이 지금 원문과 다르거나, 그 기록이 없음"""
+    return row["published_source_sha"] != source_fingerprint(db, row["notice_no"])
 
 
 def list_reviews(db, user, kind, now=None):
@@ -91,10 +104,12 @@ def list_reviews(db, user, kind, now=None):
     nos = {r[0] for r in db.execute(TARGETS[kind], {"now": now})}
     nos |= {r[0] for r in db.execute(f"SELECT r.notice_no FROM admin_review r JOIN bid_notice n USING(notice_no) "
                                      f"WHERE r.kind=? AND {_NOT_PQ}", (kind,))}
-    # AI 초안 대상이 된 공고 (규칙 행이 있어도 전체 초안을 만드는 공고, #140)
-    nos |= {r[0] for r in db.execute(f"SELECT DISTINCT r.notice_no FROM llm_draft_run r JOIN bid_notice n "
-                                     f"USING(notice_no) WHERE r.kind=:kind AND {_OPEN} AND {_NOT_PQ}",
-                                     {"kind": kind, "now": now})}
+    # AI 초안 대상이 된 공고 (규칙 행이 있어도 전체 초안을 만드는 공고, #140).
+    # 단 지금은 검토 없이 바로 공개되는 공고(정정 뒤 완전 추출 등)는 예전 실행 기록만으로 보여 주지 않는다
+    ran = {r[0] for r in db.execute(f"SELECT DISTINCT r.notice_no FROM llm_draft_run r JOIN bid_notice n "
+                                    f"USING(notice_no) WHERE r.kind=:kind AND {_OPEN} AND {_NOT_PQ}",
+                                    {"kind": kind, "now": now})}
+    nos |= {no for no in ran - nos if not publishes_without_review(db, kind, no)}
     # 상세 수집을 마쳤는데 필요한 원문이 없는 공고 (받기 실패·첨부 없음): 관리자가 파일을 올릴 수 있게 보여 준다 (#181)
     found = " OR ".join(f"n.{FOUND[doc]} = 0" for doc in NEEDS[kind])
     nos |= {r[0] for r in db.execute(f"SELECT n.notice_no FROM bid_notice n WHERE n.last_collected_at IS NOT NULL "
@@ -104,8 +119,9 @@ def list_reviews(db, user, kind, now=None):
         n = db.execute("SELECT title, attend_req_close_at FROM bid_notice WHERE notice_no=?", (no,)).fetchone()
         r = db.execute("SELECT * FROM admin_review WHERE notice_no=? AND kind=?", (no, kind)).fetchone()
         out.append({"notice_no": no, "title": n["title"], "attend_req_close_at": n["attend_req_close_at"],
-                    "status": _state(r), "draft_count": len(json.loads(r["draft"])) if r else 0,
-                    "live_count": db.execute(LIVE_COUNT[kind], (no,)).fetchone()[0],
+                    "status": _state(db, r), "draft_count": len(json.loads(r["draft"])) if r else 0,
+                    "live_count": 0 if awaiting_publication(db, kind, no) else
+                                  db.execute(LIVE_COUNT[kind], (no,)).fetchone()[0],
                     "updated_at": r["updated_at"] if r else None, "published_at": r["published_at"] if r else None,
                     "llm": llm_state(db, kind, no), "source": source_state(db, kind, no)})
     order = {"TODO": 0, "DRAFT": 1, "PUBLISHED": 2}
@@ -114,7 +130,7 @@ def list_reviews(db, user, kind, now=None):
 
 
 def _live(db, kind, notice_no):
-    """지금 사용자에게 보이는 내용을 초안 형식으로"""
+    """현재 저장된 결과를 편집 초안 형식으로 (공개 여부는 호출자가 판단)."""
     if kind == "documents":
         return [dict(r) for r in db.execute("""
             SELECT stage, submit_to, name, requirement_type, alternative_group, condition_note, validity_note,
@@ -178,16 +194,28 @@ def get_review(db, user, kind, notice_no):
     """GET /api/admin/reviews/<kind>/<공고번호> — 공고 정보·첨부·초안(없으면 지금 반영된 내용)"""
     _require_admin(user)
     kind = _kind(kind)
+    with read_snapshot(db):  # 초안·원문 버전·공개본이 서로 다른 시점이 되지 않게
+        return _review(db, kind, notice_no)
+
+
+def _review(db, kind, notice_no):
     n = db.execute("SELECT notice_no, title, presumed_price, attend_req_close_at FROM bid_notice WHERE notice_no=?",
                    (notice_no,)).fetchone()
     if n is None:
         return None
     r = db.execute("SELECT * FROM admin_review WHERE notice_no=? AND kind=?", (notice_no, kind)).fetchone()
-    live = _live(db, kind, notice_no)
-    return {"kind": kind, **dict(n), "status": _state(r),
-            "draft": json.loads(r["draft"]) if r else live, "draft_source": r["draft_source"] if r else None,
+    current = _live(db, kind, notice_no)
+    live = [] if awaiting_publication(db, kind, notice_no) else current
+    return {"kind": kind, **dict(n), "status": _state(db, r),
+            "draft": json.loads(r["draft"]) if r else current, "draft_source": r["draft_source"] if r else None,
             "live": live, "updated_at": r["updated_at"] if r else None,
             "published_at": r["published_at"] if r else None,
+            # 화면이 저장할 때 그대로 돌려보낸다 (save_draft). 그사이 정정공고로 원문이 바뀌면 저장을 거부
+            "source_version": source_fingerprint(db, notice_no),
+            "draft_version": _draft_version(r),
+            # 편집기의 초안이 지금 원문보다 먼저(정정 전 원문으로) 작성됐는지. 정정 뒤에도 예전 초안이 편집기에 남는다
+            "draft_outdated": bool(r is not None and (r["reopened_at"] or (
+                r["draft_source_sha"] and r["draft_source_sha"] != source_fingerprint(db, notice_no)))),
             "llm": llm_state(db, kind, notice_no, detail=True), "source": source_state(db, kind, notice_no),
             "attachments": [{**dict(a), "url": f"/api/attachments/{a['id']}"} for a in db.execute(
                 """SELECT id, filename, doc_kind, source FROM bid_attachment WHERE notice_no=? AND download_status='SUCCESS'
@@ -279,25 +307,62 @@ CHECK = {"documents": check_documents, "rules": check_rules}
 
 
 # ------------------------------------------------------------------ 저장·반영
+def _check_source_version(db, notice_no, version):
+    """관리자 화면이 연 때의 원문 버전(get_review 의 source_version)과 지금 원문이 같은지.
+    정정 전에 열어 둔 화면(다른 탭 포함)에서 저장하면 옛 산식·서류가 새 원문 이름으로 다시 반영될 수 있다.
+    화면이 버전을 보내면 항상 비교한다. 없으면 정정된 공고이거나 REQUIRE_VERSIONS 일 때 거부"""
+    if version is not None:
+        if version != source_fingerprint(db, notice_no):
+            raise ReviewError("검토 화면을 연 뒤 첨부 원문이 바뀌었습니다(정정공고). 화면을 새로고침해 새 원문으로 다시 작성하세요.")
+        return
+    if REQUIRE_VERSIONS or _corrected(db, notice_no):
+        raise ReviewError("검토 화면이 보고 있는 원문 버전이 있어야 저장할 수 있습니다. 화면을 새로고침한 뒤 저장하세요.")
+
+
+def _draft_version(r):
+    """저장된 초안의 지문 (내용·저장 시각·저장한 사람). 초 단위 시각만으로는 같은 초에 바뀐 걸 못 가린다"""
+    if r is None:
+        return None
+    raw = json.dumps([r["draft"], r["updated_at"], r["updated_by"], r["draft_source"]], ensure_ascii=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def _corrected(db, notice_no):
+    """정정으로 첨부 원문이 바뀐 적 있는 공고. 수집기가 아직 재검토 전환을 끝내지 못한 것(받은 원문 ≠ 처리한 원문)도 포함"""
+    row = db.execute("SELECT source_changed_at, processed_source_sha FROM bid_notice WHERE notice_no=?",
+                     (notice_no,)).fetchone()
+    if not row:
+        return False
+    return bool(row[0]) or (row[1] is not None and row[1] != attachment_version(db, notice_no))
+
+
 def save_draft(db, user, kind, notice_no, body, source="ADMIN", llm_run_id=None):
     """PUT /api/admin/reviews/<kind>/<공고번호> {"items": [...]} — 임시 저장 (사용자에게 안 보임)"""
     _require_admin(user)
     kind = _kind(kind)
-    if not db.execute("SELECT 1 FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone():
-        return None
-    items = (body or {}).get("items")
-    if not isinstance(items, list):
-        raise ReviewError("items 는 목록이어야 합니다.")
-    draft = CHECK[kind](db, notice_no, items)
-    with db:
-        db.execute("""INSERT INTO admin_review (notice_no, kind, status, draft, draft_source, updated_at, updated_by,
-                      llm_run_id) VALUES (?,?,'DRAFT',?,?,?,?,?) ON CONFLICT(notice_no, kind) DO UPDATE SET
-                      status='DRAFT', draft=excluded.draft, draft_source=excluded.draft_source,
-                      updated_at=excluded.updated_at, updated_by=excluded.updated_by,
-                      llm_run_id=coalesce(excluded.llm_run_id, admin_review.llm_run_id)""",
-                   (notice_no, kind, json.dumps(draft, ensure_ascii=False), source, _now(), user.get("user_id"),
-                    llm_run_id))
+    with write_lock(db):
+        if not db.execute("SELECT 1 FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone():
+            return None
+        items = (body or {}).get("items")
+        if not isinstance(items, list):
+            raise ReviewError("items 는 목록이어야 합니다.")
+        if source != "LLM":  # AI 초안은 부르는 쪽이 같은 잠금 안에서 원문 버전을 확인한다 (llm_drafts._stale, restore)
+            _check_source_version(db, notice_no, (body or {}).get("source_version"))
+        store_draft(db, user, kind, notice_no, items, source, llm_run_id)
     return get_review(db, user, kind, notice_no)
+
+
+def store_draft(db, user, kind, notice_no, items, source, llm_run_id=None):
+    """초안 검사 후 저장. write_lock 안에서만 부른다 (commit 하지 않는다)"""
+    draft = CHECK[kind](db, notice_no, items)
+    db.execute("""INSERT INTO admin_review (notice_no, kind, status, draft, draft_source, updated_at, updated_by,
+                  llm_run_id, draft_source_sha) VALUES (?,?,'DRAFT',?,?,?,?,?,?) ON CONFLICT(notice_no, kind) DO UPDATE SET
+                  status='DRAFT', draft=excluded.draft, draft_source=excluded.draft_source,
+                  updated_at=excluded.updated_at, updated_by=excluded.updated_by, reopened_at=NULL,
+                  draft_source_sha=excluded.draft_source_sha,
+                  llm_run_id=coalesce(excluded.llm_run_id, admin_review.llm_run_id)""",
+               (notice_no, kind, json.dumps(draft, ensure_ascii=False), source, _now(), user.get("user_id"),
+                llm_run_id, source_fingerprint(db, notice_no)))
 
 
 def _sha(db, attachment_id):
@@ -338,28 +403,57 @@ def _publish_rules(db, notice_no, rows, now):
         ids.append(cur.lastrowid)
 
 
-def publish(db, user, kind, notice_no):
-    """POST /api/admin/reviews/<kind>/<공고번호>/publish — 임시 저장한 초안을 사용자 화면에 반영"""
+def publish(db, user, kind, notice_no, body=None):
+    """POST /api/admin/reviews/<kind>/<공고번호>/publish — 임시 저장한 초안을 사용자 화면에 반영.
+    body {"source_version", "draft_version"}: 화면이 연 원문·초안 (get_review). 보내면 지금과 같아야 반영한다"""
     _require_admin(user)
     kind = _kind(kind)
-    r = db.execute("SELECT * FROM admin_review WHERE notice_no=? AND kind=?", (notice_no, kind)).fetchone()
-    if r is None:
-        if not db.execute("SELECT 1 FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone():
+    with write_lock(db):  # 버전 확인부터 공개까지 그사이 원문·초안이 바뀌지 않게
+        if not _publish(db, user, kind, notice_no, body):
             return None
-        raise ReviewError("저장한 초안이 없습니다. 먼저 저장하세요.")
-    draft = CHECK[kind](db, notice_no, json.loads(r["draft"]))  # 저장 뒤 첨부가 바뀌었을 수도 있어 다시 검사
-    now = _now()
-    with db:
-        (_publish_documents if kind == "documents" else _publish_rules)(db, notice_no, draft, now)
-        db.execute("UPDATE admin_review SET status='PUBLISHED', published_at=?, published_by=? WHERE notice_no=? AND kind=?",
-                   (now, user.get("user_id"), notice_no, kind))
-        db.execute("""INSERT INTO admin_review_publish (notice_no, kind, llm_run_id, items, published_at, published_by)
-                      VALUES (?,?,?,?,?,?)""",  # 반영할 때마다 남긴다 → 최초 AI 초안과 비교 (#140)
-                   (notice_no, kind, r["llm_run_id"], json.dumps(draft, ensure_ascii=False), now, user.get("user_id")))
     return get_review(db, user, kind, notice_no)
 
 
+def _publish(db, user, kind, notice_no, body):
+    r = db.execute("SELECT * FROM admin_review WHERE notice_no=? AND kind=?", (notice_no, kind)).fetchone()
+    if r is None:
+        if not db.execute("SELECT 1 FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone():
+            return False
+        raise ReviewError("저장한 초안이 없습니다. 먼저 저장하세요.")
+    stale = ReviewError("정정공고로 첨부 원문이 바뀌었습니다. 새 원문으로 초안을 다시 저장한 뒤 반영하세요.")
+    if r["reopened_at"]:  # 정정 전에 열어 둔 화면에서 옛 초안을 반영하는 것을 막는다
+        raise stale
+    if r["draft_source_sha"] and r["draft_source_sha"] != source_fingerprint(db, notice_no):
+        raise stale  # 옛 원문으로 저장한 초안
+    body = body or {}
+    source_version, draft_version = body.get("source_version"), body.get("draft_version")
+    if (REQUIRE_VERSIONS or _corrected(db, notice_no)) and (source_version is None or draft_version is None):
+        # 화면이 본 원문·초안을 알려 줘야 반영한다 (다른 탭에서 바뀐 초안, 정정 전 화면 등)
+        raise ReviewError("검토 화면이 보고 있는 원문·초안 버전이 있어야 반영할 수 있습니다. 화면을 새로고침한 뒤 반영하세요.")
+    if source_version is not None:
+        _check_source_version(db, notice_no, source_version)
+    if draft_version is not None and draft_version != _draft_version(r):
+        raise ReviewError("화면을 연 뒤 초안이 바뀌었습니다(AI 초안·다른 탭 저장 등). 화면을 새로고침해 확인한 뒤 반영하세요.")
+    draft = CHECK[kind](db, notice_no, json.loads(r["draft"]))  # 저장 뒤 첨부가 바뀌었을 수도 있어 다시 검사
+    now = _now()
+    (_publish_documents if kind == "documents" else _publish_rules)(db, notice_no, draft, now)
+    db.execute("""UPDATE admin_review SET status='PUBLISHED', published_at=?, published_by=?, published_source_sha=?
+                  WHERE notice_no=? AND kind=?""",
+               (now, user.get("user_id"), source_fingerprint(db, notice_no), notice_no, kind))
+    db.execute("""INSERT INTO admin_review_publish (notice_no, kind, llm_run_id, items, published_at, published_by)
+                  VALUES (?,?,?,?,?,?)""",  # 반영할 때마다 남긴다 → 최초 AI 초안과 비교 (#140)
+               (notice_no, kind, r["llm_run_id"], json.dumps(draft, ensure_ascii=False), now, user.get("user_id")))
+    return True
+
+
 # ------------------------------------------------------------------ AI 초안 이력: 비교·불러오기 (#140 2차)
+def attachment_version(db, notice_no):
+    """정정 감지용 첨부 내용 버전: 성공한 첨부의 sha256 을 정렬해 이은 값."""
+    shas = [r[0] for r in db.execute("SELECT sha256 FROM bid_attachment WHERE notice_no=? AND sha256 IS NOT NULL "
+                                     "ORDER BY sha256", (notice_no,))]
+    return ",".join(shas)
+
+
 def source_fingerprint(db, notice_no):
     """받은 첨부 [[id, sha256], …] (JSON). 정정공고로 첨부가 바뀌면 달라진다"""
     return json.dumps([list(r) for r in db.execute(
@@ -489,29 +583,96 @@ def restore(db, user, kind, notice_no, body):
     AI 를 다시 부르지 않고, 공개 목록은 관리자가 다시 반영할 때까지 그대로"""
     _require_admin(user)
     kind = _kind(kind)
-    if not db.execute("SELECT 1 FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone():
-        return None
-    run_id = (body or {}).get("run_id")
-    run = db.execute("SELECT * FROM llm_draft_run WHERE id=?", (run_id,)).fetchone() if type(run_id) is int else None
-    if run is None or run["notice_no"] != notice_no or run["kind"] != kind:
-        raise ReviewError("이 공고의 AI 초안 실행이 아닙니다.")
-    items = json.loads(run["items"] or "[]")
-    if run["state"] != "DONE" or not items:
-        raise ReviewError("검증을 통과한 AI 초안이 없는 실행입니다.")
-    if run["source_sha"] is None:
-        raise ReviewError("원문 버전 기록이 없는 실행이라 불러올 수 없습니다.")
-    if run["source_sha"] != source_fingerprint(db, notice_no):
-        raise ReviewError("AI 초안을 만든 뒤 첨부 원문이 바뀌었습니다(정정공고). 새 원문으로 초안을 다시 만들어야 합니다.")
-    out = save_draft(db, user, kind, notice_no, {"items": items}, source="LLM", llm_run_id=run_id)
-    with db:
+    with write_lock(db):
+        if not db.execute("SELECT 1 FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone():
+            return None
+        run_id = (body or {}).get("run_id")
+        run = db.execute("SELECT * FROM llm_draft_run WHERE id=?", (run_id,)).fetchone() if type(run_id) is int else None
+        if run is None or run["notice_no"] != notice_no or run["kind"] != kind:
+            raise ReviewError("이 공고의 AI 초안 실행이 아닙니다.")
+        items = json.loads(run["items"] or "[]")
+        if run["state"] != "DONE" or not items:
+            raise ReviewError("검증을 통과한 AI 초안이 없는 실행입니다.")
+        if run["source_sha"] is None:
+            raise ReviewError("원문 버전 기록이 없는 실행이라 불러올 수 없습니다.")
+        if run["source_sha"] != source_fingerprint(db, notice_no):
+            raise ReviewError("AI 초안을 만든 뒤 첨부 원문이 바뀌었습니다(정정공고). 새 원문으로 초안을 다시 만들어야 합니다.")
+        store_draft(db, user, kind, notice_no, items, "LLM", run_id)
         db.execute("INSERT INTO admin_review_restore (notice_no, kind, llm_run_id, restored_at, restored_by) "
                    "VALUES (?,?,?,?,?)", (notice_no, kind, run_id, _now(), user.get("user_id")))
-    return out
+    return get_review(db, user, kind, notice_no)
+
+
+def publishes_without_review(db, kind, notice_no):
+    """검토 없이 바로 공개되는 결과: 완전 추출 산식, 등록 유형 서류 목록 (db.row_factory 는 sqlite3.Row)"""
+    if kind == "rules":
+        return rules_complete(db, notice_no)
+    from backend import document_sets
+    return document_sets.for_notice(db, notice_no)["mode"] == "LIST"
+
+
+def rules_complete(db, notice_no):
+    """현재 원문에서 완전 추출한 파서 산식만 바로 공개한다.
+
+    일부 행이 있다는 사실이나 VERIFIED 표시만으로 완전 추출로 보지 않는다.
+    """
+    rows = db.execute("""SELECT count(*) AS total,
+        sum(CASE WHEN e.updated_by='PARSER' AND e.verification_status <> 'REVIEW'
+                  AND a.notice_no=e.notice_no AND a.doc_kind='CRITERIA'
+                  AND a.download_status='SUCCESS' AND c.read_status='SUCCESS' AND c.rule_extracted=1
+                  AND (e.source_sha256 IS NULL OR e.source_sha256=a.sha256)
+                 THEN 1 ELSE 0 END) AS complete
+        FROM evaluation_rule e LEFT JOIN bid_attachment a ON a.id=e.attachment_id
+        LEFT JOIN bid_document_content c ON c.attachment_id=a.id WHERE e.notice_no=?""", (notice_no,)).fetchone()
+    return rows["total"] > 0 and rows["complete"] == rows["total"]
+
+
+def awaiting_publication(db, kind, notice_no):
+    """LLM 검토 대상의 미승인 파서 결과는 공개하지 않는다 (#140).
+
+    이미 승인한 공개본은 재편집 중에도 유지하되, 승인할 때 본 원문이 지금 원문과 같을 때만이다
+    (수집기의 승인 해제가 늦거나 실패해도 옛 승인본이 나가지 않게). 완전 추출 산식과 등록 유형
+    서류 목록은 바로 공개한다. 과거 서류 공고에는 기존 적용 시각을 유지한다.
+    """
+    review = db.execute("SELECT notice_no, published_at, published_source_sha FROM admin_review "
+                        "WHERE notice_no=? AND kind=?", (notice_no, kind)).fetchone()
+    if review and review["published_at"]:
+        return _approval_outdated(db, review)
+    if kind == "rules":
+        if rules_complete(db, notice_no):
+            return False
+        if db.execute(LIVE_COUNT[kind], (notice_no,)).fetchone()[0]:
+            return True
+    if kind == "documents":
+        from backend import document_sets
+        if document_sets.for_notice(db, notice_no)["mode"] == "LIST":
+            return False
+    if review or db.execute("SELECT 1 FROM llm_draft_run WHERE notice_no=? AND kind=? LIMIT 1",
+                            (notice_no, kind)).fetchone():
+        return True
+    # 워커가 수집 종료 후 실행되기 전에도 새 정책 대상의 파서 결과를 숨긴다.
+    row = db.execute("SELECT first_seen_at FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone()
+    policy = db.execute("SELECT full_draft_since FROM llm_draft_policy WHERE id=1").fetchone()
+    if not row or not row[0] or not policy:
+        return False
+    try:
+        first, since = (datetime.fromisoformat(value) for value in (row[0], policy[0]))
+        first = first.replace(tzinfo=KST) if first.tzinfo is None else first
+        since = since.replace(tzinfo=KST) if since.tzinfo is None else since
+        return first >= since and db.execute(LIVE_COUNT[kind], (notice_no,)).fetchone()[0] > 0
+    except ValueError:
+        return False
+
+
+def review_reason(db, kind, notice_no):
+    """검토 중인 이유 → "corrected"(수집기가 정정으로 첨부 원문이 바뀐 것을 기록한 공고) 또는 None"""
+    return "corrected" if _corrected(db, notice_no) else None
 
 
 def documents_under_review(db, notice_no, items, status):
-    """공고 상세 required_documents.under_review: 원문을 읽었는데 규칙으로 목록을 못 만들었고 아직 관리자가 반영 안 함.
-    원문을 못 받은 공고(수집 전·다운로드 실패)는 검토 목록(TARGETS)에도 없으니 검토 중이 아니다"""
+    """미승인 전체 초안 대상 또는 원문은 읽었지만 규칙 목록이 없는 공고의 검토 안내."""
+    if awaiting_publication(db, "documents", notice_no):
+        return True
     if items or status != "DONE":
         return False
     if not db.execute(f"SELECT 1 FROM bid_notice n WHERE n.notice_no=? AND {_READ}", (notice_no,)).fetchone():

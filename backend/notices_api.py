@@ -4,6 +4,7 @@
 - 상세: 면허·적격자격 조건은 SRM 조회가 성공한 경우에만 값을 주고, 조회 전·실패는 '확인 필요'.
 - 업체 매칭 결과가 아니다 (company_bid_eligibility 는 읽지 않음).
 """
+import hashlib
 import json
 import sqlite3
 import traceback
@@ -11,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 from backend import admin_review, participation
+from backend.db.tx import read_snapshot
 from backend.db.init_db import DEFAULT_DB_PATH
 
 SCOPE = """company_id_src = 'COM01' AND purchase_type = 'ConstructionService' AND bid_type = 'QualifiedEval'"""
@@ -142,6 +144,11 @@ def get_notice(db, notice_no):
 
 
 def _required_documents(db, notice_no):
+    with read_snapshot(db):  # 공개 여부 확인과 목록 조회를 같은 시점에
+        return _documents(db, notice_no)
+
+
+def _documents(db, notice_no):
     """제출서류 (required_document_item, 규칙은 analyze_documents 가 저장) → 상세 응답 required_documents.
     status: 분석 상태 (notice_analysis_cache: PENDING·DONE·FAILED·INVALIDATED, 아직 안 했으면 null).
     band: 추정가격 구간마다 목록이 다를 때 구간 이름 (예: 추정가격 50억 이상), note: 목록 참고 문구. 없으면 null.
@@ -156,12 +163,15 @@ def _required_documents(db, notice_no):
         SELECT stage, submit_to, position, name, requirement_type, alternative_group, condition_note, validity_note,
                source_attachment_id, source_location, source_quote, verification_status, updated_by
         FROM required_document_item WHERE notice_no=? ORDER BY stage, position""", (notice_no,))]
+    under_review = admin_review.documents_under_review(db, notice_no, items,
+                                                      cache["analysis_status"] if cache else None)
     return {"status": cache["analysis_status"] if cache else None,
             "analyzed_at": cache["analyzed_at"] if cache else None,
-            "band": cache["document_band"] if cache else None, "note": cache["document_note"] if cache else None,
-            "items": items,
-            "under_review": admin_review.documents_under_review(db, notice_no, items,
-                                                                cache["analysis_status"] if cache else None)}
+            "band": cache["document_band"] if cache and not under_review else None,
+            "note": cache["document_note"] if cache and not under_review else None,
+            "items": [] if under_review else items, "under_review": under_review,
+            # 검토 이유: corrected = 공고가 정정되어 다시 확인 중 (화면 안내 문구용), 그 밖에는 null
+            "review_reason": admin_review.review_reason(db, "documents", notice_no) if under_review else None}
 
 
 FILES_ROOT = Path(__file__).resolve().parents[1]  # 수집기가 local_path 를 이 폴더 기준 상대경로로 저장
@@ -196,6 +206,12 @@ def _rule_node(row):
 
 
 def get_evaluation(db, notice_no):
+    """_evaluation 을 한 시점의 데이터로 (공개 여부 확인과 산식 조회 사이에 원문이 바뀌지 않게)"""
+    with read_snapshot(db):
+        return _evaluation(db, notice_no)
+
+
+def _evaluation(db, notice_no):
     """적격심사 배점·산식 (evaluation_rule) → 계층 구조. 공고가 범위 밖이면 None.
     배점이 없으면 이유(기준서 없음 / 파서가 못 읽어 AI 분석 대기)를 준다."""
     notice = db.execute(f"SELECT notice_no, criteria_doc_found FROM bid_notice WHERE notice_no=? AND {SCOPE}",
@@ -205,6 +221,10 @@ def get_evaluation(db, notice_no):
     if is_pq(db, notice_no):
         return {"notice_no": notice_no, "status": "확인 필요", "reason": PQ_MESSAGE, "summary": None, "rules": [],
                 "pq": True}
+    if admin_review.awaiting_publication(db, "rules", notice_no):
+        return {"notice_no": notice_no, "status": "확인 필요", "reason": "관리자 검토 중",
+                "summary": None, "rules": [], "under_review": True,
+                "review_reason": admin_review.review_reason(db, "rules", notice_no)}
     rows = db.execute("""SELECT e.*, a.filename FROM evaluation_rule e LEFT JOIN bid_attachment a ON a.id = e.attachment_id
                          WHERE e.notice_no=? ORDER BY e.position""", (notice_no,)).fetchall()
     if not rows:
@@ -238,7 +258,21 @@ def build_evaluation(notice_no, rows, source="수집 기준서"):
         "extracted_at": max(r["updated_at"] for r in rows),
     }
     return {"notice_no": notice_no, "status": "확인 필요" if review else "추출됨",
-            "reason": f"원문 확인이 필요한 항목 {review}개" if review else None, "summary": summary, "rules": tree}
+            "reason": f"원문 확인이 필요한 항목 {review}개" if review else None, "summary": summary, "rules": tree,
+            "rules_version": rules_version(tree)}
+
+
+_VERSION_FIELDS = ("key", "category", "name", "rule_type", "max_score", "formula", "parameters", "input_key",
+                   "rounding")
+
+
+def rules_version(rules):
+    """산식 지문. 점수 입력은 항목 순번·선택지 순서로 저장되므로, 이 값이 다르면 그 입력을 이 산식에 쓰면 안 된다.
+    점수 화면은 배점 응답의 이 값을 저장할 때 그대로 돌려보낸다 (companies_api.save_evaluation)"""
+    def strip(node):
+        return {**{f: node.get(f) for f in _VERSION_FIELDS}, "children": [strip(c) for c in node.get("children") or []]}
+    raw = json.dumps([strip(n) for n in rules], ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
 def last_run(db):

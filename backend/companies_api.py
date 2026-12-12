@@ -428,23 +428,26 @@ def update_company(db, company_id, body, user):
 
 
 # ------------------------------------------------------------------ 점수 계산 저장 (업체·공고당 직전 1건)
-def save_evaluation(db, company_id, notice_no, inputs, user):
+def save_evaluation(db, company_id, notice_no, inputs, user, rules_version=None):
+    """rules_version: 화면이 입력을 받을 때 그린 산식의 버전 (배점 응답의 rules_version). 보내면 지금 산식과 같아야 저장한다.
+    입력은 항목 순번·선택지 순서라 다른 산식에 저장하면 엉뚱한 항목·등급으로 남는다"""
     if get_company(db, company_id, user) is None:
         return None
-    result = scoring.calculate(db, notice_no, inputs, company_id=company_id)
+    # 확인과 계산은 같은 산식으로 (scoring.calculate). 저장하는 버전도 그 산식의 버전 → 그 뒤 산식이 바뀌면 다음 조회에서 빈칸
+    result = scoring.calculate(db, notice_no, inputs, company_id=company_id, rules_version=rules_version)
     if result is None:
         return None
     status ={"CALCULATED": "CALCULATED", "IN_PROGRESS": "IN_PROGRESS"}.get(result["status"], "ON_HOLD")
     with db:
         db.execute("""INSERT INTO company_evaluation_draft (company_id, notice_no, inputs, item_scores, total_score,
-                      calculation_status, updated_at, updated_by) VALUES (?,?,?,?,?,?,?,?)
+                      calculation_status, rules_version, updated_at, updated_by) VALUES (?,?,?,?,?,?,?,?,?)
                       ON CONFLICT(company_id, notice_no) DO UPDATE SET inputs=excluded.inputs,
                       item_scores=excluded.item_scores, total_score=excluded.total_score,
-                      calculation_status=excluded.calculation_status, updated_at=excluded.updated_at,
-                      updated_by=excluded.updated_by""",
+                      calculation_status=excluded.calculation_status, rules_version=excluded.rules_version,
+                      updated_at=excluded.updated_at, updated_by=excluded.updated_by""",
                    (company_id, notice_no, json.dumps(inputs, ensure_ascii=False),
-                    json.dumps(result["items"], ensure_ascii=False), result["total"], status, _now(),
-                    user["user_id"]))
+                    json.dumps(result["items"], ensure_ascii=False), result["total"], status,
+                    result.get("rules_version"), _now(), user["user_id"]))
     return result
 
 
@@ -458,4 +461,24 @@ def get_evaluation_draft(db, company_id, notice_no, user):
     draft = dict(row)
     draft["inputs"] = json.loads(draft["inputs"])
     draft["item_scores"] = json.loads(draft["item_scores"])
+    # 입력은 항목 순번·선택지 순서로 저장돼 있어, 저장할 때와 지금 산식 버전이 다르면 다른 항목·등급에 들어간다.
+    # → 입력을 계산에 넣기 전에 버전부터 비교한다 (형식이 달라지면 계산 자체가 실패). 다르면 빈 입력과 '산식 바뀜'.
+    #   버전 기록 전에 저장한 입력(rules_version 없음)도 같은 산식이라는 기록이 없으니 다시 입력받는다.
+    #   저장한 입력은 DB 에 그대로 두고 참고로 따로 준다. 같으면 지금 산식으로 다시 계산 (검토 중이면 보류)
+    saved = draft.pop("rules_version", None)
+    ev = scoring.current_rules(db, notice_no, company_id)
+    if ev is None or not ev["rules"]:  # 지금 보여 줄 산식이 없음 (검토 중 등) → 입력은 그대로, 계산 보류
+        draft.update(item_scores=[], total_score=None, calculation_status="ON_HOLD", rules_changed=False)
+        return draft
+    try:  # 저장 버전과 같은 산식일 때만 그 산식으로 계산 (버전 기록이 없으면 다시 입력)
+        if saved is None:
+            raise scoring.RulesChanged("버전 기록 없음")
+        result = scoring.calculate(db, notice_no, draft["inputs"], company_id=company_id, rules_version=saved)
+    except scoring.RulesChanged:
+        draft.update(inputs={}, previous_inputs=draft["inputs"], item_scores=[], total_score=None,
+                     calculation_status="ON_HOLD", rules_changed=True)
+        return draft
+    status = {"CALCULATED": "CALCULATED", "IN_PROGRESS": "IN_PROGRESS"}.get((result or {}).get("status"), "ON_HOLD")
+    draft.update(item_scores=result["items"] if result else [], total_score=result["total"] if result else None,
+                 calculation_status=status, rules_changed=False)
     return draft

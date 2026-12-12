@@ -2,13 +2,14 @@
 
     python -m unittest tests.test_companies -v
 """
+import json
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from backend import auth, companies_api, email_code, favorites, nts, schedule
+from backend import notices_api, auth, companies_api, email_code, favorites, nts, schedule, scoring
 from backend.db.init_db import DEFAULT_DB_PATH, init_db
 
 VALID = {"company_name": "가상전기(주)", "business_registration_no": "123-45-67890",
@@ -38,6 +39,150 @@ class CompanyTest(unittest.TestCase):
     def tearDown(self):
         self.db.close()
         shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_saved_scores_hidden_when_notice_enters_review(self):
+        c = companies_api.create_company(self.db, self.body, self.user)
+        cid, no = c["company_id"], "E012608220"
+        companies_api.save_evaluation(self.db, cid, no, {"bid_price": 1}, self.user)
+        self.db.execute("UPDATE company_evaluation_draft SET item_scores='[{\"score\":95}]', total_score=95 "
+                        "WHERE company_id=? AND notice_no=?", (cid, no))
+        self.db.execute("DELETE FROM admin_review WHERE notice_no=? AND kind='rules'", (no,))
+        self.db.execute("UPDATE bid_document_content SET rule_extracted=0 WHERE attachment_id IN "
+                        "(SELECT id FROM bid_attachment WHERE notice_no=? AND doc_kind='CRITERIA')", (no,))
+        self.db.execute("INSERT INTO llm_draft_run (notice_no,kind,state,queued_at,state_updated_at) "
+                        "VALUES (?,'rules','QUEUED','now','now')", (no,))
+        draft = companies_api.get_evaluation_draft(self.db, cid, no, self.user)
+        self.assertEqual(draft["inputs"], {"bid_price": 1})
+        self.assertEqual(draft["item_scores"], [])
+        self.assertIsNone(draft["total_score"])
+        self.assertEqual(draft["calculation_status"], "ON_HOLD")
+
+    def test_saved_scores_follow_current_rules(self):
+        """저장 점수는 저장 당시 산식 기준 → 항목 구성이 같으면 입력값으로 지금 산식에 맞춰 다시 계산"""
+        c = companies_api.create_company(self.db, self.body, self.user)
+        cid, no = c["company_id"], "E012608220"
+        inputs = {"bid_price": 1}
+        companies_api.save_evaluation(self.db, cid, no, inputs, self.user)
+        expected = scoring.calculate(self.db, no, inputs, company_id=cid)
+        stale = [{**i, "score": 95} for i in expected["items"]]
+        self.db.execute("UPDATE company_evaluation_draft SET item_scores=?, total_score=95, "
+                        "calculation_status='CALCULATED' WHERE company_id=? AND notice_no=?",
+                        (json.dumps(stale), cid, no))
+        draft = companies_api.get_evaluation_draft(self.db, cid, no, self.user)
+        self.assertEqual(draft["inputs"], inputs)
+        self.assertEqual(draft["item_scores"], expected["items"])
+        self.assertEqual(draft["total_score"], expected["total"])
+        self.assertFalse(draft["rules_changed"])
+
+    def test_saved_inputs_are_not_reused_when_rules_changed(self):
+        """입력은 항목 순번·선택지 순서로 저장 → 산식이 바뀌었거나(정정·재반영·선택지 순서 등) 버전 기록 전 입력이면
+        빈 입력과 '산식 바뀜'을 준다. 저장한 입력은 DB 에 그대로"""
+        c = companies_api.create_company(self.db, self.body, self.user)
+        cid, no = c["company_id"], "E012608220"
+        inputs = {"bid_price": 1}
+        companies_api.save_evaluation(self.db, cid, no, inputs, self.user)
+        for saved_version in ("다른 산식", None):
+            with self.subTest(saved_version=saved_version):
+                self.db.execute("UPDATE company_evaluation_draft SET rules_version=? WHERE company_id=?",
+                                (saved_version, cid))
+                draft = companies_api.get_evaluation_draft(self.db, cid, no, self.user)
+                self.assertEqual(draft["inputs"], {})
+                self.assertEqual(draft["previous_inputs"], inputs)
+                self.assertEqual(draft["item_scores"], [])
+                self.assertIsNone(draft["total_score"])
+                self.assertEqual(draft["calculation_status"], "ON_HOLD")
+                self.assertTrue(draft["rules_changed"])
+                self.assertNotIn("rules_version", draft)
+        self.assertEqual(self.db.execute("SELECT inputs FROM company_evaluation_draft WHERE company_id=?",
+                                         (cid,)).fetchone()[0], json.dumps(inputs))
+
+    def test_saved_inputs_are_not_reused_when_item_order_changed(self):
+        """항목 순서만 바뀐 경우: 저장 당시 산식 버전과 달라져 빈 입력 (예전처럼 다른 항목에 들어가지 않게)"""
+        c = companies_api.create_company(self.db, self.body, self.user)
+        cid, no = c["company_id"], "E012608220"
+        inputs = {"bid_price": 1}
+        companies_api.save_evaluation(self.db, cid, no, inputs, self.user)
+        self.assertFalse(companies_api.get_evaluation_draft(self.db, cid, no, self.user)["rules_changed"])
+        first, second = self.db.execute("SELECT id, position FROM evaluation_rule WHERE notice_no=? AND parent_id IS NULL "
+                                        "ORDER BY position LIMIT 2", (no,)).fetchall()
+        self.db.execute("UPDATE evaluation_rule SET position=-1 WHERE id=?", (first[0],))
+        self.db.execute("UPDATE evaluation_rule SET position=? WHERE id=?", (first[1], second[0]))
+        self.db.execute("UPDATE evaluation_rule SET position=? WHERE id=?", (second[1], first[0]))
+        draft = companies_api.get_evaluation_draft(self.db, cid, no, self.user)
+        self.assertTrue(draft["rules_changed"])
+        self.assertEqual(draft["inputs"], {})
+        self.assertEqual(draft["previous_inputs"], inputs)
+
+    def test_saved_inputs_not_used_when_input_type_changed(self):
+        """등급 칸과 숫자 칸 위치가 바뀌면: 저장 입력('AA0')을 숫자 칸에 넣어 계산하다 실패(400)하지 않고 빈 입력"""
+        c = companies_api.create_company(self.db, self.body, self.user)
+        cid, no = c["company_id"], "E012608220"
+        pos = lambda key: self.db.execute("SELECT id FROM evaluation_rule WHERE notice_no=? AND position=?",
+                                          (no, key)).fetchone()[0]
+        grade, number = pos(11), pos(13)  # 11 = 신용평가등급 표, 13 = 실적 산식(숫자 입력)
+        saved = {"11": "AA0"}
+        companies_api.save_evaluation(self.db, cid, no, saved, self.user)
+        self.db.execute("UPDATE evaluation_rule SET position=-1 WHERE id=?", (grade,))
+        self.db.execute("UPDATE evaluation_rule SET position=11 WHERE id=?", (number,))
+        self.db.execute("UPDATE evaluation_rule SET position=13 WHERE id=?", (grade,))
+        with self.assertRaises(ValueError):  # 계산부터 하면 'AA0' 를 숫자로 바꾸다 실패하던 입력 (리뷰 재현: HTTP 400)
+            scoring.calculate(self.db, no, saved, company_id=cid)
+        draft = companies_api.get_evaluation_draft(self.db, cid, no, self.user)
+        self.assertTrue(draft["rules_changed"])
+        self.assertEqual(draft["inputs"], {})
+        self.assertEqual(draft["previous_inputs"], saved)
+
+    def test_save_rejects_inputs_made_for_other_rules(self):
+        """화면이 그린 산식 버전(배점 응답의 rules_version)을 보내면, 그사이 산식이 바뀐 경우 저장을 거부"""
+        c = companies_api.create_company(self.db, self.body, self.user)
+        cid, no = c["company_id"], "E012608220"
+        shown = notices_api.get_evaluation(self.db, no)["rules_version"]
+        self.assertTrue(shown)
+        companies_api.save_evaluation(self.db, cid, no, {"bid_price": 1}, self.user, rules_version=shown)
+        self.db.execute("UPDATE evaluation_rule SET max_score=max_score+1 WHERE notice_no=? AND position=11", (no,))
+        with self.assertRaises(scoring.RulesChanged):
+            companies_api.save_evaluation(self.db, cid, no, {"bid_price": 2}, self.user, rules_version=shown)
+        saved = self.db.execute("SELECT inputs FROM company_evaluation_draft WHERE company_id=?", (cid,)).fetchone()[0]
+        self.assertEqual(json.loads(saved), {"bid_price": 1})
+
+    def test_live_calculation_checks_screen_rules_version(self):
+        """실시간 계산도 화면이 그린 산식 버전을 확인한다 (열어 둔 사이 선택지 순서가 바뀌면 2점이 1점으로 보이던 문제)"""
+        no = "E012608220"
+        shown = notices_api.get_evaluation(self.db, no)["rules_version"]
+        self.assertEqual(scoring.calculate(self.db, no, {}, rules_version=shown)["rules_version"], shown)
+        self.db.execute("UPDATE evaluation_rule SET max_score=max_score+1 WHERE notice_no=? AND position=11", (no,))
+        with self.assertRaises(scoring.RulesChanged):
+            scoring.calculate(self.db, no, {"11": "AA0"}, rules_version=shown)
+
+    def test_save_uses_the_rules_it_verified(self):
+        """버전 확인 직후 산식이 바뀌어도, 옛 입력이 새 산식 버전으로 저장되지 않는다 (확인한 산식으로 계산·기록)"""
+        c = companies_api.create_company(self.db, self.body, self.user)
+        cid, no = c["company_id"], "E012608220"
+        shown = notices_api.get_evaluation(self.db, no)["rules_version"]
+        real = scoring.current_rules
+
+        def then_rules_replaced(*args, **kwargs):
+            ev = real(*args, **kwargs)  # 이 산식으로 확인·계산하는 사이 관리자가 산식을 바꾼다
+            self.db.execute("UPDATE evaluation_rule SET max_score=max_score+1 WHERE notice_no=? AND position=11", (no,))
+            return ev
+
+        with mock.patch.object(scoring, "current_rules", side_effect=then_rules_replaced):
+            result = companies_api.save_evaluation(self.db, cid, no, {"bid_price": 1}, self.user, rules_version=shown)
+        self.assertEqual(result["rules_version"], shown)  # 확인한 그 산식으로 계산
+        saved = self.db.execute("SELECT rules_version FROM company_evaluation_draft WHERE company_id=?",
+                                (cid,)).fetchone()[0]
+        self.assertEqual(saved, shown)  # 새 산식 버전으로 기록되지 않음
+        draft = companies_api.get_evaluation_draft(self.db, cid, no, self.user)
+        self.assertTrue(draft["rules_changed"])  # 다음 조회에서 다시 입력
+        self.assertEqual(draft["inputs"], {})
+
+    def test_rules_version_follows_choice_order(self):
+        """선택지 순서만 바뀌어도 산식 버전이 달라진다"""
+        node = {"key": "3", "category": "MANAGEMENT", "name": "신용등급", "rule_type": "TABLE", "max_score": 2,
+                "parameters": {"rows": [{"label": "A", "score": 2}, {"label": "B", "score": 1}]}, "children": []}
+        swapped = {**node, "parameters": {"rows": node["parameters"]["rows"][::-1]}}
+        self.assertNotEqual(notices_api.rules_version([node]), notices_api.rules_version([swapped]))
+        self.assertEqual(notices_api.rules_version([node]), notices_api.rules_version([{**node, "id": 99}]))
 
     def test_create_and_get(self):
         c = companies_api.create_company(self.db, self.body, self.user)

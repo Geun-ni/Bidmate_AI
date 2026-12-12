@@ -219,7 +219,7 @@ window.close();</script>""")
             case ("PUT", ["api", "admin", "reviews", kind, no]):     # 임시 저장 {"items": [...]} (사용자에게 안 보임)
                 return (lambda db, b: admin_review.save_draft(db, user, kind, no, b)), True
             case ("POST", ["api", "admin", "reviews", kind, no, "publish"]):  # 서버 반영 (검토 완료)
-                return (lambda db, b: admin_review.publish(db, user, kind, no)), True
+                return (lambda db, b: admin_review.publish(db, user, kind, no, b)), True
             case ("POST", ["api", "admin", "reviews", kind, no, "restore"]):  # AI 초안 불러오기 {"run_id"} → 편집본만 (#140)
                 return (lambda db, b: admin_review.restore(db, user, kind, no, b)), True
             case ("PUT", ["api", "admin", "notices", no, "attachments"]):  # 원문 파일 올리기 (본문=파일, ?kind=&filename=) → AI 초안 (#181)
@@ -241,7 +241,8 @@ window.close();</script>""")
                 return (lambda db, b: scoring.calculate(
                     db, no, b.get("inputs") or {},
                     company_id=b.get("company_id") if b.get("company_id") and user and
-                    auth.can_access_company(db, user, b.get("company_id")) else None)), True
+                    auth.can_access_company(db, user, b.get("company_id")) else None,
+                    rules_version=b.get("rules_version"))), True  # 화면이 그린 산식 버전 (다르면 400)
             case ("PUT", ["api", "companies", cid, "uploaded-criteria", no]):  # 기준서 직접 올리기 (본문=파일)
                 return (lambda db, b: uploaded_criteria.upload(db, cid, no, q("filename"), b, user)), True
             case ("GET", ["api", "companies", cid, "uploaded-criteria", no]):
@@ -290,7 +291,8 @@ window.close();</script>""")
             case ("PUT", ["api", "companies", cid]):
                 return (lambda db, b: companies_api.update_company(db, cid, b, user)), True
             case ("PUT", ["api", "companies", cid, "evaluation-drafts", no]):  # 계산 + 저장
-                return (lambda db, b: companies_api.save_evaluation(db, cid, no, b.get("inputs") or {}, user)), True
+                return (lambda db, b: companies_api.save_evaluation(db, cid, no, b.get("inputs") or {}, user,
+                                                                       b.get("rules_version"))), True
             case ("GET", ["api", "companies", cid, "evaluation-drafts", no]):
                 return (lambda db, b: companies_api.get_evaluation_draft(db, cid, no, user)), True
         return None
@@ -410,7 +412,7 @@ window.close();</script>""")
             self.send_json(403, {"error": str(exc)})
         except companies_api.DuplicateCompany as exc:  # 이미 등록된 사업자번호 → 그 업체로 합류 안내
             self.send_json(409, {"error": str(exc), "company": exc.company})
-        except (companies_api.InputError, uploaded_criteria.UploadError, admin_review.ReviewError,
+        except (companies_api.InputError, uploaded_criteria.UploadError, admin_review.ReviewError, scoring.RulesChanged,
                 admin_members.MemberError, retention.WithdrawError) as exc:
             self.send_json(400, {"error": str(exc)})
         except (TypeError, ValueError, IndexError, KeyError) as exc:  # 입력값 형식 오류

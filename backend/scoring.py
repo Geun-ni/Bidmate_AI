@@ -22,7 +22,8 @@
 import math
 from decimal import ROUND_DOWN, ROUND_HALF_UP, ROUND_UP, Decimal
 
-from backend import notices_api
+from backend import admin_review, notices_api
+from backend.db.tx import read_snapshot
 
 UNCALC = "미산정"      # 입력이 없음
 HOLD = "산정 보류"      # 규칙·기준값이 없어 계산할 수 없음
@@ -301,18 +302,37 @@ def _price(node, inputs, ctx):
     return _result(node, round(score, 4), note=note, ratio=ratio, a_amount=a if p.get("subtract_a") else None)
 
 
-def calculate(db, notice_no, inputs, company_id=None):
-    """→ {status, total, pass_score, gap, items:[…]} 또는 None(공고 없음).
-    company_id: 공용 배점이 없을 때 그 업체가 올린 기준서(company_uploaded_criteria) 배점을 쓴다 (권한 확인은 호출자)."""
+class RulesChanged(ValueError):
+    """화면이 그린 산식 버전과 지금 산식이 다르다 (HTTP 400)"""
+
+
+def current_rules(db, notice_no, company_id=None):
+    """점수 계산에 쓰는 산식 (공용 배점, 없으면 그 업체가 올린 기준서) → get_evaluation 모양 또는 None"""
     ev = notices_api.get_evaluation(db, notice_no)
     if ev is None:
         return None
-    if not ev["rules"] and company_id and not ev.get("pq"):  # PQ 는 올린 기준서로도 계산 안 함
+    if not ev["rules"] and company_id and not ev.get("pq") and not ev.get("under_review"):
         from backend import uploaded_criteria
         ev = uploaded_criteria.evaluation(db, company_id, notice_no) or ev
+    return ev
+
+
+def calculate(db, notice_no, inputs, company_id=None, rules_version=None):
+    """→ {status, total, pass_score, gap, items:[…], rules_version} 또는 None(공고 없음).
+    company_id: 공용 배점이 없을 때 그 업체가 올린 기준서(company_uploaded_criteria) 배점을 쓴다 (권한 확인은 호출자).
+    rules_version: 입력을 받은 화면이 그린 산식 버전. 주면 산식을 한 번만 읽어 그 버전과 같은지 확인하고 바로 그 산식으로
+    계산한다 (확인과 계산 사이에 산식이 바뀌어도 옛 입력을 새 산식으로 계산하지 않게). 다르면 RulesChanged"""
+    with read_snapshot(db):  # 산식과 A금액을 한 시점의 데이터로
+        ev = current_rules(db, notice_no, company_id)
+        a = db.execute("SELECT a_amount FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone()
+    if ev is None:
+        return None
+    if rules_version is None and admin_review.REQUIRE_VERSIONS and ev["rules"]:
+        raise RulesChanged("점수 화면이 보고 있는 산식 버전이 없습니다. 새로고침한 뒤 다시 입력해 주세요.")
+    if rules_version is not None and ev.get("rules_version") != rules_version:
+        raise RulesChanged("화면을 연 뒤 산식이 바뀌었습니다. 새로고침해 바뀐 산식으로 다시 입력해 주세요.")
     if not ev["rules"]:
         return {"notice_no": notice_no, "status": HOLD, "reason": ev["reason"], "total": None, "items": []}
-    a = db.execute("SELECT a_amount FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone()
     ctx = {"a_amount": a[0] if a else None}
     items, pass_score = [], None
     for node in ev["rules"]:
@@ -326,7 +346,7 @@ def calculate(db, notice_no, inputs, company_id=None):
     total = None if pending else round(sum(i["score"] for i in items), 4)
     out = {"notice_no": notice_no, "pass_score": pass_score, "total": total,
            "status": "CALCULATED" if total is not None else "IN_PROGRESS",
-           "pending": pending, "items": items,
+           "pending": pending, "items": items, "rules_version": ev["rules_version"],
            "notice": "참고용 시뮬레이션입니다. 실제 점수·낙찰 여부는 공고문·적격심사기준과 발주기관 심사를 따릅니다."}
     if total is not None and pass_score is not None:
         out["gap"] = round(total - pass_score, 4)

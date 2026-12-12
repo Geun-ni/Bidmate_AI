@@ -41,7 +41,15 @@ def upload(db, user, notice_no, kind, filename, data, start_drafts=True):
     ext = detect_ext(filename, data)
     if problem or ext not in ALLOWED:
         raise UploadError(problem or f"hwp·hwpx·pdf 파일만 올릴 수 있습니다 ({ext or '알 수 없는 형식'}).")
+    # 관리자가 올린 파일은 정정공고가 아니다. 수집기가 처리를 마친 상태였으면 처리 버전도 같이 올린다
+    # (승인본은 원문이 달라져 다시 반영할 때까지 숨는다)
+    processed = db.execute("SELECT processed_source_sha FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone()[0]
+    in_sync = processed is None or processed == collect.attachment_version(db, notice_no)
     collect.save_attachment(db, notice_no, kind, filename, "ADMIN_UPLOAD", data)
+    if in_sync:
+        db.execute("UPDATE bid_notice SET processed_source_sha=? WHERE notice_no=?",
+                   (collect.attachment_version(db, notice_no), notice_no))
+        db.commit()
     att = db.execute("""SELECT a.id, d.read_status FROM bid_attachment a
         LEFT JOIN bid_document_content d ON d.attachment_id = a.id WHERE a.notice_no=? AND a.filename=?""",
                      (notice_no, filename)).fetchone()
