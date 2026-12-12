@@ -248,10 +248,10 @@ export default function Dashboard() {
     if (filters.showInactive && !noticesLoading) loadClosedNotices();
   }, [filters.showInactive, noticesLoading, loadClosedNotices]);
 
-  // 요약 칸으로 고른 보기 (active | review | week | favorites). 하나만 고르고, 판정·상세 필터와 같이 걸린다. 저장하지 않는다
+  // 요약 칸으로 고른 보기 (active | review | soon | favorites). 하나만 고르고, 판정·상세 필터와 같이 걸린다. 저장하지 않는다
   const [picked, setQuick] = useState([]);
   // 업체가 없으면 '확인 필요'(업체 조건 비교) 칸이 없고, 로그인 전에는 '관심공고' 칸도 없다
-  const statKeys = personal ? ["active", "review", "week", "favorites"] : user ? ["active", "week", "favorites"] : ["active", "week"];
+  const statKeys = personal ? ["active", "review", "soon", "favorites"] : user ? ["active", "soon", "favorites"] : ["active", "soon"];
   const quick = picked.filter((k) => statKeys.includes(k));
   // 요약 칸은 탭처럼 하나만 고른다 (다른 칸을 누르면 바뀌고, 같은 칸을 다시 누르면 풀린다)
   const toggleQuick = (key) => setQuick((ks) => (ks.includes(key) ? [] : [key]));
@@ -322,12 +322,18 @@ export default function Dashboard() {
 
   // 요약 칸의 기준. 숫자와 눌렀을 때 보이는 목록이 같은 기준을 쓴다
   const quickTests = useMemo(() => {
-    const weekLater = Date.now() + 7 * 86400000;
+    // 3일 내 마감 (#192): 지금부터 72시간(주말 포함) 안에 다음 마감(참가신청 → 투찰)이 있는 공고. 지난 마감·마감 시각 모름은 뺀다
+    const now = Date.now();
+    const soonLimit = now + 72 * 3600000;
     const active = (n) => !isInactive(n) && n.judgment.overall !== "MISMATCH";
     return {
       active,
       review: (n) => active(n) && n.judgment.overall === "REVIEW",
-      week: (n) => active(n) && new Date(nextDeadline(n).iso).getTime() <= weekLater,
+      soon: (n) => {
+        const iso = nextDeadline(n).iso;
+        const t = iso ? new Date(iso).getTime() : NaN;
+        return active(n) && t > now && t <= soonLimit;
+      },
       favorites: (n) => favorites.includes(n.id), // 목록에 실제로 있는 관심공고만
     };
   }, [favorites]);
@@ -394,7 +400,7 @@ export default function Dashboard() {
   const STAT_ITEMS = [
     ["active", personal ? "진행 중 추천" : "진행 중"],
     ["review", "확인 필요", "warn"],
-    ["week", "7일 내 마감", "hot"],
+    ["soon", "3일 내 마감", "hot"],
     ["favorites", "관심공고"],
   ].filter(([key]) => statKeys.includes(key));
 
@@ -802,11 +808,12 @@ function FilterPanel({ filters, update, onReset, onClose, personal, signedIn, da
 
 /**
  * 베타 설문 안내 띠 (추천 공고 화면 맨 위). 닫기 버튼 없이 늘 보인다.
- * 제출 여부는 브라우저마다 따로 저장된다(계정 단위가 아님). 한 계정을 여러 명이 쓰기도 해서
+ * 제출 여부는 이 브라우저에 계정별로 저장한다(비로그인은 따로, #192). 한 계정을 여러 명이 쓰기도 해서
  * 제출한 뒤에도 숨기지 않고 "추가로 제출하기"로 바꿔 보여 준다.
  */
 function SurveyBanner() {
-  const done = surveyDone();
+  const { user } = useAppState();
+  const done = surveyDone(user);
   return (
     <div className="survey-banner" role="region" aria-label="베타 설문 안내">
       <span className="survey-banner-icon" aria-hidden="true">🧪</span>

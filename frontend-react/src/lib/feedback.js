@@ -42,9 +42,11 @@ const REACTED = "feedbackReacted";
 export const reactedValue = (key) => load(REACTED, {})[key] ?? null;
 export const rememberReaction = (key, value) => save(REACTED, { ...load(REACTED, {}), [key]: value });
 
-/* C. 설문 제출 여부 */
-export const surveyDone = () => load("betaSurveyDone", false);
-export const markSurveyDone = () => save("betaSurveyDone", true);
+/* C. 설문 제출 여부 (#192). 로그인 회원은 회원 번호별, 비로그인은 따로 저장한다 (서로 넘겨받지 않음).
+   예전 공통 키(betaSurveyDone)는 누가 제출했는지 알 수 없어 읽지 않는다 */
+const surveyKey = (user) => `betaSurveyDone:${user?.user_id ?? "guest"}`;
+export const surveyDone = (user) => load(surveyKey(user), false);
+export const markSurveyDone = (user) => save(surveyKey(user), true);
 
 /** 첨부 이미지 → { name, type, size, data(base64 data URL) }. 너무 크면 거절 */
 export const MAX_ATTACHMENT = 3 * 1024 * 1024;

@@ -115,11 +115,34 @@ export default function QnaPanel() {
   const fabRef = useRef(null);
   const pinnedTitle = pinned ? notices.find((n) => n.id === pinned)?.title : null;
 
-  // 새 메시지가 오면 맨 아래로
+  // 스크롤 위치 (#192). 열 때·질문을 보낼 때는 맨 아래로.
+  // 답변이 도착하면(대기 말풍선이 답변으로 바뀜) 방금 보낸 질문과 답변 첫 부분이 보이게 질문을 위쪽에 맞춘다.
+  // 기다리는 동안 위로 올려 이전 대화를 읽고 있었으면 움직이지 않는다
+  const atBottom = useRef(true);
+  const prevCount = useRef(0);
+  const onListScroll = (e) => {
+    const el = e.currentTarget;
+    atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+  };
   useEffect(() => {
     const el = listRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [messages, open]);
+    atBottom.current = true;
+  }, [open]);
+  useEffect(() => {
+    const el = listRef.current;
+    const grew = messages.length > prevCount.current;
+    prevCount.current = messages.length;
+    if (!el) return;
+    const last = messages[messages.length - 1];
+    if (grew || last?.role !== "assistant" || last.kind === "pending") {
+      el.scrollTop = el.scrollHeight;
+      return;
+    }
+    if (!atBottom.current) return;
+    const q = el.querySelector(`[data-msg-id="${messages[messages.length - 2]?.id}"]`);
+    if (q) el.scrollTop += q.getBoundingClientRect().top - el.getBoundingClientRect().top - 8;
+  }, [messages]);
 
   // 열리면 입력창에 커서, Esc로 닫기
   useEffect(() => {
@@ -254,7 +277,7 @@ export default function QnaPanel() {
                 {company && <span className="xsmall muted">· 업체: {company.name}</span>}
               </div>
 
-              <div ref={listRef} className="qna-list" data-lenis-prevent aria-live="polite">
+              <div ref={listRef} className="qna-list" data-lenis-prevent aria-live="polite" onScroll={onListScroll}>
                 {messages.length === 0 && (
                   <div className="qna-empty">
                     <p className="small muted">이런 걸 물어볼 수 있어요</p>
@@ -268,7 +291,7 @@ export default function QnaPanel() {
                 )}
                 {messages.map((m) =>
                   m.role === "user" ? (
-                    <div key={m.id} className="qna-msg user">
+                    <div key={m.id} className="qna-msg user" data-msg-id={m.id}>
                       <p className="qna-bubble">{m.text}</p>
                       {m.notice && <span className="xsmall muted num">📌 {m.notice}</span>}
                     </div>

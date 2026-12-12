@@ -92,7 +92,7 @@ function FeedbackDialog({ preset, onClose }) {
         <div className="fb-done">
           <p className="fb-done-title">의견 고맙습니다!</p>
           <p className="small muted">보내 주신 내용은 서비스 개선에 반영하겠습니다.</p>
-          {!surveyDone() && (
+          {!surveyDone(user) && (
             <p className="small">
               시간이 되시면 <Link to="/feedback" onClick={() => dialogRef.current?.close()}>베타 설문(약 3분)</Link>에도 참여해 주세요.
             </p>

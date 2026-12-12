@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { NoticeBox } from "../components/ui.jsx";
 import { feedbackContext, markSurveyDone, sendFeedback, surveyDone } from "../lib/feedback.js";
@@ -23,7 +23,9 @@ const ROLES = ["공사 업체", "용역(감리·설계) 업체", "공사·용역
 export default function Survey() {
   const { user, company, testMode } = useAppState();
   const [a, setA] = useState({ role: "", likert: {}, best: [], pain: "", wish: "", nps: null });
-  const [state, setState] = useState({ busy: false, done: surveyDone(), error: "" });
+  const [state, setState] = useState({ busy: false, done: surveyDone(user), error: "" });
+  // 로그아웃·계정 전환하면 그 계정의 제출 여부로 바꾼다
+  useEffect(() => setState((s) => ({ ...s, done: surveyDone(user) })), [user?.user_id]); // eslint-disable-line react-hooks/exhaustive-deps
   const set = (patch) => {
     setA((x) => ({ ...x, ...patch }));
     setState((s) => (s.error ? { ...s, error: "" } : s)); // 답을 고치면 경고는 지운다
@@ -52,7 +54,7 @@ export default function Survey() {
         },
         context: feedbackContext({ user, company, testMode }),
       });
-      markSurveyDone();
+      markSurveyDone(user);
       setState({ busy: false, done: true, error: "" });
     } catch (err) {
       setState({ busy: false, done: false, error: err.message });
