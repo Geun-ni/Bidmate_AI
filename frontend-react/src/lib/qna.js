@@ -1,6 +1,7 @@
 /**
  * AI 질문 패널의 '규칙 기반' 답변 (LLM 없이, 화면이 이미 받은 API 데이터로 답한다).
  * 질문에서 핵심 단어를 찾아 유형을 정하고, 정해진 문장 틀에 데이터를 넣는다.
+ * 말투 규칙: 첫 문장에 결론을 '~입니다/습니다'로 말하고, 자세한 값은 그 아래 목록으로 붙인다.
  * 백엔드 POST /api/qna 가 생기면 그쪽(LLM) 답을 먼저 쓰고, 없을 때만 이 답을 쓴다 (QnaPanel).
  *
  * answer(question, ctx) → { text, sources: [{ label, notice_no? }] }
@@ -27,6 +28,13 @@ const noticeLine = (n) => {
   return `· ${n.title}\n   ${d.label} ${shortDateTime(d.iso)} · 추정가격 ${n.estimatedPrice ? shortKoreanWon(n.estimatedPrice) : "-"}${n.judgment?.overall ? ` · ${JUDGE[n.judgment.overall]}` : ""}`;
 };
 const src = (n, label) => ({ label: label ?? n.title, notice_no: n.id });
+/** 받침에 맞는 조사: topic("A값") → "A값은", topic("투찰") → "투찰은", topic("개찰일") → … (한글이 아니면 '은(는)') */
+const topic = (w) => {
+  const c = w.charCodeAt(w.length - 1);
+  if (c < 0xac00 || c > 0xd7a3) return `${w}은(는)`;
+  return `${w}${(c - 0xac00) % 28 ? "은" : "는"}`;
+};
+const termAnswer = (term) => ({ text: `${topic(term)} ${GLOSSARY[term]}`, sources: [{ label: "입찰 용어 사전" }] });
 
 /* ───────── 용어 ───────── */
 function findTerm(q) {
@@ -41,18 +49,23 @@ function findTerm(q) {
 function judgmentAnswer(n, company) {
   if (!company) return { text: "업체정보를 등록하면 이 공고의 참가 자격을 우리 업체와 비교해 드립니다. 업체정보 메뉴에서 등록해 주세요.", sources: [] };
   const j = n.judgment;
-  const lines = [`1차 판정: ${JUDGE[j.overall] ?? "확인 필요"}`];
+  const lead = {
+    MATCH: "우리 업체 정보로 확인해 보니 이 공고는 참가할 수 있는 것으로 보입니다(1차 판정).",
+    REVIEW: "우리 업체 정보로 확인해 보니 직접 확인이 필요한 조건이 있습니다.",
+    MISMATCH: "우리 업체 정보로 확인해 보니 맞지 않는 조건이 있어 참가가 어려워 보입니다.",
+  }[j.overall] ?? "우리 업체 정보로 확인했지만 판정을 내리지 못했습니다. 아래 조건을 직접 확인해 주세요.";
+  const lines = [lead, "", "조건별 결과는 다음과 같습니다."];
   for (const it of j.items) lines.push(`· ${it.label}: ${ITEM[it.status] ?? "-"} — ${it.reason}`);
   if (j.overall === "REVIEW") lines.push("\n'확인 필요' 항목은 공고문의 입찰참가자격에서 직접 확인해 주세요.");
-  if (j.overall === "MATCH") lines.push("\nSRM 조건 기준 1차 검토 결과이며, 공고문 추가 조건(실적·공동수급 등)은 따로 확인이 필요합니다.");
+  if (j.overall === "MATCH") lines.push("\nSRM 조건만 비교한 1차 결과입니다. 공고문의 추가 조건(실적·공동수급 등)은 따로 확인해 주세요.");
   return { text: lines.join("\n"), sources: [src(n, "공고 상세 · 판정표")] };
 }
 
 function conditionAnswer(n, key, company) {
   const it = n.judgment.items.find((i) => i.key === key);
   if (!it) return null;
-  const lines = [`${it.label} 조건: ${it.required}`];
-  if (company && it.status) lines.push(`우리 업체: ${it.company} → ${ITEM[it.status]}`, it.reason);
+  const lines = [`이 공고의 ${it.label} 조건은 '${it.required}'입니다.`];
+  if (company && it.status) lines.push(`우리 업체 정보(${it.company})와 비교하면 '${ITEM[it.status]}'입니다. ${it.reason}`);
   else if (!company) lines.push("업체정보를 등록하면 우리 업체와 비교해 드립니다.");
   if (it.mode === "MANUAL") lines.push("이 조건은 발주처 담당자가 직접 심사하는 수동심사 항목입니다.");
   return { text: lines.join("\n"), sources: [src(n, "공고 상세 · 판정표")] };
@@ -67,15 +80,24 @@ function scheduleAnswer(n) {
     row("투찰 마감", s.bidEnd),
     row("개찰", s.opening),
   ];
-  return { text: `${n.title} 일정입니다.\n${lines.join("\n")}`, sources: [src(n, "공고 상세 · 일정")] };
+  const d = nextDeadline(n);
+  const left = d.iso && timeLeft(d.iso);
+  const lead = left
+    ? `다음 마감은 ${d.label} ${fullDateTime(d.iso)}입니다(${left}).`
+    : "참가신청과 투찰 마감이 모두 지났습니다.";
+  return { text: `${lead}\n\n전체 일정은 다음과 같습니다.\n${lines.join("\n")}`, sources: [src(n, "공고 상세 · 일정")] };
 }
 
 function amountAnswer(n, q) {
   const lines = [];
   const wantA = /a값|에이값/i.test(q);
-  if (!wantA || /추정|기초/.test(q)) lines.push(`· 추정가격: ${price(n.estimatedPrice)}`, `· 기초금액: ${price(n.basePrice)}`);
-  if (n.aAmount === 0) lines.push("· A값: 해당 없음 (SRM에 0으로 등록 — 주로 A값을 쓰지 않는 용역 공고)");
-  else lines.push(`· A값: ${n.aAmount == null ? "수집 안 됨" : price(n.aAmount)}`);
+  const val = (v) => (v ? price(v) : null);
+  if (!wantA || /추정|기초/.test(q)) {
+    lines.push(val(n.estimatedPrice) ? `이 공고의 추정가격은 ${val(n.estimatedPrice)}입니다.` : "이 공고는 추정가격 정보가 없습니다.");
+    lines.push(val(n.basePrice) ? `기초금액은 ${val(n.basePrice)}입니다.` : "기초금액은 아직 공개되지 않았습니다.");
+  }
+  if (n.aAmount === 0) lines.push("A값은 없습니다. SRM에 0으로 등록되어 있으며, 주로 A값을 쓰지 않는 용역 공고입니다.");
+  else lines.push(n.aAmount == null ? "A값은 아직 수집되지 않았습니다." : `A값은 ${price(n.aAmount)}입니다.`);
   return { text: lines.join("\n"), sources: [src(n, "공고 상세 · 금액")] };
 }
 
@@ -84,14 +106,15 @@ async function evaluationAnswer(n, ctx) {
   if (!ev.rules?.length) return { text: `이 공고는 배점을 아직 확인하지 못했습니다 (${ev.reason ?? "사유 없음"}). 점수 계산 탭에서 적격심사기준을 직접 올릴 수 있습니다.`, sources: [src(n, "점수 계산 탭")] };
   const pass = ev.summary?.pass_score;
   const lines = [];
-  if (pass != null) lines.push(`낙찰자 결정 기준 점수는 ${pass}점 이상입니다.`);
+  lines.push(pass != null ? `통과 기준을 확인해 보니 낙찰자 결정 기준 점수는 ${pass}점 이상입니다.` : "이 공고의 배점을 확인했습니다. 통과 기준 점수는 저장된 값이 없습니다.");
+  lines.push("", "배점은 다음과 같습니다.");
   const priceRule = ev.rules.find((r) => r.category === "PRICE");
   if (priceRule) lines.push(`· 입찰가격 ${priceRule.max_score}점: ${priceRule.formula ?? "산식 없음"}${priceRule.parameters?.subtract_a ? " (A값을 뺀 금액으로 계산)" : ""}`);
   for (const r of ev.rules.filter((x) => !["PASS_SCORE", "PRICE"].includes(x.category))) {
     lines.push(`· ${r.name} ${r.max_score == null ? "(가감점)" : `${r.max_score}점`}${r.children?.length ? ` — ${r.children.map((c) => c.name).slice(0, 4).join(", ")}${r.children.length > 4 ? " 등" : ""}` : ""}`);
   }
-  if (ev.status === "확인 필요") lines.push(`\n${ev.reason}. 원문과 대조가 필요합니다.`);
-  lines.push("\n예상 점수는 '점수 계산' 탭에서 직접 계산해 볼 수 있습니다.");
+  if (ev.status === "확인 필요") lines.push(`\n${ev.reason}. 원문과 한 번 더 비교해 주세요.`);
+  lines.push("\n예상 점수는 '점수 계산' 탭에서 직접 계산해 보실 수 있습니다.");
   return { text: lines.join("\n"), sources: [src(n, "점수 계산 탭 · 배점")] };
 }
 
@@ -114,7 +137,8 @@ function summaryAnswer(n) {
   const d = nextDeadline(n);
   return {
     text: [
-      `${n.title}`,
+      "이 공고의 주요 내용은 다음과 같습니다.",
+      `· ${n.title}`,
       `· ${n.issuer} · ${n.category}`,
       `· 추정가격 ${price(n.estimatedPrice)}`,
       `· ${d.label} ${fullDateTime(d.iso)}${timeLeft(d.iso) ? ` (${timeLeft(d.iso)})` : ""}`,
@@ -178,11 +202,12 @@ function listAnswer(q, ctx) {
   } else {
     list = [...list].sort((a, b) => new Date(nextDeadline(a).iso) - new Date(nextDeadline(b).iso));
   }
-  const head = `${conds.length ? conds.join(" · ") : "진행 중 공고"} ${list.length}건입니다.`;
-  if (!list.length) return { text: `${head}\n조건을 바꿔 다시 물어보거나, 추천 공고 목록의 필터를 이용해 보세요.`, sources: [] };
+  const what = conds.length ? `조건(${conds.join(" · ")})에 맞는 공고` : "진행 중인 공고";
+  if (!list.length) return { text: `${what}는 지금 없습니다.\n조건을 바꿔 다시 물어보시거나, 추천 공고 목록의 필터를 이용해 보세요.`, sources: [] };
   const top = list.slice(0, 5);
+  const head = `${what}는 ${list.length}건입니다.${list.length > 5 ? ` ${sortLabel}으로 5건을 먼저 보여 드립니다.` : ""}`;
   return {
-    text: `${head}${list.length > 5 ? ` (${sortLabel} 5건)` : ""}\n${top.map(noticeLine).join("\n")}`,
+    text: `${head}\n${top.map(noticeLine).join("\n")}`,
     sources: top.map((n) => src(n)),
   };
 }
@@ -190,7 +215,7 @@ function listAnswer(q, ctx) {
 /* ───────── 도움말 ───────── */
 const HELP = (hasNotice) =>
   [
-    "아직 이 질문은 이해하지 못했어요. 지금은 이런 질문에 답할 수 있습니다.",
+    "죄송합니다. 이 질문에는 아직 답하지 못합니다. 지금은 이런 질문에 답할 수 있습니다.",
     hasNotice ? "· 이 공고: 참가할 수 있어? / 면허·지역 조건은? / 마감 언제야? / 추정가격·A값 얼마야? / 기준점수는? / 적격심사 서류 언제까지?" : "· 공고를 열고 질문하면 그 공고의 조건·일정·금액·배점을 알려 드립니다.",
     "· 공고 찾기: 이번 주 마감 공고 / 참가 가능한 공고 / 경기 지역 공고 / 용역 공고 / 금액 큰 공고",
     "· 용어: A값이 뭐야? / 적격심사가 뭐야?",
@@ -205,7 +230,7 @@ export async function answer(question, ctx) {
 
   // 1) 용어 설명 ("A값이 뭐야?") — 단, 공고 기준에서 '얼마'를 물으면 금액으로
   if (term && asksMeaning && !(n && /얼마|금액은|몇/.test(q))) {
-    return { text: `${term}: ${GLOSSARY[term]}`, sources: [{ label: "입찰 용어 사전" }] };
+    return termAnswer(term);
   }
 
   // 2) 공고 1건에 대한 질문
@@ -227,7 +252,7 @@ export async function answer(question, ctx) {
   if (listy || /(공고|목록|추천)/.test(q)) return listAnswer(q, ctx);
 
   // 4) 용어 (물음 표현 없이 용어만: "A값?")
-  if (term) return { text: `${term}: ${GLOSSARY[term]}`, sources: [{ label: "입찰 용어 사전" }] };
+  if (term) return termAnswer(term);
 
   return { text: HELP(Boolean(n)), sources: [], help: true };
 }
