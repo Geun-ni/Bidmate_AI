@@ -793,8 +793,13 @@ function WithdrawForm() {
       await signOut();
       navigate("/", { replace: true });
     } catch (e) {
+      // 401: 로그인이 풀림 (비밀번호 틀림은 400). /api/auth/* 는 client.js 가 알리지 않아 여기서 알린다 → 위쪽 '다시 로그인' 안내
+      if (e.status === 401) {
+        setState({ busy: false, error: "로그인이 만료되어 탈퇴하지 못했습니다. 다시 로그인한 뒤 탈퇴해 주세요.", missing: false });
+        window.dispatchEvent(new Event(api.UNAUTHORIZED_EVENT));
+      }
       // 404·405: 서버에 탈퇴 API 가 아직 없다
-      if (e.status === 404 || e.status === 405) setState({ busy: false, error: "", missing: true });
+      else if (e.status === 404 || e.status === 405) setState({ busy: false, error: "", missing: true });
       else setState({ busy: false, error: e.message, missing: false });
     }
   };

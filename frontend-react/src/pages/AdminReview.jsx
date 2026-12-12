@@ -418,11 +418,19 @@ function ReviewDetail({ kind, no, onBack }) {
   const [fresh, setFresh] = useState(null); // 편집 중에 도착한 서버 초안 (#175)
   const [uploadMsg, setUploadMsg] = useState(""); // 원문 올리기 완료 안내 (#190)
   useLeaveGuard(dirty); // 저장하지 않고 나가면 묻는다
+  // 저장·반영·불러오기를 시작하고 끝낼 때마다 올린다. 그 전에 보낸 조회의 응답은 늦게 와도 버린다 (#175 리뷰)
+  const epoch = useRef(0);
+  const bump = () => { epoch.current += 1; };
+  const rvRef = useRef(null);
+  rvRef.current = rv;
 
   const load = useCallback(() => {
     setState({ busy: "", error: "", done: "" });
+    epoch.current += 1;
+    const e = epoch.current;
     fetchAdminReview(kind, no)
       .then((r) => {
+        if (e !== epoch.current) return;
         setRv(r);
         setItems(r.draft ?? []);
         setDirty(false);
@@ -443,8 +451,10 @@ function ReviewDetail({ kind, no, onBack }) {
   useEffect(() => {
     if (!pendingLlm && !waiting) return undefined;
     const t = setInterval(() => {
+      const e = epoch.current;
       fetchAdminReview(kind, no)
         .then((r) => {
+          if (e !== epoch.current) return; // 조회 중에 저장·반영·불러오기가 있었음
           if ((r.llm?.run_id ?? null) !== awaitRun) setAwaitRun(undefined); // 새 실행이 생기면 위 대기·생성 중 조회로 넘어간다
           if (!keepLocal.current) {
             setRv(r);
@@ -452,7 +462,8 @@ function ReviewDetail({ kind, no, onBack }) {
             return;
           }
           setRv((cur) => (cur ? { ...cur, llm: r.llm } : cur));
-          if (!llmPending(r.llm)) setFresh(r);
+          // AI 초안은 성공(DONE)했을 때만 서버 초안으로 저장된다. 실패는 위 AI 상태에만 보인다
+          if (r.llm?.state === "DONE" && r.draft_source === "LLM" && r.updated_at !== rvRef.current?.updated_at) setFresh(r);
         })
         .catch(() => {});
     }, POLL_MS);
@@ -484,8 +495,10 @@ function ReviewDetail({ kind, no, onBack }) {
       setAwaitRun(rv?.llm?.run_id ?? null);
       uploadRun.current = rv?.llm?.run_id ?? null;
     }
+    const e = epoch.current;
     fetchAdminReview(kind, no)
       .then((r) => {
+        if (e !== epoch.current) return;
         setRv(r);
         if (!keepLocal.current) setItems(r.draft ?? []);
       })
@@ -493,6 +506,7 @@ function ReviewDetail({ kind, no, onBack }) {
   };
   const takeFresh = () => {
     if (!window.confirm("서버의 새 초안으로 바꿀까요? 저장하지 않은 편집 내용은 사라집니다.")) return;
+    bump();
     setRv(fresh);
     setItems(fresh.draft ?? []);
     setDirty(false);
@@ -512,8 +526,10 @@ function ReviewDetail({ kind, no, onBack }) {
       return;
     }
     setState({ busy: "save", error: "", done: "" });
+    bump();
     try {
       const r = await saveAdminReview(kind, no, items);
+      bump();
       setRv(r);
       setItems(r.draft ?? []);
       setDirty(false);
@@ -526,8 +542,10 @@ function ReviewDetail({ kind, no, onBack }) {
   const publish = async () => {
     if (!window.confirm("이 내용을 서버에 반영할까요? 사용자 화면에 바로 나갑니다.")) return;
     setState({ busy: "publish", error: "", done: "" });
+    bump();
     try {
       const r = await publishAdminReview(kind, no);
+      bump();
       setRv(r);
       setItems(r.draft ?? []);
       setState({ busy: "", error: "", done: "서버에 반영했습니다. 사용자 화면에 바로 나갑니다." });
@@ -544,8 +562,10 @@ function ReviewDetail({ kind, no, onBack }) {
     ].filter(Boolean).join("\n\n");
     if (!window.confirm(ask)) return;
     setState({ busy: "restore", error: "", done: "" });
+    bump();
     try {
       const r = await restoreAdminReview(kind, no, run.run_id);
+      bump();
       setRv(r);
       setItems(r.draft ?? []);
       setDirty(false);
