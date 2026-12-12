@@ -512,6 +512,7 @@ function ScoreCalculator({ notice }) {
   const [result, setResult] = useState(null);
   const [calcError, setCalcError] = useState("");
   const [save, setSave] = useState({ state: "idle", at: null, error: "" });
+  const [rulesChanged, setRulesChanged] = useState(false); // 저장한 뒤 산식이 바뀌어 서버가 입력을 비움
   const dirty = useRef(false);
 
   // 이 업체가 전에 저장한 입력값을 불러온다
@@ -529,6 +530,7 @@ function ScoreCalculator({ notice }) {
     api.fetchDraft(company.id, notice.id).then((d) => {
       if (!alive || !d || dirty.current) return;
       setInputs(d.inputs ?? {});
+      setRulesChanged(Boolean(d.rules_changed));
       setSave({ state: "saved", at: d.updated_at, error: "" });
     }).catch(() => {});
     return () => {
@@ -537,6 +539,8 @@ function ScoreCalculator({ notice }) {
   }, [company, notice.id, testMode]);
 
   const hasRules = ev.state === "done" && ev.evaluation.rules.length > 0;
+  // 화면이 그린 산식 버전. 계산·저장 때 그대로 보내 그사이 산식이 바뀌면 서버가 거부한다
+  const rulesVersion = hasRules ? ev.evaluation.rules_version : undefined;
 
   // 입력이 멈추면 서버에서 계산 (저장하지 않음)
   useEffect(() => {
@@ -544,7 +548,7 @@ function ScoreCalculator({ notice }) {
     let alive = true;
     const t = setTimeout(() => {
       api
-        .calculateScore(notice.id, cleanInputs(inputs), serverCompanyId)
+        .calculateScore(notice.id, cleanInputs(inputs), serverCompanyId, rulesVersion)
         .then((r) => {
           if (!alive) return;
           setResult(r);
@@ -556,7 +560,7 @@ function ScoreCalculator({ notice }) {
       alive = false;
       clearTimeout(t);
     };
-  }, [hasRules, inputs, notice.id, serverCompanyId]);
+  }, [hasRules, inputs, notice.id, serverCompanyId, rulesVersion]);
 
   const results = useMemo(() => indexResults(result?.items), [result]);
   const get = (key) => inputs[key];
@@ -580,8 +584,9 @@ function ScoreCalculator({ notice }) {
         setSave({ state: "saved", at, error: "" });
         return;
       }
-      const r = await api.saveDraft(company.id, notice.id, cleanInputs(inputs));
+      const r = await api.saveDraft(company.id, notice.id, cleanInputs(inputs), rulesVersion);
       setResult(r);
+      setRulesChanged(false);
       setSave({ state: "saved", at: new Date().toISOString(), error: "" });
     } catch (e) {
       setSave((s) => ({ ...s, state: "error", error: e.message }));
@@ -689,6 +694,9 @@ function ScoreCalculator({ notice }) {
         {calcError && <div className="span-all"><NoticeBox tone="danger" icon="!">계산하지 못했습니다: {calcError}</NoticeBox></div>}
       </section>
 
+      {rulesChanged && (
+        <NoticeBox tone="warn" icon="!">저장한 뒤 배점이 바뀌어(또는 배점 버전 기록 전에 저장한 입력이라) 전에 넣은 값을 비웠습니다. 지금 배점으로 다시 입력해 주세요.</NoticeBox>
+      )}
       {evaluation.status === "확인 필요" && (
         <NoticeBox tone="warn" icon="!">{evaluation.reason}. &lsquo;원문 확인 필요&rsquo; 항목으로 낸 점수는 기준서 원문과 대조하세요.</NoticeBox>
       )}

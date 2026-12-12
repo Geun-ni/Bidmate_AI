@@ -410,6 +410,9 @@ function ReviewList({ kind, q, st, onFilter, onOpen }) {
   );
 }
 
+/** 화면이 연 원문·초안 버전이 지금과 달라 거부된 경우 (서버 400, 문구에 새로고침 안내가 있다, #203) */
+const isStale = (e) => e?.status === 400 && /새로고침/.test(e.message ?? "");
+
 function ReviewDetail({ kind, no, onBack }) {
   const [rv, setRv] = useState(null);
   const [items, setItems] = useState([]);
@@ -513,6 +516,11 @@ function ReviewDetail({ kind, no, onBack }) {
     setFresh(null);
   };
 
+  // 버전이 달라 거부된 뒤 새 원문·초안을 다시 받는다. 편집 중이면 사라진다고 묻는다
+  const reloadStale = () => {
+    if (dirty && !window.confirm("다시 불러오면 저장하지 않은 편집 내용은 사라집니다. 다시 불러올까요?")) return;
+    load();
+  };
   const edit = (next) => {
     setItems(next);
     setDirty(true);
@@ -528,7 +536,7 @@ function ReviewDetail({ kind, no, onBack }) {
     setState({ busy: "save", error: "", done: "" });
     bump();
     try {
-      const r = await saveAdminReview(kind, no, items);
+      const r = await saveAdminReview(kind, no, items, rv.source_version); // 화면이 연 원문 버전 (#203)
       bump();
       setRv(r);
       setItems(r.draft ?? []);
@@ -536,7 +544,7 @@ function ReviewDetail({ kind, no, onBack }) {
       setFresh(null); // 저장하면 서버 초안이 이 편집본으로 바뀐다
       setState({ busy: "", error: "", done: "임시 저장했습니다. 아직 사용자 화면에는 나가지 않습니다." });
     } catch (e) {
-      setState({ busy: "", error: e.message, done: "" });
+      setState({ busy: "", error: e.message, done: "", stale: isStale(e) });
     }
   };
   const publish = async () => {
@@ -544,13 +552,14 @@ function ReviewDetail({ kind, no, onBack }) {
     setState({ busy: "publish", error: "", done: "" });
     bump();
     try {
-      const r = await publishAdminReview(kind, no);
+      // 화면이 보여 주는 원문·초안 버전. 다른 탭 저장·AI 초안·정정공고로 바뀌었으면 서버가 거부한다 (#203)
+      const r = await publishAdminReview(kind, no, { sourceVersion: rv.source_version, draftVersion: rv.draft_version });
       bump();
       setRv(r);
       setItems(r.draft ?? []);
       setState({ busy: "", error: "", done: "서버에 반영했습니다. 사용자 화면에 바로 나갑니다." });
     } catch (e) {
-      setState({ busy: "", error: e.message, done: "" });
+      setState({ busy: "", error: e.message, done: "", stale: isStale(e) });
     }
   };
   // 저장된 AI 초안으로 편집본을 되돌린다. 공개 목록은 다시 반영할 때까지 그대로 (#141)
@@ -624,6 +633,9 @@ function ReviewDetail({ kind, no, onBack }) {
           <button type="button" className="btn btn-sm" onClick={() => setFresh(null)}>닫기</button>
         </NoticeBox>
       )}
+      {rv.draft_outdated && (
+        <NoticeBox tone="warn" icon="!">이 초안은 정정 전 원문으로 작성됐습니다. 새 원문과 비교해 고치거나, 새 원문으로 만든 AI 초안을 불러온 뒤 저장하세요.</NoticeBox>
+      )}
       {rv.status === "DRAFT" && rv.published_at && (
         <NoticeBox tone="warn" icon="!">반영한 뒤 다시 고쳐 저장한 상태입니다. 다시 반영할 때까지 사용자 화면에는 이전에 반영한 내용이 보입니다.</NoticeBox>
       )}
@@ -664,11 +676,17 @@ function ReviewDetail({ kind, no, onBack }) {
         </section>
       </div>
 
-      {state.error && <NoticeBox tone="danger" icon="!">{state.error}</NoticeBox>}
+      {state.error && (
+        <NoticeBox tone="danger" icon="!">
+          {state.error}
+          {state.stale && <>{" "}<button type="button" className="btn btn-sm" onClick={reloadStale} disabled={Boolean(state.busy)}>다시 불러오기</button></>}
+        </NoticeBox>
+      )}
       {state.done && <NoticeBox tone="info">{state.done}</NoticeBox>}
 
       <div className="form-actions arv-actions">
         {dirty && <span className="small muted">저장하지 않은 변경이 있습니다.</span>}
+        {rv.draft_outdated && <span className="small arv-outdated">정정 전 원문으로 쓴 초안</span>}
         <span className="spacer" />
         <button type="button" className="btn" onClick={load} disabled={Boolean(state.busy)}>되돌리기</button>
         <button type="button" className="btn" onClick={save} disabled={Boolean(state.busy) || !dirty}>{state.busy === "save" ? "저장 중…" : "저장"}</button>
