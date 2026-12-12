@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { downloadAttachment, fetchAdminReview, fetchAdminReviewHistory, fetchAdminReviewRun, fetchAdminReviews, fetchEvaluation, publishAdminReview, restoreAdminReview, saveAdminReview } from "../api/client.js";
+import { downloadAttachment, fetchAdminReview, fetchAdminReviewHistory, fetchAdminReviewRun, fetchAdminReviews, fetchEvaluation, publishAdminReview, restoreAdminReview, saveAdminReview, uploadAdminAttachment } from "../api/client.js";
 import { EmptyState, NoticeBox } from "../components/ui.jsx";
 import { fullDateTime, shortDateTime } from "../lib/format.js";
 import { useLeaveGuard } from "../lib/leaveGuard.js";
@@ -151,6 +151,66 @@ const noteText = (x) => {
 };
 const POLL_MS = 15000; // 대기·생성 중이면 이 간격으로 다시 조회
 
+/* AI 초안에 필요한 원문 상태 (#190, 백엔드 source). AI 실패와 따로 본다 */
+const DOC_KINDS = { CRITERIA: "적격심사기준", NOTICE: "공고문" };
+const SOURCE_STATE = {
+  READ: "읽음",
+  UNREADABLE: "받았지만 읽지 못함 (깨진 파일, 공고 담당자 문의)",
+  DOWNLOAD_FAILED: "SRM 목록에 있지만 받기 실패",
+  MISSING: "첨부 없음",
+  PENDING: "아직 확인 전 (다음 수집에서 다시 받음)",
+};
+const UPLOAD_EXT = /\.(hwp|hwpx|pdf)$/i;
+const UPLOAD_MAX = 20 * 1024 * 1024;
+
+/** 원문 파일 올리기 (source.can_upload일 때만). 올리면 서버가 본문을 읽고 AI 초안을 다시 만든다.
+ *  올린 뒤에는 원문 상태가 바뀌어 이 칸이 사라질 수 있어 완료 안내는 부모(onUploaded)가 보여 준다 */
+function SourceUpload({ no, source, onUploaded }) {
+  const kinds = Object.keys(DOC_KINDS).filter((k) => source[k]);
+  const missing = kinds.find((k) => source[k] === "DOWNLOAD_FAILED" || source[k] === "MISSING");
+  const [docKind, setDocKind] = useState(missing ?? kinds[0] ?? "CRITERIA");
+  const [file, setFile] = useState(null);
+  const [st, setSt] = useState({ busy: false, error: "" });
+  const inputRef = useRef(null);
+  const submit = async () => {
+    if (!file) return setSt({ busy: false, error: "올릴 파일을 먼저 고르세요." });
+    if (!UPLOAD_EXT.test(file.name)) return setSt({ busy: false, error: "hwp·hwpx·pdf 파일만 올릴 수 있습니다." });
+    if (file.size > UPLOAD_MAX) return setSt({ busy: false, error: "파일이 너무 큽니다 (최대 20MB)." });
+    setSt({ busy: true, error: "" });
+    onUploaded(null);
+    try {
+      const r = await uploadAdminAttachment(no, docKind, file);
+      setFile(null);
+      if (inputRef.current) inputRef.current.value = "";
+      setSt({ busy: false, error: "" });
+      onUploaded(r);
+    } catch (e) {
+      setSt({ busy: false, error: e.message });
+    }
+  };
+  return (
+    <div className="arv-upload">
+      <h4 className="small">원본 파일 올리기</h4>
+      <p className="xsmall muted">SRM에서 받은 파일을 올리면 AI 초안을 다시 만듭니다.</p>
+      <Choice value={docKind} options={DOC_KINDS} onChange={setDocKind} label="올릴 원문 종류" />
+      <input
+        ref={inputRef}
+        type="file"
+        accept=".hwp,.hwpx,.pdf"
+        aria-label="올릴 원문 파일"
+        className="xsmall"
+        onChange={(e) => {
+          setFile(e.target.files?.[0] ?? null);
+          setSt({ busy: false, error: "" });
+        }}
+      />
+      <p className="xsmall muted">hwp·hwpx·pdf, 최대 20MB</p>
+      <button type="button" className="btn btn-sm btn-primary" onClick={submit} disabled={st.busy}>{st.busy ? "올리는 중…" : "올리기"}</button>
+      {st.error && <p className="xsmall arv-llm-why" role="alert">{st.error}</p>}
+    </div>
+  );
+}
+
 function LlmBadge({ llm }) {
   if (!llm) return null;
   const s = LLM[llm.state] ?? { label: llm.state, cls: "badge-outline" };
@@ -258,6 +318,7 @@ const LIST_FILTERS = [
   { id: "DRAFT", label: "임시 저장", test: (r) => r.status === "DRAFT" },
   { id: "PUBLISHED", label: "반영됨", test: (r) => r.status === "PUBLISHED" },
   { id: "LLM_FAILED", label: "AI 실패", test: (r) => r.llm?.state === "FAILED" },
+  { id: "NO_SOURCE", label: "원문 없음", test: (r) => r.source?.can_upload === true },
 ];
 
 function ReviewList({ kind, q, st, onFilter, onOpen }) {
@@ -339,6 +400,7 @@ function ReviewList({ kind, q, st, onFilter, onOpen }) {
                 초안 <span className="num">{r.draft_count}</span> · 반영 <span className="num">{r.live_count}</span>
                 {r.updated_at && <><br />수정 {shortDateTime(r.updated_at)}</>}
                 {r.llm?.state === "FAILED" && <><br /><span className="arv-llm-why">AI 실패: {llmWhy(r.llm, true) || "사유 없음"}</span></>}
+                {r.source?.can_upload && <><br /><span className="arv-source-note">원문 없음 · 상세에서 원본 파일 올리기</span></>}
               </span>
             </button>
           </li>
@@ -354,6 +416,7 @@ function ReviewDetail({ kind, no, onBack }) {
   const [dirty, setDirty] = useState(false);
   const [state, setState] = useState({ busy: "", error: "", done: "" });
   const [fresh, setFresh] = useState(null); // 편집 중에 도착한 서버 초안 (#175)
+  const [uploadMsg, setUploadMsg] = useState(""); // 원문 올리기 완료 안내 (#190)
   useLeaveGuard(dirty); // 저장하지 않고 나가면 묻는다
 
   const load = useCallback(() => {
@@ -364,6 +427,7 @@ function ReviewDetail({ kind, no, onBack }) {
         setItems(r.draft ?? []);
         setDirty(false);
         setFresh(null);
+        setUploadMsg("");
       })
       .catch((e) => setState({ busy: "", error: e.message, done: "" }));
   }, [kind, no]);
@@ -373,11 +437,15 @@ function ReviewDetail({ kind, no, onBack }) {
   const keepLocal = useRef(false);
   keepLocal.current = dirty || Boolean(state.busy);
   const pendingLlm = llmPending(rv?.llm);
+  // 원문을 올린 뒤 새 AI 실행이 보일 때까지도 다시 조회한다 (#190). 값: 올리기 전 마지막 실행 번호
+  const [awaitRun, setAwaitRun] = useState(undefined);
+  const waiting = awaitRun !== undefined;
   useEffect(() => {
-    if (!pendingLlm) return undefined;
+    if (!pendingLlm && !waiting) return undefined;
     const t = setInterval(() => {
       fetchAdminReview(kind, no)
         .then((r) => {
+          if ((r.llm?.run_id ?? null) !== awaitRun) setAwaitRun(undefined); // 새 실행이 생기면 위 대기·생성 중 조회로 넘어간다
           if (!keepLocal.current) {
             setRv(r);
             setItems(r.draft ?? []);
@@ -389,7 +457,40 @@ function ReviewDetail({ kind, no, onBack }) {
         .catch(() => {});
     }, POLL_MS);
     return () => clearInterval(t);
-  }, [pendingLlm, kind, no]);
+  }, [pendingLlm, waiting, awaitRun, kind, no]);
+  useEffect(() => {
+    if (!waiting) return undefined;
+    const t = setTimeout(() => setAwaitRun(undefined), 5 * 60 * 1000); // 5분 지나도 안 보이면 그만 (새로고침으로 확인)
+    return () => clearTimeout(t);
+  }, [waiting]);
+  // 올린 뒤 시작된 AI 실행이 끝나면 '만드는 중' 안내를 지운다 (결과는 위 AI 상태 안내에 나온다)
+  const uploadRun = useRef(undefined);
+  useEffect(() => {
+    const llm = rv?.llm;
+    if (uploadRun.current === undefined || !llm || llm.run_id === uploadRun.current || llmPending(llm)) return;
+    uploadRun.current = undefined;
+    setUploadMsg("");
+  }, [rv?.llm]);
+  // 원문을 올리면 첨부·원문 상태를 다시 받는다. 편집 중이면 편집은 그대로 둔다
+  const uploaded = (res) => {
+    if (!res) return setUploadMsg(""); // 다시 올리기 시작
+    const name = DOC_KINDS[res.doc_kind] ?? res.doc_kind;
+    setUploadMsg(
+      res.drafting
+        ? `${name}을 올렸습니다. AI 초안 만드는 중 (1~2분), 끝나면 자동으로 바뀝니다.`
+        : `${name}을 올렸습니다.${res.read_status && res.read_status !== "SUCCESS" ? " 본문을 읽지 못해 AI 초안은 만들지 않았습니다." : ""}`,
+    );
+    if (res.drafting) {
+      setAwaitRun(rv?.llm?.run_id ?? null);
+      uploadRun.current = rv?.llm?.run_id ?? null;
+    }
+    fetchAdminReview(kind, no)
+      .then((r) => {
+        setRv(r);
+        if (!keepLocal.current) setItems(r.draft ?? []);
+      })
+      .catch((e) => setState((s) => ({ ...s, error: e.message })));
+  };
   const takeFresh = () => {
     if (!window.confirm("서버의 새 초안으로 바꿀까요? 저장하지 않은 편집 내용은 사라집니다.")) return;
     setRv(fresh);
@@ -515,7 +616,7 @@ function ReviewDetail({ kind, no, onBack }) {
               {rv.attachments.map((a) => (
                 <li key={a.id}>
                   <button type="button" className="arv-file" onClick={() => downloadAttachment(a.id, a.filename).catch((e) => setState((s) => ({ ...s, error: e.message })))}>
-                    <span className="xsmall muted">{a.doc_kind} · #{a.id}</span>
+                    <span className="xsmall muted">{DOC_KINDS[a.doc_kind] ?? a.doc_kind} · #{a.id}{a.source === "ADMIN_UPLOAD" && " · 관리자 업로드"}</span>
                     <span>{a.filename}</span>
                   </button>
                 </li>
@@ -524,6 +625,17 @@ function ReviewDetail({ kind, no, onBack }) {
           ) : (
             <p className="small muted">받아 둔 첨부파일이 없습니다.</p>
           )}
+          {rv.source && (
+            <ul className="arv-source xsmall" aria-label="원문 상태">
+              {Object.keys(DOC_KINDS).filter((k) => rv.source[k]).map((k) => (
+                <li key={k} className={rv.source[k] === "READ" ? "" : "is-bad"}>
+                  <strong>{DOC_KINDS[k]}</strong> {SOURCE_STATE[rv.source[k]] ?? rv.source[k]}
+                </li>
+              ))}
+            </ul>
+          )}
+          {uploadMsg && <p className="xsmall arv-upload-done" role="status">{uploadMsg}</p>}
+          {rv.source?.can_upload && <SourceUpload no={rv.notice_no} source={rv.source} onUploaded={uploaded} />}
           <p className="xsmall muted">지금 사용자에게 보이는 {kind === "documents" ? "서류" : "배점 행"}: <span className="num">{rv.live?.length ?? 0}</span>개</p>
         </aside>
 

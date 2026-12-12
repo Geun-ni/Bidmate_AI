@@ -36,6 +36,15 @@
 .arv-files ul { display: grid; gap: 6px; margin: 8px 0 12px; }
 .arv-file { width: 100%; display: grid; gap: 2px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: inherit; font: inherit; font-size: .84rem; text-align: left; cursor: pointer; word-break: break-all; }
 .arv-file:hover { border-color: var(--border-strong); }
+/* 원문 상태·원문 올리기 (#190) */
+.arv-source { display: grid; gap: 4px; margin: 0 0 12px; }
+.arv-source li.is-bad { color: var(--danger); }
+.arv-source strong { margin-right: 4px; }
+.arv-source-note { color: var(--warn); font-weight: 600; }
+.arv-upload { display: grid; gap: 6px; margin: 0 0 12px; padding: 10px; border: 1px dashed var(--border-strong); border-radius: 10px; }
+.arv-upload input[type="file"] { max-width: 100%; }
+.arv-upload .btn { justify-self: start; }
+.arv-upload-done { margin: 0 0 12px; padding: 8px 10px; border-radius: 8px; background: var(--ok-soft); color: var(--ok); }
 .arv-editor-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
 
 .arv-items { display: grid; margin-top: 8px; }
