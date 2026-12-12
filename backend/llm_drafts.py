@@ -77,6 +77,8 @@ def targets(db, kind, now, all_notices=False, notices=None):
     legacy = {r[0] for r in db.execute(admin_review.TARGETS[kind], {"now": now})}  # 규칙으로 하나도 못 만든 공고
     since = db.execute("SELECT full_draft_since FROM llm_draft_policy WHERE id=1").fetchone()
     since = since[0] if since else "9999"
+    # 전에 AI 초안을 만든 적 있는데 검토 기록이 없는 공고 = 정정으로 검토 기록을 지운 공고 (collect.invalidate_edited_*)
+    ran = {r[0] for r in db.execute("SELECT DISTINCT notice_no FROM llm_draft_run WHERE kind=?", (kind,))}
     rows = db.execute(f"""
         SELECT n.notice_no, n.attend_req_close_at, n.first_seen_at FROM bid_notice n
         WHERE coalesce(n.attend_req_close_at, '') > :now AND {admin_review._NOT_PQ}
@@ -87,7 +89,7 @@ def targets(db, kind, now, all_notices=False, notices=None):
         if notices is not None:
             if no not in notices:
                 continue
-        elif kind != "rules" and not (no in legacy or all_notices or (first_seen or "") >= since):
+        elif kind != "rules" and not (no in legacy or no in ran or all_notices or (first_seen or "") >= since):
             continue
         elif _failed_today(db, kind, no, now[:10]):
             continue

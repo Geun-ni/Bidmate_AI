@@ -418,8 +418,20 @@ def collect_srm(db, srm, notice_no, found_kinds):
 def invalidate_edited_rules(db, notice_no):
     """정정으로 첨부(기준서)가 바뀐 공고: LLM·사용자가 옛 기준서로 넣은 배점 행을 지운다.
     지우지 않으면 파서가 이 공고를 '고친 공고'로 보고 건드리지 않아 옛 배점이 계속 쓰인다.
-    바로 뒤 refresh_evaluation_rules 가 새 기준서로 다시 뽑고, 못 뽑으면 rule_extracted=0 으로 남는다. → 지운 행 수"""
+    바로 뒤 refresh_evaluation_rules 가 새 기준서로 다시 뽑고, 못 뽑으면 rule_extracted=0 으로 남는다.
+    관리자 검토 기록도 지워 새 공고처럼 다시 판정한다 (완전 추출이면 공개, 아니면 AI 초안·검토 대상).
+    반영·AI 실행 이력(admin_review_publish, llm_draft_run)은 남긴다. → 지운 행 수"""
+    db.execute("DELETE FROM admin_review WHERE notice_no=? AND kind='rules'", (notice_no,))
     return db.execute("DELETE FROM evaluation_rule WHERE notice_no=? AND updated_by <> 'PARSER'", (notice_no,)).rowcount
+
+
+def invalidate_edited_documents(db, notice_no):
+    """정정으로 첨부가 바뀐 공고: LLM·관리자가 옛 원문으로 넣은 제출서류와 검토 기록을 지운다.
+    지우지 않으면 analyze_documents 가 '고친 공고'로 보고 건너뛰어 옛 목록이 계속 쓰인다.
+    바로 뒤 analyze_now 가 새 원문으로 규칙을 다시 돌린다. 반영·AI 실행 이력은 남긴다. → 지운 행 수"""
+    db.execute("DELETE FROM admin_review WHERE notice_no=? AND kind='documents'", (notice_no,))
+    return db.execute("DELETE FROM required_document_item WHERE notice_no=? AND coalesce(updated_by, '') <> 'PARSER'",
+                      (notice_no,)).rowcount
 
 
 def process_notice(db, srm, row):
@@ -456,6 +468,7 @@ def process_notice(db, srm, row):
             db.execute("UPDATE notice_analysis_cache SET analysis_status='INVALIDATED', invalidated_at=? "
                        "WHERE notice_no=? AND analysis_status <> 'INVALIDATED'", (now(), notice_no))
             invalidate_edited_rules(db, notice_no)
+            invalidate_edited_documents(db, notice_no)
         db.execute("UPDATE bid_notice SET needs_recollect=0, recollect_reason=NULL, last_collected_at=? "
                    "WHERE notice_no=?", (now(), notice_no))
         db.commit()
