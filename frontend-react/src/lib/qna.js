@@ -179,8 +179,17 @@ function summaryAnswer(n) {
 }
 
 /* ───────── 목록 질문 ───────── */
+// "참가할 수 있는 공고", "참가 가능한 공고" (이슈 #208)
+const ELIGIBLE = /(참가|참여|입찰)\s*(할\s*수|가능)/;
+// 업체 기준으로 골라 달라는 질문: 참가 가능 / 추천 / 맞춤 / 우리 업체
+const FOR_COMPANY = /(참가|참여|입찰)\s*(할\s*수|가능)|추천|맞춤|우리\s*(업체|회사)/;
+
 function listAnswer(q, ctx) {
   const { notices, company } = ctx;
+  // 업체 없이 추천을 물으면 전체 공고로 대신 답하지 않는다
+  if (!company && FOR_COMPANY.test(q)) {
+    return { text: "선택된 업체가 없어 우리 업체에 맞는 공고를 고를 수 없습니다.\n업체정보 메뉴에서 업체를 등록하거나 선택한 뒤 다시 물어봐 주세요.", sources: [] };
+  }
   let list = notices.filter(isActive);
   const conds = [];
   // 업체가 있으면 기본은 추천(조건 불일치 제외)
@@ -188,7 +197,7 @@ function listAnswer(q, ctx) {
     list = list.filter((n) => n.judgment?.overall !== "MISMATCH");
     conds.push("추천 공고");
   }
-  if (/참가\s*가능/.test(q)) {
+  if (company && ELIGIBLE.test(q)) {
     list = list.filter((n) => n.judgment?.overall === "MATCH");
     conds.push("참가 가능");
   } else if (/확인\s*필요/.test(q)) {
@@ -243,9 +252,14 @@ function listAnswer(q, ctx) {
   const what = conds.length ? `조건(${conds.join(" · ")})에 맞는 공고` : "진행 중인 공고";
   if (!list.length) return { text: `${what}는 지금 없습니다.\n조건을 바꿔 다시 물어보시거나, 추천 공고 목록의 필터를 이용해 보세요.`, sources: [] };
   const top = list.slice(0, 5);
-  const head = `${what}는 ${list.length}건입니다.${list.length > 5 ? ` ${sortLabel}으로 5건을 먼저 보여 드립니다.` : ""}`;
+  // 업체 판정으로 고른 목록은 참가 가능·확인 필요 건수를 나눠 알리고 1차 판정임을 밝힌다
+  const judged = company && conds.some((c) => ["추천 공고", "참가 가능", "확인 필요"].includes(c));
+  const count = (o) => list.filter((n) => n.judgment?.overall === o).length;
+  const split = judged && count("MATCH") && count("REVIEW") ? ` (${JUDGE.MATCH} ${count("MATCH")}건 · ${JUDGE.REVIEW} ${count("REVIEW")}건)` : "";
+  const head = `${what}는 ${list.length}건입니다${split}.${list.length > 5 ? ` ${sortLabel}으로 5건을 먼저 보여 드립니다.` : ""}`;
+  const note = judged ? `\n\n${company.name ?? "선택한 업체"} 정보와 SRM 조건만 비교한 1차 판정입니다. 공고문의 추가 조건은 공고 상세에서 확인해 주세요.` : "";
   return {
-    text: `${head}\n${top.map(noticeLine).join("\n")}`,
+    text: `${head}\n${top.map(noticeLine).join("\n")}${note}`,
     sources: top.map((n) => src(n)),
   };
 }
@@ -279,12 +293,14 @@ export async function answer(question, ctx) {
   // 날짜 단어는 입찰 관련 단어와 함께일 때만 공고 찾기로 본다 ("오늘 날씨"는 제외).
   // 공고를 연 상태에서 "오늘 마감이야?"는 이 공고의 일정 질문이라 '공고·목록·추천'이 있어야 찾기로 본다
   const dated = /이번\s*주|오늘|내일|일주일|7일/.test(q) && (n ? /(공고|목록|추천)/ : /(공고|마감|일정|목록|입찰|개찰|투찰|추천)/).test(q);
-  const listy = (/(공고|목록).*(알려|보여|찾아|있어|몇)|몇\s*(개|건)/.test(q) || dated) && !/이\s*공고|정정/.test(q);
+  // "참가할 수 있는 공고 추천해줘"처럼 업체 기준 공고 찾기도 목록 질문으로 본다 (이슈 #208)
+  const listy = (/(공고|목록).*(알려|보여|찾아|있어|몇)|몇\s*(개|건)/.test(q) || dated || (/공고|목록/.test(q) && FOR_COMPANY.test(q))) && !/(이|해당|그)\s*공고|정정/.test(q);
+  // 투찰 금액 추천 요청은 공고 추천(목록)으로 넘기지 않는다
+  if (/(얼마로|얼마에|얼마를)\s*(써|쓰|투찰|넣|내)|투찰\s*(금액|가)\s*(추천|정해|얼마)/.test(q)) {
+    return { text: "입찰메이트는 투찰 금액을 추천하지 않습니다.\n공고 상세의 '점수 계산' 탭에서 금액을 넣어 보면 예상 가격점수를 계산할 수 있습니다.", sources: n ? [src(n, "점수 계산 탭")] : [] };
+  }
   if (n && !listy) {
     const source = [src(n, "공고 상세 · 원본 문서")];
-    if (/(얼마로|얼마에|얼마를)\s*(써|쓰|투찰|넣|내)|투찰\s*(금액|가)\s*(추천|정해|얼마)/.test(q)) {
-      return { text: "입찰메이트는 투찰 금액을 추천하지 않습니다.\n공고 상세의 '점수 계산' 탭에서 금액을 넣어 보면 예상 가격점수를 계산할 수 있습니다.", sources: [src(n, "점수 계산 탭")] };
-    }
     if (/정정/.test(q)) return { text: n.correction ?? "이 공고는 정정 공고로 표시되어 있지 않습니다. 최신 내용은 공고 원문에서 확인해 주세요.", sources: source };
     if (/서류/.test(q) && /(기한|언제|마감|까지)/.test(q)) return docDueAnswer(n, ctx);
     if (/서류/.test(q)) return { text: "제출 서류 목록은 공고 상세의 '필요서류' 탭에서 확인해 주세요.", sources: [src(n, "공고 상세 · 필요서류")] };
@@ -304,7 +320,7 @@ export async function answer(question, ctx) {
   }
 
   // 공고를 열지 않고 한 공고에 대한 것을 물으면 공고부터 고르도록 안내한다
-  if (!n && !listy && /이\s*공고|정정|마감\s*(언제|이야|일|까지)|언제\s*마감|(추정\s*가격|기초\s*금액|예정\s*가격|a값|에이값).*얼마|기준\s*점수|통과\s*(점수|기준)|참가할\s*수|입찰할\s*수|(면허|지역)\s*조건|서류/i.test(q)) {
+  if (!n && !listy && /(이|해당|그)\s*공고|정정|마감\s*(언제|이야|일|까지)|언제\s*마감|(추정\s*가격|기초\s*금액|예정\s*가격|a값|에이값).*얼마|기준\s*점수|통과\s*(점수|기준)|참가할\s*수|입찰할\s*수|(면허|지역)\s*조건|서류/i.test(q)) {
     return { text: "어느 공고에 대한 질문인지 알 수 없어 답하지 못했습니다.\n공고 상세에서 '💬 이 공고에 대해 묻기'를 누르거나, 질문에 공고번호(예: E012608362)를 넣어 주세요.", sources: [] };
   }
 
