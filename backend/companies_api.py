@@ -452,6 +452,7 @@ def save_evaluation(db, company_id, notice_no, inputs, user, rules_version=None)
 
 
 def get_evaluation_draft(db, company_id, notice_no, user):
+    """저장 초안 조회. 재사용을 확인한 입력에만 산식 버전(rules_version)을 붙인다."""
     if not auth.can_access_company(db, user, company_id):
         return None
     row = db.execute("SELECT * FROM company_evaluation_draft WHERE company_id=? AND notice_no=?",
@@ -465,10 +466,11 @@ def get_evaluation_draft(db, company_id, notice_no, user):
     # → 입력을 계산에 넣기 전에 버전부터 비교한다 (형식이 달라지면 계산 자체가 실패). 다르면 빈 입력과 '산식 바뀜'.
     #   버전 기록 전에 저장한 입력(rules_version 없음)도 같은 산식이라는 기록이 없으니 다시 입력받는다.
     #   저장한 입력은 DB 에 그대로 두고 참고로 따로 준다. 같으면 지금 산식으로 다시 계산 (검토 중이면 보류)
-    saved = draft.pop("rules_version", None)
+    saved = draft["rules_version"]
     ev = scoring.current_rules(db, notice_no, company_id)
     if ev is None or not ev["rules"]:  # 지금 보여 줄 산식이 없음 (검토 중 등) → 입력은 그대로, 계산 보류
-        draft.update(item_scores=[], total_score=None, calculation_status="ON_HOLD", rules_changed=False)
+        draft.update(item_scores=[], total_score=None, calculation_status="ON_HOLD",
+                     rules_changed=False, rules_version=None)
         return draft
     try:  # 저장 버전과 같은 산식일 때만 그 산식으로 계산 (버전 기록이 없으면 다시 입력)
         if saved is None:
@@ -476,9 +478,10 @@ def get_evaluation_draft(db, company_id, notice_no, user):
         result = scoring.calculate(db, notice_no, draft["inputs"], company_id=company_id, rules_version=saved)
     except scoring.RulesChanged:
         draft.update(inputs={}, previous_inputs=draft["inputs"], item_scores=[], total_score=None,
-                     calculation_status="ON_HOLD", rules_changed=True)
+                     calculation_status="ON_HOLD", rules_changed=True, rules_version=None)
         return draft
     status = {"CALCULATED": "CALCULATED", "IN_PROGRESS": "IN_PROGRESS"}.get((result or {}).get("status"), "ON_HOLD")
     draft.update(item_scores=result["items"] if result else [], total_score=result["total"] if result else None,
-                 calculation_status=status, rules_changed=False)
+                 calculation_status=status, rules_changed=False,
+                 rules_version=result.get("rules_version") if result else None)
     return draft

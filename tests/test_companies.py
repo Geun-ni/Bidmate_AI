@@ -56,6 +56,7 @@ class CompanyTest(unittest.TestCase):
         self.assertEqual(draft["item_scores"], [])
         self.assertIsNone(draft["total_score"])
         self.assertEqual(draft["calculation_status"], "ON_HOLD")
+        self.assertIsNone(draft["rules_version"])
 
     def test_saved_scores_follow_current_rules(self):
         """저장 점수는 저장 당시 산식 기준 → 항목 구성이 같으면 입력값으로 지금 산식에 맞춰 다시 계산"""
@@ -73,6 +74,7 @@ class CompanyTest(unittest.TestCase):
         self.assertEqual(draft["item_scores"], expected["items"])
         self.assertEqual(draft["total_score"], expected["total"])
         self.assertFalse(draft["rules_changed"])
+        self.assertEqual(draft["rules_version"], expected["rules_version"])
 
     def test_saved_inputs_are_not_reused_when_rules_changed(self):
         """입력은 항목 순번·선택지 순서로 저장 → 산식이 바뀌었거나(정정·재반영·선택지 순서 등) 버전 기록 전 입력이면
@@ -92,7 +94,7 @@ class CompanyTest(unittest.TestCase):
                 self.assertIsNone(draft["total_score"])
                 self.assertEqual(draft["calculation_status"], "ON_HOLD")
                 self.assertTrue(draft["rules_changed"])
-                self.assertNotIn("rules_version", draft)
+                self.assertIsNone(draft["rules_version"])
         self.assertEqual(self.db.execute("SELECT inputs FROM company_evaluation_draft WHERE company_id=?",
                                          (cid,)).fetchone()[0], json.dumps(inputs))
 
@@ -101,8 +103,9 @@ class CompanyTest(unittest.TestCase):
         c = companies_api.create_company(self.db, self.body, self.user)
         cid, no = c["company_id"], "E012608220"
         inputs = {"bid_price": 1}
-        companies_api.save_evaluation(self.db, cid, no, inputs, self.user)
-        self.assertFalse(companies_api.get_evaluation_draft(self.db, cid, no, self.user)["rules_changed"])
+        saved = companies_api.save_evaluation(self.db, cid, no, inputs, self.user)
+        old_draft = companies_api.get_evaluation_draft(self.db, cid, no, self.user)
+        self.assertFalse(old_draft["rules_changed"])
         first, second = self.db.execute("SELECT id, position FROM evaluation_rule WHERE notice_no=? AND parent_id IS NULL "
                                         "ORDER BY position LIMIT 2", (no,)).fetchall()
         self.db.execute("UPDATE evaluation_rule SET position=-1 WHERE id=?", (first[0],))
@@ -112,6 +115,11 @@ class CompanyTest(unittest.TestCase):
         self.assertTrue(draft["rules_changed"])
         self.assertEqual(draft["inputs"], {})
         self.assertEqual(draft["previous_inputs"], inputs)
+        self.assertIsNone(draft["rules_version"])
+        # 변경 전에 시작한 조회 응답이 나중에 화면에 도착해도 기존 버전을 비교할 수 있다.
+        self.assertEqual(old_draft["inputs"], inputs)
+        self.assertEqual(old_draft["rules_version"], saved["rules_version"])
+        self.assertNotEqual(old_draft["rules_version"], notices_api.get_evaluation(self.db, no)["rules_version"])
 
     def test_saved_inputs_not_used_when_input_type_changed(self):
         """등급 칸과 숫자 칸 위치가 바뀌면: 저장 입력('AA0')을 숫자 칸에 넣어 계산하다 실패(400)하지 않고 빈 입력"""
