@@ -75,8 +75,9 @@ def _failed_today(db, kind, notice_no, today):
     return datetime.fromisoformat(r[1]).astimezone(admin_review.KST).strftime("%Y-%m-%d") == today
 
 
-def targets(db, kind, now, all_notices=False, notices=None):
-    """→ [{notice_no, attend_req_close_at}] 마감 빠른 순. notices 를 주면 그 공고만 (오늘 실패했어도)"""
+def targets(db, kind, now, all_notices=False, notices=None, only=None):
+    """→ [{notice_no, attend_req_close_at}] 마감 빠른 순. notices 를 주면 그 공고만 (오늘 실패했어도).
+    only 는 일괄 실행과 같은 대상 기준에서 그 공고만 거른다 (수집기가 공고 1건을 받은 뒤)"""
     legacy = {r[0] for r in db.execute(admin_review.TARGETS[kind], {"now": now})}  # 규칙으로 하나도 못 만든 공고
     since = db.execute("SELECT full_draft_since FROM llm_draft_policy WHERE id=1").fetchone()
     since = since[0] if since else "9999"
@@ -91,6 +92,8 @@ def targets(db, kind, now, all_notices=False, notices=None):
         ORDER BY n.attend_req_close_at, n.notice_no""", {"now": now, "kind": kind}).fetchall()
     out = []
     for no, close, first_seen in rows:
+        if only is not None and no not in only:
+            continue
         if notices is not None:
             if no not in notices:
                 continue
@@ -151,7 +154,7 @@ def _result_columns(result, key):
             "attachment_ids": _js(result.get("attachment_ids")), "presumed_price": result.get("presumed_price_krw")}
 
 
-def run(db, drafters=None, now=None, log=print, all_notices=False, notices=None):
+def run(db, drafters=None, now=None, log=print, all_notices=False, notices=None, only=None):
     """→ {kind: {"saved": [...], "skipped": [...], "failed": [(공고번호, 이유)], "waiting": n, "pending": [...]}}"""
     drafters = drafters or _drafters()
     now = now or datetime.now(admin_review.KST).strftime("%Y-%m-%d %H:%M:%S")  # 검토 목록과 같은 기준 시각
@@ -159,7 +162,7 @@ def run(db, drafters=None, now=None, log=print, all_notices=False, notices=None)
     for kind, (draft, key) in drafters.items():
         res = out[kind] = {"saved": [], "skipped": [], "failed": [], "waiting": 0, "pending": []}
         queued = []
-        for r in targets(db, kind, now, all_notices, notices):
+        for r in targets(db, kind, now, all_notices, notices, only):
             no = r["notice_no"]
             if not readable(db, kind, no):
                 if pending(db, kind, no):  # 첨부 미확인: 기록 없이 넘기고 원문을 받은 뒤(같은 날이어도) 대상이 된다
@@ -218,13 +221,15 @@ def main():
     ap.add_argument("--db", default=str(DEFAULT_DB_PATH))
     ap.add_argument("--all", action="store_true", help="마감 안 지난 공고 전체 (전체 초안 적용 전 공고 포함)")
     ap.add_argument("--notice", nargs="+", help="이 공고만")
+    ap.add_argument("--only", nargs="+", help="일괄 실행 대상 중 이 공고만 (수집기가 공고별로 부른다)")
     args = ap.parse_args()
     db = init_db(args.db)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys = ON")
     try:
         out = run(db, log=lambda s: print(s, flush=True), all_notices=args.all,
-                  notices=set(args.notice) if args.notice else None)
+                  notices=set(args.notice) if args.notice else None,
+                  only=set(args.only) if args.only else None)
         notifications.drafts_done(db, out)  # 관리자: 저장된 초안·실패
     finally:
         db.close()

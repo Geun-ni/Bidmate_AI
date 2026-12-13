@@ -9,7 +9,7 @@ SRM 목록에는 있는데 받기에 실패했거나(다음 수집에서 한 번
 """
 import threading
 
-from backend import companies_api
+from backend import collect_lock, companies_api
 from backend.collector import collect
 from backend.collector.doc_reader import detect_ext, document_problem
 from backend.uploaded_criteria import ALLOWED, MAX_BYTES, UploadError
@@ -41,6 +41,8 @@ def upload(db, user, notice_no, kind, filename, data, start_drafts=True):
     ext = detect_ext(filename, data)
     if problem or ext not in ALLOWED:
         raise UploadError(problem or f"hwp·hwpx·pdf 파일만 올릴 수 있습니다 ({ext or '알 수 없는 형식'}).")
+    if collect_lock.held(db, notice_no):
+        raise UploadError(collect_lock.MESSAGE)
     # 관리자가 올린 파일은 정정공고가 아니다. 수집기가 처리를 마친 상태였으면 처리 버전도 같이 올린다
     # (승인본은 원문이 달라져 다시 반영할 때까지 숨는다)
     processed = db.execute("SELECT processed_source_sha FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone()[0]

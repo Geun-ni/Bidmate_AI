@@ -18,6 +18,7 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from backend import collect_lock
 from backend.db.init_db import DEFAULT_DB_PATH, init_db
 from backend.db.tx import read_snapshot, write_lock
 
@@ -219,6 +220,7 @@ def _review(db, kind, notice_no):
             "live": live, "updated_at": r["updated_at"] if r else None,
             "published_at": r["published_at"] if r else None,
             "has_current_approval": has_current_approval(db, kind, notice_no),
+            "collecting": collect_lock.held(db, notice_no),  # 수집 중이면 화면이 버튼을 끈다
             # 화면이 저장할 때 그대로 돌려보낸다 (save_draft). 그사이 정정공고로 원문이 바뀌면 저장을 거부
             "source_version": source_fingerprint(db, notice_no),
             "draft_version": _draft_version(r),
@@ -316,6 +318,12 @@ CHECK = {"documents": check_documents, "rules": check_rules}
 
 
 # ------------------------------------------------------------------ 저장·반영
+def _check_not_collecting(db, notice_no):
+    """수집 중인 공고는 고치지 않는다. 쓰기 잠금 안에서 확인한다"""
+    if collect_lock.held(db, notice_no):
+        raise ReviewError(collect_lock.MESSAGE)
+
+
 def _check_source_version(db, notice_no, version):
     """관리자 화면이 연 때의 원문 버전(get_review 의 source_version)과 지금 원문이 같은지.
     정정 전에 열어 둔 화면(다른 탭 포함)에서 저장하면 옛 산식·서류가 새 원문 이름으로 다시 반영될 수 있다.
@@ -352,6 +360,7 @@ def save_draft(db, user, kind, notice_no, body, source="ADMIN", llm_run_id=None)
     with write_lock(db):
         if not db.execute("SELECT 1 FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone():
             return None
+        _check_not_collecting(db, notice_no)
         items = (body or {}).get("items")
         if not isinstance(items, list):
             raise ReviewError("items 는 목록이어야 합니다.")
@@ -417,6 +426,7 @@ def publish(db, user, kind, notice_no, body=None):
     _require_admin(user)
     kind = _kind(kind)
     with write_lock(db):  # 버전 확인부터 공개까지 그사이 원문·초안이 바뀌지 않게
+        _check_not_collecting(db, notice_no)
         if not _publish(db, user, kind, notice_no, body):
             return None
     return get_review(db, user, kind, notice_no)
@@ -594,6 +604,7 @@ def restore(db, user, kind, notice_no, body):
     with write_lock(db):
         if not db.execute("SELECT 1 FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone():
             return None
+        _check_not_collecting(db, notice_no)
         run_id = (body or {}).get("run_id")
         run = db.execute("SELECT * FROM llm_draft_run WHERE id=?", (run_id,)).fetchone() if type(run_id) is int else None
         if run is None or run["notice_no"] != notice_no or run["kind"] != kind:

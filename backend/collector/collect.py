@@ -24,13 +24,16 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import sqlite3
+import subprocess
+import sys
 import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from backend import admin_review
+from backend import admin_review, collect_lock
 from backend.collector import analyze_documents, clients
 from backend.collector.doc_reader import PARSER_VERSION, document_problem, detect_ext, read_document
 from backend.db.extract_evaluation_rules import refresh_notice as refresh_evaluation_rules, top_tables
@@ -589,6 +592,18 @@ def analyze_now(db, notice_no):
         db.row_factory = factory
 
 
+# ---------------------------------------------------------------- 공고별 AI 초안
+def draft_now(db_path, notice_no):
+    """받은 공고 1건의 AI 초안 (별도 프로세스). 실패해도 수집은 계속하고, 실행 뒤 일괄 초안이 다시 본다.
+    SRM 터널용 프록시 값은 뺀다 — AI 호출(urllib)은 SOCKS 를 못 탄다"""
+    env = {k: v for k, v in os.environ.items() if k.upper() not in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")}
+    command = [sys.executable, "-m", "backend.llm_drafts", "--db", str(Path(db_path).resolve()), "--only", notice_no]
+    try:
+        subprocess.run(command, cwd=Path(__file__).resolve().parents[2], env=env, timeout=900, check=True)
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"    AI 초안 실패: {type(exc).__name__}: {exc}"[:300], flush=True)
+
+
 # ---------------------------------------------------------------- 실행 모드
 FULL_DAYS = 180       # 공고일→신청마감이 최대 104일(최근 180일 실측)이라 진행 중 공고를 모두 덮도록 90일 창 2개
 OVERLAP_DAYS = 7      # 일일 수집 겹침: 공식 API 반영 지연(당일 공고는 다음 날 조회됨)·늦은 등록 대비
@@ -745,6 +760,19 @@ def main():
     interval = args.interval or conf["interval"]
 
     db = connect(args.db)
+    lock = None
+    if not args.dry_run:
+        lock = collect_lock.start(db)
+        if lock is None:
+            db.close()
+            sys.exit("이미 수집이 돌고 있어 이번 실행은 SRM 요청 없이 끝냅니다.")
+
+    def hold_targets():
+        """아직 덜 받은 공고는 관리자가 고치지 못하게 (한도 밖 공고도, 실행이 끝날 때까지)"""
+        if lock:
+            collect_lock.hold(db, [r["no"] for r in detail_targets(db, args)])
+
+    hold_targets()
     started = now()
     run_id = db.execute("INSERT INTO collect_run (started_at, mode) VALUES (?, ?)", (started, args.mode)).lastrowid
     db.commit()
@@ -782,6 +810,7 @@ def main():
                (begin.strftime("%Y%m%d"), end.strftime("%Y%m%d"), list_synced, len(rows), len(changes[NEW]),
                 len(changes[UPDATED]), len(changes[CORRECTED]), run_id))
     db.commit()
+    hold_targets()  # 목록에서 새로 생긴·정정된 공고
     print(f"[{args.mode}] 목록 {begin}~{end} ({why}): {source} {len(rows)}건 → 서비스 범위 "
           f"{sum(map(in_scope, rows))}건 / 신규 {len(changes[NEW])}, 기본정보 갱신 {len(changes[UPDATED])}, "
           f"정정·첨부변경 {len(changes[CORRECTED])}")
@@ -797,6 +826,7 @@ def main():
             srm = clients.SrmClient(interval=interval)
             revision_changed = check_srm_revisions(db, srm, args.srm_revision_check)
             print(f"SRM 정정 차수 확인 {args.srm_revision_check}건 중 변경 {len(revision_changed)}건 {revision_changed}")
+        hold_targets()  # SRM 정정 차수 확인에서 다시 받게 된 공고
         targets = detail_targets(db, args)
         pending = len(targets)
         if args.limit is not None:
@@ -848,6 +878,9 @@ def main():
             print(f"  [{processed}/{len(targets)}] {row['no']} {'완료' if done else '실패·부분'} "
                   f"공고문={'O' if 'NOTICE' in found else 'X'} 적격심사기준={'O' if 'CRITERIA' in found else 'X'}",
                   flush=True)
+            if lock:  # 이 공고는 AI 초안까지 끝나면 바로 푼다
+                draft_now(args.db, row["no"])
+                collect_lock.release(db, row["no"])
             if conf["pause_every"] and processed % conf["pause_every"] == 0 and i < len(targets):
                 print(f"  {conf['pause_every']}건마다 쉼: {conf['pause_seconds']}초", flush=True)
                 time.sleep(conf["pause_seconds"])
@@ -869,6 +902,8 @@ def main():
                    (now(), len(targets), processed, reason, completed, unprocessed, failed, rule_checked, rule_ok,
                     run_id))
         db.commit()
+        if lock:
+            collect_lock.finish(db, lock)
         open_done = sum(is_done(db, n) for (n,) in db.execute(
             "SELECT notice_no FROM bid_notice WHERE company_id_src='COM01' AND purchase_type='ConstructionService' "
             "AND bid_type='QualifiedEval' AND is_open=1 AND (attend_req_close_at IS NULL OR attend_req_close_at >= ?)",
