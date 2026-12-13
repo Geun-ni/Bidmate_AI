@@ -502,8 +502,17 @@ function ReviewDetail({ kind, no, onBack }) {
     fetchAdminReview(kind, no)
       .then((r) => {
         if (e !== epoch.current) return;
+        if (keepLocal.current) {
+          // 편집 내용과 함께 원문·초안 버전도 유지한다. 새 원문 버전으로 기존 편집을 저장하면 안 된다.
+          setRv((cur) => cur && { ...cur, llm: r.llm });
+          if (r.source_version !== rvRef.current?.source_version) {
+            setState((s) => ({ ...s, stale: true,
+              error: "첨부 원문이 바뀌었습니다. 다시 불러와 새 원문과 초안을 확인해 주세요." }));
+          }
+          return;
+        }
         setRv(r);
-        if (!keepLocal.current) setItems(r.draft ?? []);
+        setItems(r.draft ?? []);
       })
       .catch((e) => setState((s) => ({ ...s, error: e.message })));
   };
