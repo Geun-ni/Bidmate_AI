@@ -1,0 +1,550 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>입찰메이트 | 공고 수집부터 AI 서비스까지</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #172b29;
+      --muted: #4c605b;
+      --paper: #f5f6f0;
+      --white: #fff;
+      --line: #cedad4;
+      --green: #155e4a;
+      --mint: #e8f3eb;
+      --blue: #244eaa;
+      --sky: #eef3ff;
+      --amber: #8b4d1c;
+      --sand: #fcf2e7;
+      font-family: 'Pretendard', 'Malgun Gothic', 'Apple SD Gothic Neo', system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body { margin: 0; background: var(--paper); color: var(--ink); }
+    a { color: var(--green); text-underline-offset: 3px; }
+    button { font: inherit; color: inherit; cursor: pointer; }
+    button:focus-visible, a:focus-visible { outline: 3px solid #3363c2; outline-offset: 4px; }
+    [hidden] { display: none !important; }
+    .bound { width: min(1140px, calc(100% - 48px)); margin-inline: auto; }
+    .hero { background: #12362f; color: #f5fbf5; border-bottom: 5px solid #a4cfb3; }
+    .hero .bound { padding-block: clamp(26px, 5vw, 54px); }
+    .brand { color: #c1dfc8; font-size: .92rem; font-weight: 760; letter-spacing: .06em; margin: 0 0 13px; }
+    h1 { font-size: clamp(1.85rem, 4.6vw, 3.55rem); line-height: 1.13; letter-spacing: -.065em; margin: 0; }
+    .hero p:last-child { margin: 13px 0 0; color: #d3e5d9; font-size: .94rem; line-height: 1.6; }
+    .hero a { color: inherit; }
+    .toolbar { margin-block: 23px 17px; }
+    .switches { display: flex; flex-wrap: wrap; gap: 8px; }
+    .pill, .pager button {
+      padding: 8px 13px; background: var(--white); border: 1px solid var(--line);
+      border-radius: 8px; font-size: .85rem; font-weight: 740;
+    }
+    .pill[aria-pressed="true"] { background: var(--green); color: #fff; border-color: var(--green); }
+    .pill:disabled, .pager button:disabled { cursor: default; color: #536a61; background: #eff3ef; }
+    .layout { display: grid; grid-template-columns: minmax(0, .94fr) minmax(0, 1.06fr); align-items: start; gap: 20px; }
+    .board, .details { background: var(--white); border: 1px solid var(--line); border-radius: 15px; min-width: 0; }
+    .board { padding: clamp(13px, 2.5vw, 27px); }
+    .board h2 { margin: 0 0 17px; font-size: 1.06rem; letter-spacing: -.027em; }
+    .flow { display: flex; flex-direction: column; align-items: stretch; }
+    .spine { width: min(100%, 320px); align-self: center; }
+    .step {
+      width: 100%; min-width: 0; text-align: left; border: 1px solid var(--line);
+      border-radius: 10px; background: #f9fbf8; padding: 11px 12px;
+      transition: background-color .15s ease, border-color .15s ease;
+    }
+    .step b { display: block; line-height: 1.35; letter-spacing: -.025em; font-size: .94rem; }
+    .step small { display: block; margin-top: 4px; color: var(--muted); line-height: 1.42; font-size: .76rem; }
+    .step:hover { border-color: var(--green); }
+    .step[aria-pressed="true"] { border-color: var(--green); background: var(--mint); box-shadow: inset 0 0 0 1px var(--green); }
+    .step[data-kind="ai"] { background: #f7f9ff; }
+    .step[data-kind="ai"] b { color: var(--blue); }
+    .step[data-kind="ai"][aria-pressed="true"] { background: var(--sky); border-color: var(--blue); box-shadow: inset 0 0 0 1px var(--blue); }
+    .decision { background: var(--sand); border-color: #e9cfb5; }
+    .decision b { color: var(--amber); }
+    .connector { display: block; height: 15px; width: 1px; background: #a3b8b1; margin-inline: auto; position: relative; flex: none; }
+    .connector.arrow::after {
+      content: ''; position: absolute; bottom: 2px; left: -2.5px; width: 5px; height: 5px;
+      border-right: 1px solid #708f85; border-bottom: 1px solid #708f85; transform: rotate(45deg);
+    }
+    .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; position: relative; isolation: isolate; }
+    .split::before, .split.join::after { content: ''; position: absolute; inset-inline: calc(25% - 2.5px); height: 1px; background: #a3b8b1; z-index: -1; }
+    .split::before { top: 0; }
+    .split.join::after { bottom: 0; }
+    .track { display: flex; flex-direction: column; align-items: stretch; }
+    .branch-label { color: var(--green); background: var(--mint); border-radius: 20px; padding: 3px 8px; margin: 1px auto 5px; font-size: .72rem; font-weight: 760; text-align: center; }
+    .branch-label.review { background: var(--sand); color: var(--amber); }
+    .track .tail { flex: 1; min-height: 15px; }
+    .details { position: sticky; top: 16px; overflow: hidden; }
+    .detail-content { padding: clamp(15px, 2.6vw, 27px); }
+    .detail-content h2 { margin: 0 0 9px; font-size: clamp(1.25rem, 2.7vw, 1.75rem); letter-spacing: -.055em; }
+    .detail-content h3 { font-size: .96rem; margin: 17px 0 7px; letter-spacing: -.023em; }
+    .detail-content p, .detail-content li { font-size: .9rem; line-height: 1.66; }
+    .detail-content p { margin: 8px 0; }
+    .detail-content ul { margin: 8px 0 0; padding-left: 1.2em; }
+    .detail-content li + li { margin-top: 6px; }
+    .facts { margin: 16px 0; }
+    .facts div { display: grid; grid-template-columns: 3.3em 1fr; gap: 10px; padding: 8px 0; border-top: 1px solid #e3ebe5; font-size: .85rem; line-height: 1.55; }
+    .facts dt { font-weight: 800; color: var(--green); }
+    .facts dd { margin: 0; }
+    .sample { background: var(--mint); border-left: 3px solid #72aa91; padding: 10px 12px; border-radius: 0 6px 6px 0; }
+    .prompt { background: var(--sky); color: #17377f; border-left: 3px solid #6d8dcf; padding: 10px 12px; margin: 7px 0; font-size: .84rem; line-height: 1.63; border-radius: 0 6px 6px 0; }
+    code { font-size: .87em; overflow-wrap: anywhere; }
+    .source { font-size: .78rem !important; margin-top: 16px !important; }
+    .jump { display: inline-flex; align-items: center; background: var(--white); border: 1px solid var(--line); border-radius: 8px; padding: 8px 13px; font-size: .85rem; font-weight: 740; text-decoration: none; }
+    .pager { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px clamp(13px, 2.6vw, 27px); background: #f8faf6; border-top: 1px solid var(--line); }
+    .pager :is(output, a) { font-size: .77rem; }
+    .pager a { display: none; }
+    footer { color: var(--muted); margin-block: 20px 30px; font-size: .78rem; line-height: 1.5; }
+    .flow[data-view="direct"] [data-route="review"], .flow[data-view="review"] [data-route="direct"],
+    .flow[data-view="ai"] .step:not([data-kind="ai"]) { background: #f1f4f0; border-color: #dfe7df; }
+    .data-flow { margin-top: 24px; padding: clamp(13px, 2.5vw, 27px); background: var(--white); border: 1px solid var(--line); border-radius: 15px; scroll-margin-top: 12px; }
+    .data-flow h2 { margin: 0 0 8px; font-size: clamp(1.25rem, 2.7vw, 1.75rem); letter-spacing: -.05em; }
+    .data-flow > p { margin: 0 0 14px; color: var(--muted); font-size: .88rem; line-height: 1.6; }
+    .data-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-bottom: 19px; }
+    .data-controls > div { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; background: #f1f4ef; border-radius: 9px; }
+    .data-controls button { min-height: 32px; border: 1px solid transparent; border-radius: 6px; background: transparent; padding: 4px 9px; font-size: .83rem; font-weight: 750; }
+    .data-controls button[aria-pressed="true"] { background: var(--white); border-color: var(--line); color: var(--green); }
+    .data-controls button[data-method="llm"][aria-pressed="true"] { color: var(--blue); background: var(--sky); }
+    .lineage h3 { margin: 0 0 3px; font-size: 1.03rem; letter-spacing: -.03em; }
+    .lineage .case { margin: 0 0 13px; color: var(--muted); font-size: .78rem; line-height: 1.55; }
+    .chain { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; padding: 0; margin: 0; list-style: none; }
+    .chain > li { position: relative; min-width: 0; border: 1px solid var(--line); border-radius: 10px; padding: 13px; }
+    .chain > li:not(:last-child)::after { position: absolute; top: 19px; right: -21px; content: '→'; color: #4d6860; font-weight: 850; }
+    .chain .input { background: var(--sand); border-color: #ecd8c5; }
+    .chain .parse { background: var(--mint); }
+    .chain .output { background: var(--sky); border-color: #cddaf5; }
+    .chain .prompt-card { background: var(--sky); border-color: #cddaf5; }
+    .chain h4 { font-size: .94rem; margin: 0 0 7px; }
+    .chain :is(p, dl, blockquote) { font-size: .82rem; line-height: 1.55; margin: 7px 0 0; }
+    .chain blockquote { border-left: 2px solid #9caaa2; padding-left: 8px; overflow-wrap: anywhere; }
+    .chain pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0 0; padding: 8px; background: #fff; border: 1px solid #dce5e0; border-radius: 6px; font: .73rem/1.55 Consolas, 'Malgun Gothic', monospace; }
+    .lineage .save-note { margin: 11px 0 0; padding: 9px 11px; border-left: 3px solid #8ca799; background: #f3f6f1; font-size: .81rem; line-height: 1.6; }
+    .lineage .save-note code { color: #164846; }
+    @media (max-width: 790px) {
+      .layout { grid-template-columns: 1fr; }
+      .details { position: static; scroll-margin-top: 12px; }
+      .pager a { display: inline; }
+      .bound { width: calc(100% - 24px); }
+      .chain { grid-template-columns: 1fr; gap: 19px; }
+      .chain > li:not(:last-child)::after { top: auto; bottom: -21px; right: 50%; transform: translateX(50%); content: '↓'; }
+    }
+    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .step { transition: none; } }
+  </style>
+</head>
+<body>
+  <header class="hero">
+    <div class="bound">
+      <p class="brand">입찰메이트</p>
+      <h1>공고 수집부터 AI 서비스까지</h1>
+      <p>공고 한 건의 처리 순서와 공개 기준 · <a href="https://github.com/Geun-ni/Bidmate_AI/pull/206">PR #206 반영 기준</a></p>
+    </div>
+  </header>
+
+  <main class="bound">
+    <nav class="toolbar switches" aria-label="발표에서 강조할 흐름">
+      <button class="pill" type="button" data-view="all" aria-pressed="true">전체 흐름</button>
+      <button class="pill" type="button" data-view="direct" aria-pressed="false">즉시 공개 경로</button>
+      <button class="pill" type="button" data-view="review" aria-pressed="false">관리자 검토 경로</button>
+      <button class="pill" type="button" data-view="ai" aria-pressed="false">생성형 AI 활용</button>
+      <a class="jump" href="#data-flow">원문·추출·DB 예시 보기 ↓</a>
+    </nav>
+
+    <div class="layout">
+      <section class="board" id="diagram" aria-labelledby="flow-title">
+        <h2 id="flow-title">공고 한 건의 처리 순서</h2>
+        <div class="flow" data-view="all">
+          <div class="spine">
+            <button class="step" type="button" data-step="collect" aria-pressed="true" aria-controls="info-collect">
+              <b>Open API·SRM 공고 수집</b><small>상세정보와 첨부 확보 → 텍스트로 변환 → SQLite 저장</small>
+            </button>
+            <span class="connector arrow" aria-hidden="true"></span>
+            <button class="step" type="button" data-step="rules" aria-pressed="false" aria-controls="info-rules">
+              <b>룰 기반 평가산식·서류 추출</b><small>가격구간·배점 검산 → 면허·제목 기준 서류 분류</small>
+            </button>
+            <span class="connector arrow" aria-hidden="true"></span>
+            <button class="step decision" type="button" data-step="decision" aria-pressed="false" aria-controls="info-decision">
+              <b>즉시 공개 가능 여부 판단</b><small>제출서류와 평가산식을 각각 판정</small>
+            </button>
+            <span class="connector" aria-hidden="true"></span>
+          </div>
+
+          <div class="split join">
+            <div class="track">
+              <span class="connector" aria-hidden="true"></span>
+              <span class="branch-label">공개 기준 충족</span>
+              <button class="step" type="button" data-step="direct" data-route="direct" aria-pressed="false" aria-controls="info-direct">
+                <b>즉시 공개</b><small>등록 서류 목록 · 완전 추출 배점 · 현재 승인본</small>
+              </button>
+              <span class="connector tail" aria-hidden="true"></span>
+            </div>
+            <div class="track">
+              <span class="connector" aria-hidden="true"></span>
+              <span class="branch-label review">검토 필요</span>
+              <button class="step" type="button" data-step="draft" data-kind="ai" data-route="review" aria-pressed="false" aria-controls="info-draft">
+                <b>AI 초안 생성·검증</b><small>원문을 읽을 수 있는 대상만 · OpenAI API</small>
+              </button>
+              <span class="connector arrow" aria-hidden="true"></span>
+              <button class="step" type="button" data-step="admin" data-route="review" aria-pressed="false" aria-controls="info-admin">
+                <b>관리자 검토·반영</b><small>원문과 대조한 뒤 수정하고 공개</small>
+              </button>
+              <span class="connector tail" aria-hidden="true"></span>
+            </div>
+          </div>
+
+          <div class="spine">
+            <span class="connector arrow" aria-hidden="true"></span>
+            <button class="step" type="button" data-step="service" aria-pressed="false" aria-controls="info-service">
+              <b>공고 추천·서류·점수 계산 제공</b><small>Python API → React 공고 목록·상세</small>
+            </button>
+            <span class="connector" aria-hidden="true"></span>
+          </div>
+          <div class="split">
+            <div class="track">
+              <span class="connector arrow" aria-hidden="true"></span>
+              <button class="step" type="button" data-step="qna" data-kind="ai" aria-pressed="false" aria-controls="info-qna">
+                <b>근거 기반 AI 질문</b><small>SQLite FTS5 → RAG → 필요 시 OpenAI API</small>
+              </button>
+            </div>
+            <div class="track">
+              <span class="connector arrow" aria-hidden="true"></span>
+              <button class="step" type="button" data-step="briefing" data-kind="ai" aria-pressed="false" aria-controls="info-briefing">
+                <b>공고 상세 AI 브리핑</b><small>공고 근거 → OpenAI API → 입찰 전 요약</small>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="details" id="step-details" aria-label="선택한 처리 단계 설명">
+        <div class="detail-content">
+          <article id="info-collect">
+            <h2>공고와 첨부 원문을 수집합니다</h2>
+            <dl class="facts">
+              <div><dt>입력</dt><dd>한전 Open API의 공고번호·공고명·추정가격과 SRM의 참가 조건·첨부파일</dd></div>
+              <div><dt>처리</dt><dd>신규·미완료·정정 공고를 골라 상세정보를 수집하고, HWP·HWPX·PDF에서 본문을 읽습니다.</dd></div>
+              <div><dt>결과</dt><dd>공고·첨부·본문·읽기 상태를 SQLite에 저장합니다. 공고별 분석과 자동 초안 시도가 끝나면 관리자 수정 잠금이 풀립니다.</dd></div>
+            </dl>
+            <p class="sample"><b>정정공고</b> · 원문이 바뀌면 기존 승인본의 유효성을 확인하고, 다시 확인할 항목은 검토 대상으로 돌립니다.</p>
+            <p class="source"><a href="https://github.com/Geun-ni/Bidmate_AI/blob/77191f9/backend/collector/collect.py#L554">공고별 수집 코드</a></p>
+          </article>
+
+          <article id="info-rules" hidden>
+            <h2>원문을 룰로 먼저 판단합니다</h2>
+            <h3>평가산식 · 추정가격 구간 선택과 배점 검산</h3>
+            <p>추정가격을 표에 적힌 하한·상한과 대조하고, 적용되는 표의 입찰가격 산식·합격선·세부 배점을 읽습니다. 배점 합계가 맞는지도 확인합니다.</p>
+            <p class="sample"><b>설명용 예시</b> · 추정가격이 5억 원이면 ‘3억 원 이상 10억 원 미만’ 구간을 선택합니다. 정확히 10억 원인 공고는 이 구간에서 제외됩니다.</p>
+            <h3>제출서류 · 면허·공고명·제한경쟁 조건</h3>
+            <ul>
+              <li><b>소방시설공사</b> · 공사 공고이고 공고의 면허 제한이 모두 전문·일반소방시설공사업에 해당하면, 소방시설공사업 면허증 사본 등이 포함된 등록 목록을 적용합니다.</li>
+              <li><b>광학진단</b> · ‘광학’과 ‘진단’이 들어간 용역 공고에서 해당 유형으로 판정되면, 엔지니어링사업자 신고증과 기술자보유증명서 2부 등이 포함된 목록을 적용합니다.</li>
+              <li><b>VLF진단</b> · ‘VLF’와 ‘진단’이 들어간 용역 공고에서 해당 유형으로 판정되면, VLF진단 자격증과 장비 교정확인서 등이 포함된 목록을 적용합니다. 제목에 ‘감리’가 있으면 이 진단 룰에서 제외합니다.</li>
+            </ul>
+            <p class="source"><a href="#data-flow" data-open-method="rules">본문부터 DB까지 보기</a> · <a href="https://github.com/Geun-ni/Bidmate_AI/blob/77191f9/backend/db/extract_evaluation_rules.py#L57">평가산식 룰</a> · <a href="https://github.com/Geun-ni/Bidmate_AI/blob/77191f9/backend/document_sets.py#L436">제출서류 유형 룰</a></p>
+          </article>
+
+          <article id="info-decision" hidden>
+            <h2>서류와 배점을 각각 판정합니다</h2>
+            <dl class="facts">
+              <div><dt>서류</dt><dd>공고에 적용되는 등록 유형의 목록이 있으면 공개합니다. 본문이나 배점표에서 직접 찾은 후보는 검토 자료가 될 수 있습니다.</dd></div>
+              <div><dt>배점</dt><dd>현재 기준서에 근거해 기본·세부 배점이 모두 추출됐고 검토할 행이 없으면 공개합니다.</dd></div>
+              <div><dt>AI 분기</dt><dd>아직 관리자 검토가 시작되지 않은 자동 초안 대상에 한해 호출합니다. 서류는 공고문과 기준서, 배점은 기준서의 읽을 수 있는 본문이 필요합니다.</dd></div>
+            </dl>
+            <p class="sample"><b>예시</b> · 소방 서류 목록이 등록 유형으로 확정돼도 배점표 추출이 미완료라면, 서류는 바로 보여주고 배점만 검토로 보낼 수 있습니다.</p>
+            <p class="source"><a href="https://github.com/Geun-ni/Bidmate_AI/blob/77191f9/backend/admin_review.py#L657">공개 기준</a> · <a href="https://github.com/Geun-ni/Bidmate_AI/blob/77191f9/backend/llm_drafts.py#L78">자동 초안 대상 판정</a></p>
+          </article>
+
+          <article id="info-direct" hidden>
+            <h2>공개 기준을 충족한 항목을 보여줍니다</h2>
+            <p>현재 원문으로 이미 승인한 결과는 유지합니다. 룰로 만든 등록 서류 목록이나 완전 추출 배점도 각 공개 기준을 충족하면 해당 항목의 AI 초안을 만들지 않고 공개합니다.</p>
+            <p class="sample"><b>예시</b> · 광학진단 유형이 확인되면 기술자보유증명서 2부 등 등록 목록을 공개합니다. 같은 공고의 배점은 배점표 추출 결과에 따라 별도로 표시합니다.</p>
+            <p class="source"><a href="https://github.com/Geun-ni/Bidmate_AI/blob/77191f9/backend/admin_review.py#L688">공개 및 관리자 검토 여부</a></p>
+          </article>
+
+          <article id="info-draft" hidden>
+            <h2>LLM이 초안을 작성하고 코드가 검증합니다</h2>
+            <p>검토가 필요한 항목별로 OpenAI API에 읽을 수 있는 원문과 룰 후보를 보냅니다. 평가산식 요청에는 공고의 추정가격도 포함합니다. 자동 초안은 적용되는 전체 항목을 요청합니다.</p>
+            <h3>제출서류 프롬프트 · 실제 지시 발췌</h3>
+            <blockquote class="prompt">“서류 제출을 요구하는 근거가 있는 항목만 추출한다. 서류를 언급한 것만으로 의무 제출로 판단하지 않는다.”</blockquote>
+            <p class="sample"><b>프롬프트의 예시</b> · ‘구매계약서 또는 임대계약서 사본 및 사진’ → 계약서 두 종류 중 하나를 내고 사진은 함께 제출합니다. 결과에는 제출 단계·조건·원문 근거를 남깁니다.</p>
+            <h3>평가산식 프롬프트 · 실제 지시 발췌</h3>
+            <blockquote class="prompt">“행을 추가·제외한 뒤 최종 배열의 순서로 다시 확인한다. 현재 행이나 뒤에 있는 행을 상위로 가리키지 않는다.”</blockquote>
+            <p class="sample"><b>설명용 출력 예시</b> · 1행은 합격선(상위 없음), 2행은 수행능력 묶음, 3행은 경영상태(상위 2행)로 연결합니다. 각 행에는 배점과 실제 원문 인용을 담습니다.</p>
+            <p>코드는 인용문·가격구간·배점표 구조 등을 검사합니다. 유효한 결과는 관리자 초안으로 저장하고, 필요한 원문이 없거나 생성에 실패한 항목은 확인이 필요한 상태로 남깁니다.</p>
+            <p class="source"><a href="#data-flow" data-open-method="llm">LLM 입력·프롬프트·출력 비교</a> · <a href="https://github.com/Geun-ni/Bidmate_AI/blob/77191f9/ai/required_documents_prompt.txt">제출서류 프롬프트 전문</a> · <a href="https://github.com/Geun-ni/Bidmate_AI/blob/77191f9/ai/evaluation_prompt.txt">평가산식 프롬프트 전문</a></p>
+          </article>
+
+          <article id="info-admin" hidden>
+            <h2>관리자가 원문을 보고 최종 반영합니다</h2>
+            <dl class="facts">
+              <div><dt>입력</dt><dd>AI가 만든 임시 초안, 룰 후보, 공고 원문과 적격심사기준</dd></div>
+              <div><dt>처리</dt><dd>관리자가 항목과 근거를 대조해 수정합니다. 서버는 반영 직전에 원문과 초안 버전을 다시 확인합니다.</dd></div>
+              <div><dt>결과</dt><dd>관리자가 반영한 서류·배점이 서비스에 공개됩니다. 원문이 바뀌면 최신 원문 기준으로 다시 확인합니다.</dd></div>
+            </dl>
+            <p class="sample"><b>기준서가 없거나 확인이 필요한 경우</b> · 관리자가 공고번호 일치와 최신본 여부를 확인해 기준서를 올릴 수 있습니다. 업로드한 기준서는 읽기와 배점 추출 결과에 따라 재수집 여부를 결정합니다.</p>
+            <p class="source"><a href="https://github.com/Geun-ni/Bidmate_AI/blob/77191f9/backend/admin_review.py#L454">관리자 반영 코드</a> · <a href="https://github.com/Geun-ni/Bidmate_AI/blob/77191f9/backend/admin_upload.py#L30">기준서 업로드 코드</a></p>
+          </article>
+
+          <article id="info-service" hidden>
+            <h2>공고 추천과 상세 화면에 제공합니다</h2>
+            <p>업체가 등록한 자격과 공고 조건을 사용해 맞춤 공고를 보여줍니다. 상세 화면에서는 확정된 제출서류, 현재 배점표를 기준으로 한 점수 계산, 공고 원문과 일정을 확인할 수 있습니다.</p>
+            <p class="sample"><b>확정 전 안내</b> · 서류나 배점이 검토 중이면 상태와 원문 확인 경로를 보여줍니다. 점수 화면의 배점 버전이 이미 바뀌었으면 다시 불러옵니다.</p>
+          </article>
+
+          <article id="info-qna" hidden>
+            <h2>질문에 맞는 공고 근거를 찾아 답합니다</h2>
+            <p>SQLite FTS5로 본문을 검색하고, 저장된 참가 조건·서류·배점도 함께 확인합니다. 원문이나 목록으로 답할 수 있으면 그대로 보여주고, 관련 근거의 해석이 필요한 질문에는 OpenAI API로 답변을 생성합니다.</p>
+            <h3>Q&amp;A 프롬프트 · 실제 지시 발췌</h3>
+            <blockquote class="prompt">“현재 공고의 evidence만 근거로 한국어로 짧게 답한다.”</blockquote>
+            <p class="sample"><b>설명용 답변 예시</b> · “장비 계약서는 구매·임대 중 하나를 제출하고, 사진도 함께 제출합니다. [S1]”</p>
+            <p class="source"><a href="https://github.com/Geun-ni/Bidmate_AI/blob/77191f9/ai/qna.py#L27">Q&amp;A 프롬프트와 근거 규칙</a></p>
+          </article>
+
+          <article id="info-briefing" hidden>
+            <h2>공고 상세에서 입찰 전 확인 내용을 요약합니다</h2>
+            <p>참가자격·제한 조건·평가·제출서류 근거를 바탕으로 OpenAI API가 확인할 조건을 요약합니다. 어떤 근거를 사용했는지와 먼저 확인할 서류를 함께 표시합니다.</p>
+            <h3>브리핑 프롬프트 · 실제 지시 발췌</h3>
+            <blockquote class="prompt">“마감일, 금액, 배점을 새로 계산하거나 추정하지 않는다.”</blockquote>
+            <p class="sample"><b>설명용 요약 예시</b> · “참가 신청 전 공고의 면허 조건을 확인하세요. 적용되는 서류와 원문 근거를 함께 확인할 수 있습니다.”</p>
+            <p class="source"><a href="https://github.com/Geun-ni/Bidmate_AI/blob/77191f9/ai/notice_briefing.py#L22">브리핑 프롬프트와 출력 구조</a></p>
+          </article>
+        </div>
+
+        <div class="pager" aria-label="발표 단계 이동">
+          <button id="previous" type="button" disabled>이전 단계</button>
+          <output id="progress" aria-live="polite">1 / 8</output>
+          <a href="#diagram">순서도로</a>
+          <button id="next" type="button">다음 단계</button>
+        </div>
+      </section>
+    </div>
+
+    <section class="data-flow" id="data-flow" aria-labelledby="data-flow-title">
+      <h2 id="data-flow-title">원문이 DB 행이 되는 과정</h2>
+      <p>실제 공고 본문을 예시로, 룰 파싱과 LLM 추출이 어떤 값을 만드는지 비교합니다.</p>
+      <div class="data-controls">
+        <div role="group" aria-label="비교할 데이터">
+          <button type="button" data-data-kind="evaluation" aria-pressed="true">평가산식</button>
+          <button type="button" data-data-kind="documents" aria-pressed="false">제출서류</button>
+        </div>
+        <div role="group" aria-label="추출 방식">
+          <button type="button" data-method="rules" aria-pressed="true">룰 기반 추출</button>
+          <button type="button" data-method="llm" aria-pressed="false">생성형 AI 추출</button>
+        </div>
+      </div>
+
+      <article class="lineage" data-example="evaluation-rules">
+        <h3>적격심사기준 수식 → 숫자·계산식 파싱 → 평가산식 저장</h3>
+        <p class="case">E012608263 · 수집 DB 사본으로 실행한 실제 룰 결과 · 핵심 열만 표시</p>
+        <ol class="chain">
+          <li class="input">
+            <h4>원문에서 가져오는 값</h4>
+            <p><code>bid_notice.presumed_price</code>는 <b>362,847,000원</b>입니다. <code>bid_document_content.text</code>에서 해당 가격구간의 입찰가격 평가산식을 읽습니다.</p>
+            <blockquote>산식 = [수식: rm 70`-`20~ TIMES ~ LEFT | {90} over {100} - {입찰가격-A} over {예정가격-A} RIGHT | ` TIMES ~100]</blockquote>
+          </li>
+          <li class="parse">
+            <h4>룰 파싱</h4>
+            <p>추정가격의 적용 구간을 고르고, HWP 수식의 분수·절댓값 표기를 계산식으로 변환합니다. 기준율 <b>90</b>, 계수 <b>20</b>, 배점 <b>70</b>을 각각 읽습니다.</p>
+            <pre>70 - 20 × |(90/100 - (입찰가격-A)/(예정가격-A)) × 100|</pre>
+          </li>
+          <li class="output">
+            <h4>SQLite · <code>evaluation_rule</code></h4>
+            <pre>item_name = 입찰가격
+category  = PRICE
+rule_type = FORMULA
+max_score = 70
+formula   = 70-20×|…|
+parameters.vars.기준율 = 90
+parameters.vars.계수   = 20
+updated_by = PARSER</pre>
+            <p><code>parameters</code>는 JSON으로 저장합니다. <code>source_quote</code>, <code>attachment_id</code>, <code>source_sha256</code>도 남깁니다.</p>
+          </li>
+        </ol>
+        <p class="save-note">배점·세부 항목 검산까지 끝난 이 사례에서는 <code>bid_document_content.rule_extracted = 1</code>입니다. 서비스는 별도로 공개 조건을 확인합니다.</p>
+      </article>
+
+      <article class="lineage" data-example="documents-rules" hidden>
+        <h3>배점표 항목과 제출 문구 → 조건 판정 → 제출서류 저장</h3>
+        <p class="case">E012608231 · 수집 DB 사본으로 실행한 실제 룰 결과 · 핵심 열만 표시</p>
+        <ol class="chain">
+          <li class="input">
+            <h4>원문에서 가져오는 값</h4>
+            <p>앞에서 추출한 <code>evaluation_rule</code>의 경영상태 관련 항목과 <code>bid_document_content.text</code>의 제출 문구를 함께 봅니다.</p>
+            <blockquote>4. 공인회계사 또는 세무사가 증명한 정기결산서 등 경영상태평가 증빙서류 1부 (필요시 제출)</blockquote>
+          </li>
+          <li class="parse">
+            <h4>룰 파싱</h4>
+            <p>배점 항목이 경영상태·재무비율 등에 해당하고, 기준서에서 ‘정기결산서’가 나온 줄을 찾으면 증빙 후보를 만듭니다.</p>
+            <p>서류는 <b>적격심사 단계</b>로 분류하고, 재무비율 평가와 ‘필요시 제출’을 조건으로 남깁니다.</p>
+          </li>
+          <li class="output">
+            <h4>SQLite · <code>required_document_item</code></h4>
+            <pre>name = 정기결산서 등 경영상태평가 증빙서류
+stage = QUALIFICATION
+requirement_type = CONDITIONAL
+condition_note = 재무비율로 경영상태를 평가하는 경우; 필요시 제출 (원문)
+verification_status = REVIEW
+updated_by = PARSER</pre>
+            <p><code>source_quote</code>에 원문을, <code>source_location</code>에 <b>3. 적격심사기준.hwp:23</b>을 기록합니다.</p>
+          </li>
+        </ol>
+        <p class="save-note">이 행은 원문 기반 <code>EVALUATION</code> 후보입니다. 공고 유형에 맞는 검수 완료 등록 목록이 있으면 <code>LIST</code>로 처리하고 <code>VERIFIED</code> 행을 저장합니다.</p>
+      </article>
+
+      <article class="lineage" data-example="evaluation-llm" hidden>
+        <h3>평가 기준과 룰 후보 + 산식 프롬프트 → 평가항목 JSON</h3>
+        <p class="case">E012608263 원문을 재사용한 설명용 입력·응답 예시 · 검토 대상으로 선정된 경우를 가정</p>
+        <ol class="chain">
+          <li class="input">
+            <h4>LLM에 전달하는 데이터</h4>
+            <p>공고번호, VAT 제외 추정가격, 읽을 수 있는 첨부 본문과 ID, 기존 룰 후보를 함께 보냅니다. 표·산식·각주도 본문에 포함됩니다.</p>
+            <pre>notice_no: E012608263
+presumed_price_krw: 362847000
+sources: 적격심사기준 본문 등
+existing_rows: 룰이 뽑은 배점 후보</pre>
+            <blockquote>원문 중 · 종합평점이 95점 이상</blockquote>
+          </li>
+          <li class="prompt-card">
+            <h4>같이 보내는 실제 프롬프트</h4>
+            <blockquote>공고문과 적격심사기준에서 해당 공고의 평가항목·배점·산식을 추출한다.</blockquote>
+            <blockquote>PASS_SCORE는 THRESHOLD이며 parameters에 숫자 pass_score를 담는다.</blockquote>
+            <p>시스템 지시와 입력 데이터를 함께 보내고, 정해진 JSON 구조로 응답을 받습니다.</p>
+          </li>
+          <li class="output">
+            <h4>생성되는 응답의 예시</h4>
+            <pre>{
+  "item_name": "낙찰자 결정 기준점수",
+  "category": "PASS_SCORE",
+  "rule_type": "THRESHOLD",
+  "parameters": "{\"pass_score\":95}",
+  "source_quote": "종합평점이 95점 이상"
+}</pre>
+            <p>합격선, 배점표 항목, 산식을 행 단위로 반환합니다. 위는 전체 응답에서 합격선 한 행의 주요 값입니다.</p>
+          </li>
+        </ol>
+        <p class="save-note"><b>저장 순서</b> · 응답 원본 <code>llm_draft_run.original_result</code> → 유효한 관리자 초안 <code>admin_review.draft</code> → 관리자 반영 시 <code>evaluation_rule</code>.</p>
+      </article>
+
+      <article class="lineage" data-example="documents-llm" hidden>
+        <h3>공고문·기준서 + 서류 프롬프트 → 제출 조건 JSON</h3>
+        <p class="case">E012608231 원문을 재사용한 설명용 입력·응답 예시 · 핵심 필드만 표시</p>
+        <ol class="chain">
+          <li class="input">
+            <h4>LLM에 전달하는 데이터</h4>
+            <p>공고번호, 읽을 수 있는 공고문과 적격심사기준, 룰 단계에서 찾은 검토용 후보를 함께 보냅니다.</p>
+            <pre>notice_no: E012608231
+sources: 공고문·적격심사기준 본문
+rule_candidates: 정기결산서 등 후보</pre>
+            <blockquote>… 정기결산서 등 경영상태평가 증빙서류 1부 (필요시 제출)</blockquote>
+          </li>
+          <li class="prompt-card">
+            <h4>같이 보내는 실제 프롬프트</h4>
+            <blockquote>서류 제출을 요구하는 근거가 있는 항목만 추출한다. 서류를 언급한 것만으로 의무 제출로 판단하지 않는다.</blockquote>
+            <blockquote>조건부·재제출 면제 항목은 source_quote에도 조건 또는 면제 조항을 함께 포함한다.</blockquote>
+            <p>룰 후보를 원문에 대조하고, 후보에 없는 서류도 찾도록 요청합니다.</p>
+          </li>
+          <li class="output">
+            <h4>생성되는 응답의 예시</h4>
+            <pre>{
+  "name": "정기결산서 등 경영상태평가 증빙서류",
+  "stage": "QUALIFICATION",
+  "requirement_type": "CONDITIONAL",
+  "condition_note": "필요시 제출",
+  "source_location": "3. 적격심사기준.hwp:23"
+}</pre>
+            <p>조건과 함께 첨부 ID와 원문 인용도 반환합니다. 전체 응답에는 검토한 첨부 ID와 확인 필요 사항을 포함합니다.</p>
+          </li>
+        </ol>
+        <p class="save-note"><b>저장 순서</b> · 응답 원본 <code>llm_draft_run.original_result</code> → 유효한 관리자 초안 <code>admin_review.draft</code> → 관리자 반영 시 <code>required_document_item</code>.</p>
+      </article>
+    </section>
+
+    <footer>실제 제출 조건과 배점은 공고 원문과 공개 안내에서 확인할 수 있습니다. 설명용 LLM 응답은 구조를 보여주기 위한 예시입니다.</footer>
+  </main>
+
+  <script>
+    const sharedStart = ['collect', 'rules', 'decision'];
+    const sharedEnd = ['service', 'qna', 'briefing'];
+    const routes = {
+      direct: [...sharedStart, 'direct', ...sharedEnd],
+      review: [...sharedStart, 'draft', 'admin', ...sharedEnd],
+      ai: ['draft', 'qna', 'briefing'],
+    };
+    const flow = document.querySelector('.flow');
+    const views = [...document.querySelectorAll('.pill')];
+    const steps = [...flow.querySelectorAll('[data-step]')];
+    const articles = [...document.querySelectorAll('.detail-content article')];
+    const details = document.getElementById('step-details');
+    const previous = document.getElementById('previous');
+    const next = document.getElementById('next');
+    const progress = document.getElementById('progress');
+    let view = 'all';
+    let branch = 'review';
+    let active = 'collect';
+
+    function currentRoute() {
+      return routes[view === 'ai' ? 'ai' : branch];
+    }
+
+    function selectStep(id, showOnMobile = false) {
+      if (id === 'direct') branch = 'direct';
+      if (id === 'draft' || id === 'admin') branch = 'review';
+      if (view !== 'all' && !routes[view].includes(id)) view = 'all';
+      active = id;
+      flow.dataset.view = view;
+      views.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.view === view)));
+      steps.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.step === active)));
+      articles.forEach(article => { article.hidden = article.id !== 'info-' + active; });
+
+      const route = currentRoute();
+      const index = route.indexOf(active);
+      previous.disabled = index === 0;
+      next.disabled = index === route.length - 1;
+      progress.value = `${index + 1} / ${route.length}`;
+      if (showOnMobile && matchMedia('(max-width: 790px)').matches) details.scrollIntoView({ block: 'start' });
+    }
+
+    views.forEach(button => button.addEventListener('click', () => {
+      view = button.dataset.view;
+      if (view === 'direct' || view === 'review') branch = view;
+      selectStep(currentRoute()[0]);
+    }));
+    steps.forEach(button => button.addEventListener('click', () => selectStep(button.dataset.step, true)));
+    previous.addEventListener('click', () => {
+      const route = currentRoute();
+      selectStep(route[route.indexOf(active) - 1], true);
+    });
+    next.addEventListener('click', () => {
+      const route = currentRoute();
+      selectStep(route[route.indexOf(active) + 1], true);
+    });
+    selectStep(active);
+
+    const dataKinds = [...document.querySelectorAll('[data-data-kind]')];
+    const methods = [...document.querySelectorAll('[data-method]')];
+    const examples = [...document.querySelectorAll('[data-example]')];
+    let dataKind = 'evaluation';
+    let method = 'rules';
+
+    function showExample() {
+      dataKinds.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.dataKind === dataKind)));
+      methods.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.method === method)));
+      examples.forEach(panel => { panel.hidden = panel.dataset.example !== `${dataKind}-${method}`; });
+    }
+
+    dataKinds.forEach(button => button.addEventListener('click', () => {
+      dataKind = button.dataset.dataKind;
+      showExample();
+    }));
+    methods.forEach(button => button.addEventListener('click', () => {
+      method = button.dataset.method;
+      showExample();
+    }));
+    document.querySelectorAll('[data-open-method]').forEach(link => link.addEventListener('click', () => {
+      method = link.dataset.openMethod;
+      showExample();
+    }));
+    showExample();
+  </script>
+</body>
+</html>
