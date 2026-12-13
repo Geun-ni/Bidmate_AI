@@ -33,7 +33,7 @@ import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from backend import admin_review, collect_lock
+from backend import admin_review, collect_lock, criteria_uploads
 from backend.collector import analyze_documents, clients
 from backend.collector.doc_reader import PARSER_VERSION, document_problem, detect_ext, read_document
 from backend.db.extract_evaluation_rules import refresh_notice as refresh_evaluation_rules, top_tables
@@ -252,8 +252,9 @@ def save_attachment(db, notice_no, kind, filename, source, data=None, error=None
     if data is None and db.execute("SELECT 1 FROM bid_attachment WHERE notice_no=? AND filename=? "
                                    "AND download_status='SUCCESS'", (notice_no, filename)).fetchone():
         # 다시 받기 실패는 원문이 바뀐 것이 아니다: 마지막으로 받은 파일·해시를 두고 실패만 따로 적는다
-        db.execute("UPDATE bid_attachment SET refetch_error=?, fetched_at=? WHERE notice_no=? AND filename=?",
-                   (error, now(), notice_no, filename))
+        # (관리자가 올린 파일과 이름만 같으면 올린 파일에는 적지 않는다)
+        db.execute("UPDATE bid_attachment SET refetch_error=?, fetched_at=? WHERE notice_no=? AND filename=? "
+                   "AND source <> 'ADMIN_UPLOAD'", (error, now(), notice_no, filename))
         db.commit()
         return False
     content = read_content(filename, data) if data is not None else None  # 본문 읽기는 쓰기 잠금 잡기 전에
@@ -301,13 +302,14 @@ def save_content(db, attachment_id, values):
 
 
 # ---------------------------------------------------------------- 수집 단계
-def collect_api_documents(db, srm, row):
-    """Open API filenlink 1~5 중 공고문·적격심사기준을 받는다. → 확보한 문서 종류 집합."""
+def collect_api_documents(db, srm, row, skip_criteria=False):
+    """Open API filenlink 1~5 중 공고문·적격심사기준을 받는다. → 확보한 문서 종류 집합.
+    skip_criteria: 관리자가 올린 기준서가 있어 기준서는 받지 않는다 (criteria_uploads)"""
     found = set()
     for i in range(1, 6):
         name, link = row.get(f"filename{i}"), row.get(f"filenlink{i}")
         kind = doc_kind(name)
-        if not (kind and link):
+        if not (kind and link) or (skip_criteria and kind == "CRITERIA"):
             continue
         try:
             ok = save_attachment(db, row["no"], kind, name, "OPEN_API", srm.download_link(link))
@@ -333,7 +335,7 @@ def parse_restriction_item(category, item):
     return (item.get("licenseQualificationCode"), item.get("licenseQualificationCodeName"), None, None, None)
 
 
-def collect_srm(db, srm, notice_no, found_kinds, listing):
+def collect_srm(db, srm, notice_no, found_kinds, listing, skip_criteria=False):
     """SRM 투찰제한 + (API에 없던) 공고문·적격심사기준 보완. SrmBlocked 는 호출자에게 전달.
     SRM 요청(요청 간격 대기로 몇 분 걸림)을 먼저 다 하고 DB 에는 한 번에 쓰고 커밋한다.
     쓰기 잠금을 잡은 채 SRM 을 기다리면 그동안 사이트 저장이 전부 database is locked 로 실패한다 (2026-12-09)
@@ -398,7 +400,7 @@ def collect_srm(db, srm, notice_no, found_kinds, listing):
     # 전에 받았는데 이번에 API 로 다시 받지 않은 파일: SRM 첨부 목록을 확인하고, 목록에 있으면 다시 받아 바뀌었는지 본다
     previous = {name: kind for name, kind in db.execute(
         "SELECT filename, doc_kind FROM bid_attachment WHERE notice_no=? AND source <> 'ADMIN_UPLOAD'", (notice_no,))
-        if name not in listing["api"]}
+        if name not in listing["api"] and not (skip_criteria and kind == "CRITERIA")}
     attachments = None
     if previous and basic.get("attachFileGroupId"):
         attachments = srm.attachments(basic["attachFileGroupId"])
@@ -411,9 +413,11 @@ def collect_srm(db, srm, notice_no, found_kinds, listing):
     # 기준서를 받았어도 배점표(입찰가격 행)가 없으면 진짜 기준서를 놓친 것으로 보고 더 찾는다
     # (E012606999: API 5개 중 'PQ 세부기준'만 잡히고 배점표가 든 '적격심사 세부기준'은 6번째 이후 첨부였음)
     missing = {"NOTICE", "CRITERIA"} - found_kinds
-    weak = "CRITERIA" in found_kinds and not criteria_has_score_table(db, notice_no)
+    weak = not skip_criteria and "CRITERIA" in found_kinds and not criteria_has_score_table(db, notice_no)
     if weak:
         missing.add("CRITERIA")
+    if skip_criteria:
+        missing.discard("CRITERIA")
     saved = {r[0] for r in db.execute("SELECT filename FROM bid_attachment WHERE notice_no=? "
                                       "AND download_status='SUCCESS'", (notice_no,))}
     if missing and basic.get("attachFileGroupId"):
@@ -427,7 +431,8 @@ def collect_srm(db, srm, notice_no, found_kinds, listing):
                 found_kinds.add(kind)
         # 이름에 '적격심사'가 없는 기준서 (예: E012606754 'pq심사기준' 안의 '5.2.1 적격심사기준'):
         # '심사기준' 후보를 받아 본문에 적격심사기준이 있을 때만 기준서로 저장
-        if "CRITERIA" not in found_kinds or (weak and not criteria_has_score_table(db, notice_no)):
+        if not skip_criteria and ("CRITERIA" not in found_kinds
+                                  or (weak and not criteria_has_score_table(db, notice_no))):
             for att in (a for a in attachments if is_criteria_candidate(a.get("name"))
                         and a.get("name") not in saved and a.get("name") not in previous):
                 try:
@@ -523,11 +528,12 @@ def process_notice(db, srm, row):
         db.commit()
     failed_before = failed_kinds(db, notice_no)
     listing = {"api": {row[f"filename{i}"] for i in range(1, 6) if row.get(f"filename{i}")}, "srm": None}
-    found = collect_api_documents(db, srm, row)
+    skip_criteria = criteria_uploads.skips_download(db, notice_no)
+    found = collect_api_documents(db, srm, row, skip_criteria)
     db.commit()
     finished = False
     try:
-        found = collect_srm(db, srm, notice_no, found, listing)
+        found = collect_srm(db, srm, notice_no, found, listing, skip_criteria)
         finished = True
     finally:
         # SRM 보완 도중 차단·오류로 끝나면 '없음(0)'이 아니라 '미확인(NULL)'으로 남겨 다음 실행에서 다시 찾게 한다
@@ -543,6 +549,8 @@ def process_notice(db, srm, row):
         db.execute("UPDATE bid_notice SET notice_doc_found=?, criteria_doc_found=? WHERE notice_no=?",
                    (flag("NOTICE"), flag("CRITERIA"), notice_no))
         db.commit()
+    with write_lock(db):  # 올린 기준서가 있으면 이번에 받은 SRM 기준서와 맞춘다 (정정 감지 전에)
+        criteria_uploads.settle(db, notice_no)
     snap = db.execute("SELECT fetch_status FROM bid_restriction_snapshot WHERE notice_no=?", (notice_no,)).fetchone()
     if snap and snap[0] == "SUCCESS":
         # 정정 감지·승인 해제·처리 버전 갱신은 한 묶음. 여기까지 못 오면 처리 버전이 그대로라 다음 수집이 다시 잡는다
@@ -688,7 +696,7 @@ def detail_targets(db, args):
                           "ORDER BY needs_recollect DESC, attend_req_close_at, notice_no", params).fetchall()
     targets = []
     for notice_no, raw in rows:
-        if args.refresh or args.notice or not is_done(db, notice_no):
+        if args.refresh or args.notice or not is_done(db, notice_no) or criteria_uploads.retry_due(db, notice_no):
             row = json.loads(raw)
             row["no"] = notice_no
             targets.append(row)

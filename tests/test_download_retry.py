@@ -106,7 +106,8 @@ class DownloadRetryTest(unittest.TestCase):
         def read_ok(filename, data):
             return ("SUCCESS", "적격심사 세부기준 본문", "[]", 1, 0, None)
         with mock.patch.object(collect, "read_content", read_ok):
-            return admin_upload.upload(self.db, ADMIN, "E1", "CRITERIA", "기준서.pdf", PDF, start_drafts=False, **kw)
+            return admin_upload.upload(self.db, ADMIN, "E1", "CRITERIA", "기준서.pdf", PDF, start_drafts=False,
+                                       same_notice=True, latest=True, **kw)
 
     def test_admin_upload_survives_recollect(self):
         self.collect_once()
@@ -125,7 +126,7 @@ class DownloadRetryTest(unittest.TestCase):
         with self.assertRaises(UploadError):
             admin_upload.upload(self.db, ADMIN, "E1", "OTHER", "a.pdf", PDF)
         with self.assertRaises(UploadError):  # HTML 오류 페이지는 저장 안 함
-            admin_upload.upload(self.db, ADMIN, "E1", "CRITERIA", "a.hwp", HTML)
+            admin_upload.upload(self.db, ADMIN, "E1", "CRITERIA", "a.hwp", HTML, same_notice=True, latest=True)
         self.assertIsNone(admin_upload.upload(self.db, ADMIN, "NONE", "CRITERIA", "a.pdf", PDF))
         self.assertEqual(self.db.execute("SELECT count(*) FROM bid_attachment").fetchone()[0], 0)
 

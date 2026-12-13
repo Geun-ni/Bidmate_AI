@@ -223,7 +223,9 @@ window.close();</script>""")
             case ("POST", ["api", "admin", "reviews", kind, no, "restore"]):  # AI 초안 불러오기 {"run_id"} → 편집본만 (#140)
                 return (lambda db, b: admin_review.restore(db, user, kind, no, b)), True
             case ("PUT", ["api", "admin", "notices", no, "attachments"]):  # 원문 파일 올리기 (본문=파일, ?kind=&filename=) → AI 초안 (#181)
-                return (lambda db, b: admin_upload.upload(db, user, no, q("kind"), q("filename"), b)), True
+                return (lambda db, b: admin_upload.upload(db, user, no, q("kind"), q("filename"), b,
+                                                          same_notice=q("same_notice") == "yes",
+                                                          latest=q("latest") == "yes")), True
             case ("GET", ["api", "admin", "llm-failures"]):           # LLM 실패 사례 목록·유형별 건수 (관리자만, ?days=&task=&limit=)
                 return (lambda db, b: llm_usage_store.list_failures(
                     db, user, q("days") or 30, q("task") or None, q("limit") or 100)), True

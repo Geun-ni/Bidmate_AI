@@ -202,7 +202,8 @@ class SourceRaceTest(unittest.TestCase):
         with mock.patch.object(admin_upload, "document_problem", lambda *_: None), \
                 mock.patch.object(admin_upload, "detect_ext", lambda *_: "hwp"), \
                 contextlib.redirect_stdout(io.StringIO()):
-            admin_upload.upload(self.site, ADMIN, "E1", "CRITERIA", "추가.hwp", V2, start_drafts=False)
+            admin_upload.upload(self.site, ADMIN, "E1", "CRITERIA", "추가.hwp", V2, start_drafts=False,
+                                same_notice=True, latest=True)
         self.assert_hidden()
         self.assertIsNone(self.public()["review_reason"])  # 업로드는 정정공고가 아님
         self.approve()

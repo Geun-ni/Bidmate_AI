@@ -18,7 +18,7 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from backend import collect_lock
+from backend import collect_lock, criteria_uploads
 from backend.db.init_db import DEFAULT_DB_PATH, init_db
 from backend.db.tx import read_snapshot, write_lock
 
@@ -215,12 +215,14 @@ def _review(db, kind, notice_no):
     r = db.execute("SELECT * FROM admin_review WHERE notice_no=? AND kind=?", (notice_no, kind)).fetchone()
     current = _live(db, kind, notice_no)
     live = [] if awaiting_publication(db, kind, notice_no) else current
+    upload = criteria_uploads.status(db, notice_no)  # 관리자가 올린 기준서의 추출 결과·재수집 여부
     return {"kind": kind, **dict(n), "status": _state(db, r),
             "draft": json.loads(r["draft"]) if r else current, "draft_source": r["draft_source"] if r else None,
             "live": live, "updated_at": r["updated_at"] if r else None,
             "published_at": r["published_at"] if r else None,
             "has_current_approval": has_current_approval(db, kind, notice_no),
             "collecting": collect_lock.held(db, notice_no),  # 수집 중이면 화면이 버튼을 끈다
+            "criteria_upload": upload and {"state": upload["state"], "reason": upload["reason"]},
             # 화면이 저장할 때 그대로 돌려보낸다 (save_draft). 그사이 정정공고로 원문이 바뀌면 저장을 거부
             "source_version": source_fingerprint(db, notice_no),
             "draft_version": _draft_version(r),
