@@ -24,6 +24,7 @@
 ## 목차
 
 - [프로젝트 소개](#프로젝트-소개)
+- [기존 문제점 및 개선 방향 (AS-IS / TO-BE)](#기존-문제점-및-개선-방향-as-is--to-be)
 - [서비스 주요 기능](#서비스-주요-기능)
 - [서비스 이용 매뉴얼](#서비스-이용-매뉴얼)
 - [BidMate MCP](#bidmate-mcp)
@@ -54,6 +55,47 @@
 | **발주사 공고 담당자** | 공고 내용에 관한 반복적인 안내·문의 대응 부담 감소 |
 
 **현재 지원 범위**는 한국전력공사의 **공사·용역 적격심사 공고**. 향후 동일 SRM을 사용하는 발전계열사 및 자재구매 공고로 확대할 계획입니다.
+
+## 기존 문제점 및 개선 방향 (AS-IS / TO-BE)
+
+한전 SRM에서 공고를 찾고 검토하는 흐름을 기준으로, 입찰메이트가 줄이고자 한 작업을 나란히 비교했습니다. 각 이미지를 누르면 크게 볼 수 있습니다.
+
+### 공고 목록
+
+| AS-IS · 한전 SRM | TO-BE · 입찰메이트 |
+| --- | --- |
+| [![한전 SRM 공고 목록](docs/assets/readme/as-is-to-be/srm-notices.webp)](docs/assets/readme/as-is-to-be/srm-notices.webp) | [![입찰메이트 공고 목록](docs/assets/readme/as-is-to-be/bidmate-notices.webp)](docs/assets/readme/as-is-to-be/bidmate-notices.webp) |
+| 검색 조건을 직접 조합하고, 결과에서 공고명과 항목을 읽으며 필요한 공고를 골라야 합니다. | 공고명·공고번호·발주부서로 검색하고 공사·용역, 참가 가능 여부 등으로 좁힙니다. 등록한 업체의 면허·지역·자격에 맞는 공고를 추천합니다. |
+
+### 공고 상세
+
+| AS-IS · 한전 SRM | TO-BE · 입찰메이트 |
+| --- | --- |
+| [![한전 SRM 공고 상세](docs/assets/readme/as-is-to-be/srm-detail.webp)](docs/assets/readme/as-is-to-be/srm-detail.webp) | [![입찰메이트 공고 상세](docs/assets/readme/as-is-to-be/bidmate-detail.webp)](docs/assets/readme/as-is-to-be/bidmate-detail.webp) |
+| 기본 정보는 상세 화면에 표시되지만, 구체적인 참가 조건과 심사 기준은 첨부 공고문과 기준서를 열어 확인해야 합니다. | 공고 상세의 AI 브리핑에서 첨부파일을 열기 전에 주요 참가 조건과 먼저 볼 서류를 파악하고, 필요하면 원문 근거를 펼쳐 확인할 수 있습니다. |
+
+### 투찰제한과 참가 조건
+
+| AS-IS · 한전 SRM | TO-BE · 입찰메이트 |
+| --- | --- |
+| [![한전 SRM 투찰제한과 참가 조건](docs/assets/readme/as-is-to-be/srm-restrictions.webp)](docs/assets/readme/as-is-to-be/srm-restrictions.webp) | [![입찰메이트 투찰제한과 참가 조건](docs/assets/readme/as-is-to-be/bidmate-restrictions.webp)](docs/assets/readme/as-is-to-be/bidmate-restrictions.webp) |
+| SRM에 등록된 면허와 지역 제한 등을 보고 우리 업체 조건과 직접 대조합니다. 공고문에만 있는 조건은 별도로 확인합니다. | SRM 투찰제한과 우리 업체 정보를 항목별로 비교해 1차 판정을 보여줍니다. 공고문에 적힌 추가 참가 조건도 원문 근거와 함께 확인할 수 있습니다. |
+
+### 적격심사 점수 계산
+
+| AS-IS · 한전 SRM | TO-BE · 입찰메이트 |
+| --- | --- |
+| [![한전 SRM 적격심사 점수 계산](docs/assets/readme/as-is-to-be/srm-scoring.webp)](docs/assets/readme/as-is-to-be/srm-scoring.webp) | [![입찰메이트 적격심사 점수 계산](docs/assets/readme/as-is-to-be/bidmate-scoring.webp)](docs/assets/readme/as-is-to-be/bidmate-scoring.webp) |
+| 적용되는 적격심사기준서의 배점표와 산식을 찾아 업체 실적·가격 등에 맞춰 직접 계산합니다. | 공고별 점수 계산 화면에서 가격·경력 등을 입력하거나 선택해 예상 점수와 통과 기준을 비교할 수 있습니다. |
+
+### 필요서류
+
+| AS-IS · 한전 SRM | TO-BE · 입찰메이트 |
+| --- | --- |
+| [![한전 SRM 필요서류](docs/assets/readme/as-is-to-be/srm-documents.webp)](docs/assets/readme/as-is-to-be/srm-documents.webp) | [![입찰메이트 필요서류](docs/assets/readme/as-is-to-be/bidmate-documents.webp)](docs/assets/readme/as-is-to-be/bidmate-documents.webp) |
+| 공고문과 적격심사기준에 흩어진 제출서류를 찾아 목록을 직접 정리해야 합니다. | 공고별 필요서류를 단계와 제출 조건별로 정리합니다. 항목마다 준비 상태를 표시해 체크리스트로 활용할 수 있습니다. |
+
+입찰메이트의 추천, 1차 판정, 예상 점수와 체크리스트는 입찰 준비를 돕는 자료입니다. 최종 참가자격과 제출 요건은 [한전 SRM](https://srm.kepco.net/)의 공식 공고문과 기준서를 확인하세요.
 
 ## 서비스 주요 기능
 
