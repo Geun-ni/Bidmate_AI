@@ -131,3 +131,20 @@ export function criteriaHint(reason = "", notice, { inScoreTab = false } = {}) {
     <span key={i} className="hint-line">{l}</span>
   ));
 }
+
+/**
+ * 배점을 관리자가 검토 중일 때 안내 (서버 evaluation.under_review, #202).
+ * 공개 전이라 서버가 배점을 주지 않으므로 기준서 올리기 안내 대신 기다리라고 알린다.
+ * reviewReason: "corrected" = 공고가 정정되어 다시 확인 중
+ */
+export function reviewHint(reviewReason, notice) {
+  const hasFile = notice.attachments.some((f) => f.ok && f.kind === "적격심사기준");
+  const lines = [
+    reviewReason === "corrected" ? "공고가 정정되어 관리자가 바뀐 배점을 다시 확인하고 있습니다." : "관리자가 기준서를 보고 배점을 확인하고 있습니다.",
+    "확인이 끝나면 배점이 표시되고 점수 계산 탭에서 바로 계산할 수 있습니다.",
+    hasFile ? "그동안 아래 기준서를 열어 배점을 직접 확인하세요." : "그동안 SRM 원문에서 배점을 직접 확인하세요.",
+  ];
+  return lines.map((l, i) => (
+    <span key={i} className="hint-line">{l}</span>
+  ));
+}

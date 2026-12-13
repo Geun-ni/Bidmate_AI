@@ -3,7 +3,7 @@ import { fetchEvaluation, fetchUploadedCriteria } from "../api/client.js";
 
 /**
  * 공고의 적격심사 배점·산식 (GET /api/notices/<번호>/evaluation).
- * 공용 배점이 없고 업체가 기준서를 직접 올렸으면 그 배점을 쓴다 (uploaded: 올린 파일 정보).
+ * 공용 배점이 없고 업체가 기준서를 직접 올렸으면 그 배점을 쓴다 (uploaded: 올린 파일 정보). 관리자 검토 중이면 쓰지 않는다.
  * → { state: loading|done|error, evaluation, uploaded, error, reload }
  */
 export function useEvaluation(noticeId, companyId) {
@@ -17,7 +17,8 @@ export function useEvaluation(noticeId, companyId) {
     (async () => {
       const evaluation = await fetchEvaluation(noticeId);
       let uploaded = null;
-      if (!evaluation.rules.length && companyId) {
+      // 관리자 검토 중(under_review)이면 서버가 올린 기준서 배점도 쓰지 않으므로 조회하지 않는다 (#202)
+      if (!evaluation.rules.length && companyId && !evaluation.under_review) {
         uploaded = await fetchUploadedCriteria(companyId, noticeId).catch(() => null);
       }
       const effective = uploaded?.evaluation?.rules?.length ? uploaded.evaluation : evaluation;

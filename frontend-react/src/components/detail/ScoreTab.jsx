@@ -10,7 +10,7 @@ import Select from "../Select.jsx";
 import { EmptyState, NoticeBox, Term } from "../ui.jsx";
 import { FeedbackReaction } from "../Feedback.jsx";
 import { PQ_MESSAGE } from "../../lib/adapt.js";
-import { CriteriaFiles, criteriaHint } from "./Attachments.jsx";
+import { CriteriaFiles, criteriaHint, reviewHint } from "./Attachments.jsx";
 import "./ScoreTab.css";
 
 /**
@@ -503,40 +503,57 @@ export default function ScoreTab({ notice }) {
 }
 
 function ScoreCalculator({ notice }) {
-  const { user, company: realCompany, testMode } = useAppState();
+  const { user, company, testMode } = useAppState();
   // 테스트 업체는 서버에 없으므로 서버 호출에는 업체 ID를 넘기지 않는다
-  const serverCompanyId = testMode ? undefined : realCompany?.id;
-  const company = realCompany;
+  const serverCompanyId = testMode ? undefined : company?.id;
   const ev = useEvaluation(notice.id, serverCompanyId);
+  const rulesVersion = ev.evaluation?.rules_version;
+  // 산식 버전이나 업체가 바뀌면 그전 입력·점수·요청 응답이 새 화면에 남지 않게 한다.
+  const formKey = JSON.stringify([notice.id, company?.id, testMode, rulesVersion]);
+  return <ScoreForm key={formKey} notice={notice} user={user} company={company} testMode={testMode}
+    serverCompanyId={serverCompanyId} ev={ev} rulesVersion={rulesVersion} />;
+}
+
+function ScoreForm({ notice, user, company, testMode, serverCompanyId, ev, rulesVersion }) {
+  const hasRules = ev.state === "done" && ev.evaluation.rules.length > 0;
   const [inputs, setInputs] = useState({});
   const [result, setResult] = useState(null);
   const [calcError, setCalcError] = useState("");
   const [save, setSave] = useState({ state: "idle", at: null, error: "" });
+  const [rulesChanged, setRulesChanged] = useState(false); // 저장한 뒤 산식이 바뀌어 서버가 입력을 비움
   const dirty = useRef(false);
 
   // 이 업체가 전에 저장한 입력값을 불러온다
   useEffect(() => {
-    if (!company) return undefined;
+    if (!company || !hasRules) return undefined;
     if (testMode) {
       const d = load(`testDraft:${notice.id}`, null);
       if (d && !dirty.current) {
-        setInputs(d.inputs);
-        setSave({ state: "saved", at: d.updated_at, error: "" });
+        if (d.rules_version === rulesVersion) {
+          setInputs(d.inputs);
+          setSave({ state: "saved", at: d.updated_at, error: "" });
+        } else {
+          setRulesChanged(true);
+        }
       }
       return undefined;
     }
     let alive = true;
     api.fetchDraft(company.id, notice.id).then((d) => {
       if (!alive || !d || dirty.current) return;
+      // 배점과 초안 응답이 산식 교체 전후로 갈릴 수 있다. 버전이 확인된 입력만 배치한다.
+      if (d.rules_changed || rulesVersion == null || d.rules_version !== rulesVersion) {
+        setRulesChanged(true);
+        return;
+      }
       setInputs(d.inputs ?? {});
+      setRulesChanged(false);
       setSave({ state: "saved", at: d.updated_at, error: "" });
     }).catch(() => {});
     return () => {
       alive = false;
     };
-  }, [company, notice.id, testMode]);
-
-  const hasRules = ev.state === "done" && ev.evaluation.rules.length > 0;
+  }, [company, hasRules, notice.id, rulesVersion, testMode]);
 
   // 입력이 멈추면 서버에서 계산 (저장하지 않음)
   useEffect(() => {
@@ -544,7 +561,7 @@ function ScoreCalculator({ notice }) {
     let alive = true;
     const t = setTimeout(() => {
       api
-        .calculateScore(notice.id, cleanInputs(inputs), serverCompanyId)
+        .calculateScore(notice.id, cleanInputs(inputs), serverCompanyId, rulesVersion)
         .then((r) => {
           if (!alive) return;
           setResult(r);
@@ -556,7 +573,7 @@ function ScoreCalculator({ notice }) {
       alive = false;
       clearTimeout(t);
     };
-  }, [hasRules, inputs, notice.id, serverCompanyId]);
+  }, [hasRules, inputs, notice.id, serverCompanyId, rulesVersion]);
 
   const results = useMemo(() => indexResults(result?.items), [result]);
   const get = (key) => inputs[key];
@@ -576,12 +593,14 @@ function ScoreCalculator({ notice }) {
     try {
       if (testMode) {
         const at = new Date().toISOString();
-        saveLocal(`testDraft:${notice.id}`, { inputs: cleanInputs(inputs), updated_at: at });
+        saveLocal(`testDraft:${notice.id}`, { inputs: cleanInputs(inputs), rules_version: rulesVersion, updated_at: at });
+        setRulesChanged(false);
         setSave({ state: "saved", at, error: "" });
         return;
       }
-      const r = await api.saveDraft(company.id, notice.id, cleanInputs(inputs));
+      const r = await api.saveDraft(company.id, notice.id, cleanInputs(inputs), rulesVersion);
       setResult(r);
+      setRulesChanged(false);
       setSave({ state: "saved", at: new Date().toISOString(), error: "" });
     } catch (e) {
       setSave((s) => ({ ...s, state: "error", error: e.message }));
@@ -601,6 +620,14 @@ function ScoreCalculator({ notice }) {
     return (
       <section className="card">
         <EmptyState title="PQ(사전심사) 공고입니다" action={<CriteriaFiles notice={notice} />}>{ev.evaluation.reason || PQ_MESSAGE}</EmptyState>
+      </section>
+    );
+  }
+  // 관리자 검토 중이면 계산 화면·기준서 올리기 대신 안내만 (#202)
+  if (ev.evaluation.under_review) {
+    return (
+      <section className="card">
+        <EmptyState title="관리자가 배점을 확인하고 있습니다" action={<CriteriaFiles notice={notice} />}>{reviewHint(ev.evaluation.review_reason, notice)}</EmptyState>
       </section>
     );
   }
@@ -681,6 +708,9 @@ function ScoreCalculator({ notice }) {
         {calcError && <div className="span-all"><NoticeBox tone="danger" icon="!">계산하지 못했습니다: {calcError}</NoticeBox></div>}
       </section>
 
+      {rulesChanged && (
+        <NoticeBox tone="warn" icon="!">저장한 뒤 배점이 바뀌어(또는 배점 버전 기록 전에 저장한 입력이라) 전에 넣은 값을 비웠습니다. 지금 배점으로 다시 입력해 주세요.</NoticeBox>
+      )}
       {evaluation.status === "확인 필요" && (
         <NoticeBox tone="warn" icon="!">{evaluation.reason}. &lsquo;원문 확인 필요&rsquo; 항목으로 낸 점수는 기준서 원문과 대조하세요.</NoticeBox>
       )}

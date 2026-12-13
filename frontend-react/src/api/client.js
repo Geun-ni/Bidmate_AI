@@ -124,8 +124,9 @@ export const fetchBriefing = (no) => get(`/api/notices/${enc(no)}/briefing`);
 /** AI 브리핑 만들기 (로그인 필요). 만드는 중이면 202 generating, 하루 한도 429 */
 export const createBriefing = (no) => request("POST", `/api/notices/${enc(no)}/briefing`);
 export const fetchNoticeSchedule = (no) => get(`/api/notices/${enc(no)}/schedule`);
-export const calculateScore = (no, inputs, companyId) =>
-  request("POST", `/api/notices/${enc(no)}/score`, { inputs, company_id: companyId || undefined });
+/** rulesVersion: 화면이 그린 산식 버전 (배점 응답 rules_version 그대로). 그사이 산식이 바뀌면 서버가 400 */
+export const calculateScore = (no, inputs, companyId, rulesVersion) =>
+  request("POST", `/api/notices/${enc(no)}/score`, { inputs, company_id: companyId || undefined, rules_version: rulesVersion ?? undefined });
 
 /* ───────── 로그인 ───────── */
 export const fetchMe = () => get("/api/auth/me");
@@ -168,8 +169,8 @@ export const setMemberStatus = (id, userId, status) =>
   request("PUT", `/api/companies/${enc(id)}/members/${enc(userId)}`, { status });
 
 export const fetchDraft = (cid, no) => orNull(get(`/api/companies/${enc(cid)}/evaluation-drafts/${enc(no)}`));
-export const saveDraft = (cid, no, inputs) =>
-  request("PUT", `/api/companies/${enc(cid)}/evaluation-drafts/${enc(no)}`, { inputs });
+export const saveDraft = (cid, no, inputs, rulesVersion) =>
+  request("PUT", `/api/companies/${enc(cid)}/evaluation-drafts/${enc(no)}`, { inputs, rules_version: rulesVersion ?? undefined });
 
 export const fetchUploadedCriteria = (cid, no) => orNull(get(`/api/companies/${enc(cid)}/uploaded-criteria/${enc(no)}`));
 export const uploadCriteria = (cid, no, file) =>
@@ -267,10 +268,12 @@ export const fetchLlmFailure = (id) => get(`/api/admin/llm-failures/${enc(id)}`)
 /* ───────── 관리자 검토 (규칙으로 못 만든 제출서류·배점, kind: documents | rules) ───────── */
 export const fetchAdminReviews = (kind) => get(`/api/admin/reviews?kind=${enc(kind)}`);
 export const fetchAdminReview = (kind, no) => get(`/api/admin/reviews/${enc(kind)}/${enc(no)}`);
-/** 임시 저장 (사용자에게 안 보임) */
-export const saveAdminReview = (kind, no, items) => request("PUT", `/api/admin/reviews/${enc(kind)}/${enc(no)}`, { items });
-/** 서버 반영 (사용자 화면에 바로 나감) */
-export const publishAdminReview = (kind, no) => request("POST", `/api/admin/reviews/${enc(kind)}/${enc(no)}/publish`);
+/** 임시 저장 (사용자에게 안 보임). sourceVersion: 화면이 연 원문 버전 (조회 응답 source_version 그대로, #203) */
+export const saveAdminReview = (kind, no, items, sourceVersion) =>
+  request("PUT", `/api/admin/reviews/${enc(kind)}/${enc(no)}`, { items, source_version: sourceVersion ?? undefined });
+/** 서버 반영 (사용자 화면에 바로 나감). 화면이 연 원문·초안 버전을 그대로 보낸다. 다르면 서버가 400 (#203) */
+export const publishAdminReview = (kind, no, { sourceVersion, draftVersion } = {}) =>
+  request("POST", `/api/admin/reviews/${enc(kind)}/${enc(no)}/publish`, { source_version: sourceVersion ?? undefined, draft_version: draftVersion ?? undefined });
 /** AI 실행·반영 기록, 최초 AI 초안 ↔ 최종 반영본 비교 (#141) */
 /** 관리자가 SRM에서 받은 공고 원문을 올린다 (#190). kind: NOTICE(공고문)·CRITERIA(적격심사기준), 본문 = 파일 그대로
  *  → {notice_no, attachment_id, doc_kind, filename, read_status, rules, drafting}. drafting이면 뒤에서 AI 초안을 만든다 (1~2분) */

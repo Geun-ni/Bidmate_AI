@@ -165,7 +165,8 @@ export function toNotice(row, detail, now = new Date()) {
     requiredDocsStatus: d.required_documents?.status ?? null,
     requiredDocsBand: d.required_documents?.band ?? null, // 추정가격 구간마다 목록이 다를 때 구간 이름
     requiredDocsNote: d.required_documents?.note ?? null, // 목록 참고 문구
-    requiredDocsUnderReview: Boolean(d.required_documents?.under_review), // 규칙으로 못 만들어 관리자가 검토 중
+    requiredDocsUnderReview: Boolean(d.required_documents?.under_review), // 관리자가 검토 중 (승인 전이라 목록을 주지 않음)
+    requiredDocsReviewReason: d.required_documents?.review_reason ?? null, // "corrected" = 공고가 정정되어 다시 확인 중
     // PQ(사전심사) 공고: 서버가 배점·필요서류를 주지 않고 안내 문구만 준다 (#131)
     isPq: Boolean(d.is_pq || d.required_documents?.pq),
   };
