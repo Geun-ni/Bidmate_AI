@@ -137,6 +137,33 @@ function CopyButton({ text }) {
   );
 }
 
+// 답변 한 글자씩 표시 (이슈 #209). 길어도 TYPE_MAX_MS 안에 끝나도록 한 번에 여러 글자씩 늘린다
+const TYPE_TICK = 20;
+const TYPE_MAX_MS = 2500;
+const reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+// 이모지·합성 문자가 반쪽으로 보이지 않게 화면에 보이는 글자 단위로 자른다
+const graphemes = (s) => (Intl.Segmenter ? [...new Intl.Segmenter("ko", { granularity: "grapheme" }).segment(s)].map((g) => g.segment) : Array.from(s));
+
+function TypedText({ text, onDone }) {
+  const parts = useMemo(() => graphemes(text), [text]);
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    const step = Math.max(1, Math.ceil(parts.length / (TYPE_MAX_MS / TYPE_TICK)));
+    const t = setInterval(() => setCount((c) => Math.min(parts.length, c + step)), TYPE_TICK);
+    return () => clearInterval(t);
+  }, [parts]);
+  useEffect(() => {
+    if (count >= parts.length) onDone();
+  }, [count, parts.length, onDone]);
+  // 화면 읽기 프로그램에는 전체 답을 한 번만 읽어 준다
+  return (
+    <>
+      <span aria-hidden="true">{parts.slice(0, count).join("")}</span>
+      <span className="sr-only">{text}</span>
+    </>
+  );
+}
+
 /** 오른쪽 하단 고정 버튼 + 패널 */
 export default function QnaPanel() {
   const { open, setOpen, openQna, pinned, setPinned, messages, setMessages, consent, agree } = useQna();
@@ -144,6 +171,8 @@ export default function QnaPanel() {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [checked, setChecked] = useState(false);
+  const [typing, setTyping] = useState(null); // 한 글자씩 표시 중인 새 답변 id (지난 답변은 다시 재생하지 않는다)
+  const showAll = useCallback(() => setTyping(null), []);
   const listRef = useRef(null);
   const inputRef = useRef(null);
   const fabRef = useRef(null);
@@ -180,11 +209,12 @@ export default function QnaPanel() {
     if (grew && last?.kind === "pending" && q) el.scrollTop += q.getBoundingClientRect().top - el.getBoundingClientRect().top - 8;
     else if (grew) el.scrollTop = el.scrollHeight;
     updateDown();
-  }, [messages]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [messages, typing]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const el = listRef.current;
     if (el) el.scrollTop = el.scrollHeight;
     updateDown();
+    if (!open) setTyping(null); // 닫았다 열면 다 표시된 상태로
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 열리면 입력창에 커서, Esc로 닫기
@@ -204,6 +234,7 @@ export default function QnaPanel() {
   const send = async (question) => {
     const q = question.trim();
     if (!q || busy) return;
+    setTyping(null); // 앞 답변이 아직 나오는 중이면 바로 전체로
     const id = Date.now();
     // 이전 대화: 공고 상세에서 물으면 같은 공고에 대한 대화만 보낸다 (이슈 #41)
     const history = messages
@@ -248,6 +279,8 @@ export default function QnaPanel() {
       }
     }
     setMessages((ms) => ms.map((m) => (m.id === id + 1 ? { ...m, ...reply } : m)));
+    // 서버 답변·화면 규칙 답변 모두 한 글자씩 (움직임 줄이기 설정이면 바로 전체)
+    setTyping((reply.kind === "answer" || reply.kind === "local") && reply.text && !reducedMotion() ? id + 1 : null);
     setBusy(false);
     requestAnimationFrame(() => inputRef.current?.focus());
   };
@@ -345,10 +378,15 @@ export default function QnaPanel() {
                         <PendingBubble />
                       ) : (
                         <>
-                          <div className={`qna-bubble${m.note ? ` qna-note qna-note-${m.note.key}` : ""}`}>
+                          {/* 한 글자씩 표시 중에는 말풍선을 누르면 바로 전체를 보여 준다 */}
+                          <div className={`qna-bubble${m.note ? ` qna-note qna-note-${m.note.key}` : ""}`} onClick={m.id === typing ? showAll : undefined}>
                             {m.note && <span className="qna-note-badge">{m.note.label}</span>}
-                            {m.text}
+                            {m.id === typing ? <TypedText text={m.text} onDone={showAll} /> : m.text}
                           </div>
+                          {m.id === typing ? (
+                            <button type="button" className="btn btn-ghost btn-sm qna-show-all" onClick={showAll}>전체 보기</button>
+                          ) : (
+                          <>
                           {m.sources?.length > 0 && <Sources sources={m.sources} openFirst={m.openFirst} />}
                           {(m.kind === "answer" || m.kind === "local") && (
                             <>
@@ -373,6 +411,8 @@ export default function QnaPanel() {
                                 }}
                               />
                             </>
+                          )}
+                          </>
                           )}
                           {m.kind === "error" && m.retry && (
                             <button type="button" className="btn btn-sm" onClick={() => send(m.retry)}>다시 시도</button>
