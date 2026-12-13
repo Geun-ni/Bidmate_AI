@@ -1,11 +1,11 @@
 """관리자가 올린 적격심사기준과 SRM 재수집 (admin_upload · collector · admin_review).
 
 EXTRACTING   업로드·추출 중 → 그 기준서는 다시 받지 않는다 (10분 넘게 남아 있으면 실패로 본다)
-COMPLETE     파서가 올린 파일을 문제 없이 모두 읽음 → 같은 기준서의 자동 재수집 제외 (정정공고면 다시 받는다)
+COMPLETE     올린 파일에서 완전 추출한 배점을 저장함 → 같은 기준서의 자동 재수집 제외 (정정공고면 다시 받는다)
 INCOMPLETE   못 읽었거나 일부만 → 다음 수집에서 다시 받고, 또 못 받으면 하루 1번
 SRM_RECEIVED SRM 기준서를 받음 → 올린 기준서는 더 쓰지 않는다
 
-commit 하지 않는다 (begin·finish 만 업로드 진행 상황을 바로 남긴다).
+begin 외에는 commit 하지 않는다.
 """
 from datetime import datetime, timedelta
 
@@ -29,16 +29,18 @@ def status(db, notice_no):
 
 
 def begin(db, notice_no):
+    started = _now().isoformat(timespec="microseconds")
     with db:
         db.execute("""INSERT INTO admin_criteria_upload (notice_no, state, uploaded_at) VALUES (?, 'EXTRACTING', ?)
             ON CONFLICT(notice_no) DO UPDATE SET attachment_id=NULL, state='EXTRACTING', reason=NULL,
-            uploaded_at=excluded.uploaded_at, retried_on=NULL""", (notice_no, _now().isoformat(timespec="seconds")))
+            uploaded_at=excluded.uploaded_at, retried_on=NULL""", (notice_no, started))
+    return started
 
 
-def finish(db, notice_no, attachment_id, state, reason):
-    with db:
-        db.execute("UPDATE admin_criteria_upload SET attachment_id=?, state=?, reason=? WHERE notice_no=?",
-                   (attachment_id, state, reason, notice_no))
+def finish(db, notice_no, started, attachment_id, state, reason):
+    db.execute("""UPDATE admin_criteria_upload SET attachment_id=?, state=?, reason=?
+        WHERE notice_no=? AND uploaded_at=? AND state='EXTRACTING'""",
+               (attachment_id, state, reason, notice_no, started))
 
 
 def skips_download(db, notice_no):
@@ -61,9 +63,11 @@ def settle(db, notice_no):
     s = status(db, notice_no)
     if s is None or s["state"] == "SRM_RECEIVED":
         return
+    # 첨부 fetched_at은 초 단위로 기록된다.
+    uploaded_at = datetime.fromisoformat(s["uploaded_at"]).isoformat(timespec="seconds")
     got = db.execute("""SELECT id, filename, source, sha256, fetched_at FROM bid_attachment
         WHERE notice_no=? AND doc_kind='CRITERIA' AND source <> 'ADMIN_UPLOAD' AND download_status='SUCCESS'
-          AND refetch_error IS NULL AND fetched_at >= ?""", (notice_no, s["uploaded_at"])).fetchall()
+          AND refetch_error IS NULL AND fetched_at >= ?""", (notice_no, uploaded_at)).fetchall()
     if not got:
         if s["state"] == "INCOMPLETE":
             db.execute("UPDATE admin_criteria_upload SET retried_on=? WHERE notice_no=?",

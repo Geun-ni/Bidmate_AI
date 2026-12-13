@@ -1,6 +1,6 @@
 """관리자가 올린 적격심사기준과 SRM 재수집.
 
-파일 DB + 수집기 실제 함수. SRM 응답·문서 읽기·배점 판정만 가짜.
+파일 DB + 수집기 실제 함수. SRM 응답·문서 읽기·배점 추출 결과만 가짜.
 
     python -m unittest tests.test_admin_upload -v
 """
@@ -16,6 +16,7 @@ from unittest import mock
 
 from backend import admin_review, admin_upload, criteria_uploads
 from backend.collector import collect
+from backend.db import extract_evaluation_rules
 from backend.db.init_db import init_db
 from backend.uploaded_criteria import UploadError
 from tests.test_collect_lock import FakeSrm
@@ -69,7 +70,15 @@ class AdminCriteriaUploadTest(unittest.TestCase):
 
     def upload(self, judged=COMPLETE, **answers):
         answers = {"same_notice": True, "latest": True, **answers}
-        with mock.patch.object(admin_upload, "extract_notice", lambda *a, **k: judged), \
+
+        def extract(db, no):
+            att, sha = db.execute("""SELECT id, sha256 FROM bid_attachment WHERE notice_no=?
+                                    AND doc_kind='CRITERIA' ORDER BY id LIMIT 1""", (no,)).fetchone()
+            return {**judged, "notice_no": no, "rows": [
+                {**PASS, **row, "attachment_id": att, "source_sha256": sha} for row in judged["rows"]
+            ]}
+
+        with mock.patch.object(extract_evaluation_rules, "extract_notice", side_effect=extract), \
                 contextlib.redirect_stdout(io.StringIO()):
             return admin_upload.upload(self.site, ADMIN, "E1", "CRITERIA", "올린 기준서.hwp", UPLOADED,
                                        start_drafts=False, **answers)
@@ -111,6 +120,66 @@ class AdminCriteriaUploadTest(unittest.TestCase):
         self.assertEqual(self.collect(), ["입찰공고문.hwp"])
         self.assertNotIn("E1", self.targeted())
         self.assertEqual(self.state(), "COMPLETE")
+
+    def test_rule_refresh_holds_a_write_lock_before_reading_the_source(self):
+        extract = extract_evaluation_rules.extract_notice
+
+        def check_lock(db, notice_no):
+            try:
+                with self.assertRaisesRegex(sqlite3.OperationalError, "locked"):
+                    self.db.execute("BEGIN IMMEDIATE")
+            finally:
+                self.db.rollback()
+            return extract(db, notice_no)
+
+        self.db.execute("PRAGMA busy_timeout=0")
+        with mock.patch.object(extract_evaluation_rules, "extract_notice", side_effect=check_lock) as checked:
+            got = admin_upload.upload(self.site, ADMIN, "E1", "CRITERIA", "올린 기준서.hwp", UPLOADED,
+                                      start_drafts=False, same_notice=True, latest=True)
+        self.assertEqual(got["rules"], 0)
+        checked.assert_called_once_with(self.site, "E1")
+
+    def test_failed_rule_save_keeps_criteria_in_recollection(self):
+        self.collect(NOTICE_ONLY)
+        insert = extract_evaluation_rules.insert
+
+        def fail_after_insert(*args, **kwargs):
+            self.assertEqual(insert(*args, **kwargs), 1)
+            raise sqlite3.OperationalError("simulated write failure")
+
+        with mock.patch.object(extract_evaluation_rules, "insert", side_effect=fail_after_insert):
+            got = self.upload()
+
+        self.assertIsNone(got["rules"])
+        self.assertEqual(got["criteria_upload"]["state"], "INCOMPLETE")
+        self.assertEqual(self.criteria_rows(), [("올린 기준서.hwp", "ADMIN_UPLOAD", "SUCCESS")])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM evaluation_rule").fetchone()[0], 0)
+        self.assertTrue(collect.is_done(self.db, "E1"))
+        self.assertIn("E1", self.targeted())
+
+    def test_saved_rules_from_another_attachment_do_not_complete_the_upload(self):
+        self.collect(criteria=OTHER)
+        got = self.upload()
+
+        self.assertEqual(got["rules"], 1)
+        self.assertEqual(got["criteria_upload"]["state"], "INCOMPLETE")
+        self.assertIn("E1", self.targeted())
+
+    def test_upload_does_not_replace_the_state_of_a_collected_correction(self):
+        save = admin_upload._save
+
+        def save_then_collect(*args):
+            out, issues = save(*args)
+            collect.save_attachment(self.db, "E1", "CRITERIA", "올린 기준서.hwp", "OPEN_API", OTHER)
+            with self.db:
+                criteria_uploads.settle(self.db, "E1")
+            return out, issues
+
+        with mock.patch.object(admin_upload, "_save", side_effect=save_then_collect):
+            got = self.upload()
+
+        self.assertEqual(got["criteria_upload"]["state"], "SRM_RECEIVED")
+        self.assertEqual(self.state(), "SRM_RECEIVED")
 
     def test_correction_is_received_even_after_complete_extraction(self):
         self.upload()

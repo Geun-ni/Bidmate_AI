@@ -9,12 +9,13 @@ SRM 목록에는 있는데 받기에 실패했거나(다음 수집에서 한 번
 기준서(CRITERIA)는 &same_notice=yes&latest=yes (공고번호 일치·SRM 최신본 확인)가 있어야 받는다.
 완전히 읽은 기준서는 SRM 에서 다시 받지 않는다 (backend/criteria_uploads.py).
 """
+import hashlib
 import threading
 
-from backend import collect_lock, companies_api, criteria_uploads
+from backend import admin_review, collect_lock, companies_api, criteria_uploads
 from backend.collector import collect
 from backend.collector.doc_reader import detect_ext, document_problem
-from backend.db.extract_evaluation_rules import extract_notice
+from backend.db.tx import write_lock
 from backend.uploaded_criteria import ALLOWED, MAX_BYTES, UploadError
 
 KINDS = {"NOTICE": "notice_doc_found", "CRITERIA": "criteria_doc_found"}
@@ -49,36 +50,41 @@ def upload(db, user, notice_no, kind, filename, data, start_drafts=True, same_no
     if collect_lock.held(db, notice_no):
         raise UploadError(collect_lock.MESSAGE)
     if kind != "CRITERIA":
-        return _save(db, notice_no, kind, filename, data, start_drafts)
-    criteria_uploads.begin(db, notice_no)  # 추출이 끝날 때까지 수집기가 이 기준서를 받지 않는다
+        out, _ = _save(db, notice_no, kind, filename, data, start_drafts)
+        return out
+    started = criteria_uploads.begin(db, notice_no)  # 추출이 끝날 때까지 수집기가 이 기준서를 받지 않는다
     try:
-        out = _save(db, notice_no, kind, filename, data, start_drafts)
-        state, reason = _judge(db, notice_no, out["attachment_id"])
+        out, issues = _save(db, notice_no, kind, filename, data, start_drafts)
+        sha = hashlib.sha256(data).hexdigest()
+        with write_lock(db):
+            state, reason = _judge(db, notice_no, out, sha, issues)
+            criteria_uploads.finish(db, notice_no, started, out["attachment_id"], state, reason)
+            status = criteria_uploads.status(db, notice_no)
     except Exception:
         db.rollback()
-        criteria_uploads.finish(db, notice_no, None, "INCOMPLETE", "업로드 처리 중 오류가 났습니다.")
+        with write_lock(db):
+            criteria_uploads.finish(db, notice_no, started, None, "INCOMPLETE", "업로드 처리 중 오류가 났습니다.")
         raise
-    criteria_uploads.finish(db, notice_no, out["attachment_id"], state, reason)
-    return {**out, "criteria_upload": {"state": state, "reason": reason}}
+    return {**out, "criteria_upload": {"state": status["state"], "reason": status["reason"]}}
 
 
-def _judge(db, notice_no, attachment_id):
-    """올린 파일만으로 배점을 모두 읽었는지 → (상태, 사유). 직접 입력한 행이 있어도 파일 자체로 판정한다"""
-    doc = db.execute("""SELECT a.id, a.sha256, c.text, a.file_ext FROM bid_attachment a
-        JOIN bid_document_content c ON c.attachment_id = a.id WHERE a.id=? AND c.read_status='SUCCESS'""",
-                     (attachment_id,)).fetchone()
+def _judge(db, notice_no, out, sha, issues):
+    """현재도 올린 기준서이며 그 기준서의 완전 추출 결과가 저장됐는지 확인한다."""
+    attachment_id = out["attachment_id"]
+    doc = db.execute("""SELECT c.read_status FROM bid_attachment a
+        LEFT JOIN bid_document_content c ON c.attachment_id=a.id
+        WHERE a.id=? AND a.source='ADMIN_UPLOAD' AND a.sha256=?""", (attachment_id, sha)).fetchone()
     if doc is None:
+        return "INCOMPLETE", "배점을 저장한 뒤 기준서가 바뀌었습니다."
+    if doc[0] != "SUCCESS":
         return "INCOMPLETE", "파일 본문을 읽지 못했습니다."
-    try:
-        result = extract_notice(db, notice_no, docs=[tuple(doc)])
-    except Exception as exc:
-        print(f"[admin_upload] {notice_no} 올린 기준서 판정 실패: {type(exc).__name__}: {exc}"[:300], flush=True)
-        return "INCOMPLETE", "배점표를 읽지 못했습니다."
-    rows = result["rows"]
-    if result.get("rule_extracted") and rows and all(r["verification_status"] != "REVIEW" for r in rows):
+    if out["rules"] is None:
+        return "INCOMPLETE", "배점 저장에 실패했습니다."
+    other_source = db.execute("""SELECT 1 FROM evaluation_rule WHERE notice_no=?
+        AND (attachment_id IS NOT ? OR source_sha256 IS NOT ?) LIMIT 1""", (notice_no, attachment_id, sha)).fetchone()
+    if out["rules"] > 0 and not other_source and admin_review.rules_complete(db, notice_no):
         return "COMPLETE", None
-    why = " / ".join((result["issues"] + result.get("detail_issues", []))[:3])
-    return "INCOMPLETE", why or "배점표를 읽지 못했습니다."
+    return "INCOMPLETE", " / ".join(issues[:3]) or "올린 기준서의 배점을 모두 저장하지 못했습니다."
 
 
 def _save(db, notice_no, kind, filename, data, start_drafts):
@@ -96,10 +102,12 @@ def _save(db, notice_no, kind, filename, data, start_drafts):
                      (notice_no, filename)).fetchone()
     db.execute(f"UPDATE bid_notice SET {KINDS[kind]}=1 WHERE notice_no=?", (notice_no,))
     db.commit()
-    rules = None
+    rules, issues = None, []
     try:  # 수집기가 공고 1건을 받은 뒤와 같은 처리 (실패해도 파일은 남긴다)
-        rules = collect.refresh_evaluation_rules(db, notice_no)[0]
+        saved, issues, detail_issues = collect.refresh_evaluation_rules(db, notice_no)
         db.commit()
+        rules = saved
+        issues = issues + detail_issues
     except Exception as exc:
         db.rollback()
         print(f"[admin_upload] {notice_no} 배점 추출 실패: {type(exc).__name__}: {exc}"[:300], flush=True)
@@ -107,8 +115,8 @@ def _save(db, notice_no, kind, filename, data, start_drafts):
     drafting = bool(start_drafts and att[1] == "SUCCESS")
     if drafting:
         threading.Thread(target=_draft, args=(notice_no,), daemon=True).start()
-    return {"notice_no": notice_no, "attachment_id": att[0], "doc_kind": kind, "filename": filename,
-            "read_status": att[1], "rules": rules, "drafting": drafting, "criteria_upload": None}
+    return ({"notice_no": notice_no, "attachment_id": att[0], "doc_kind": kind, "filename": filename,
+             "read_status": att[1], "rules": rules, "drafting": drafting, "criteria_upload": None}, issues)
 
 
 def _draft(notice_no):

@@ -2134,6 +2134,8 @@ def insert(db, results, now, only_these=False):
 def refresh_notice(db, notice_no):
     """수집기가 공고 1건을 처리한 뒤 부른다: 그 공고의 배점 행을 다시 뽑아 바꾼다 (커밋은 호출자).
     → (넣은 행 수, 1단계 문제, 2단계 세부 표 문제)"""
+    if not db.in_transaction:  # 읽은 기준서가 배점을 저장할 때까지 바뀌지 않게 한다
+        db.execute("BEGIN IMMEDIATE")
     res = extract_notice(db, notice_no)
     n = insert(db, [res], datetime.now().isoformat(timespec="seconds"), only_these=True)
     return n, res["issues"], res.get("detail_issues", [])
