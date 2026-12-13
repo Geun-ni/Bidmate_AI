@@ -14,8 +14,9 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from backend import auth, notices_api, nts, scoring
+from backend import admin_review, auth, notices_api, nts, scoring
 from backend.db.init_db import DEFAULT_DB_PATH
+from backend.db.tx import write_lock
 
 
 class InputError(ValueError):
@@ -429,16 +430,19 @@ def update_company(db, company_id, body, user):
 
 # ------------------------------------------------------------------ 점수 계산 저장 (업체·공고당 직전 1건)
 def save_evaluation(db, company_id, notice_no, inputs, user, rules_version=None):
-    """rules_version: 화면이 입력을 받을 때 그린 산식의 버전 (배점 응답의 rules_version). 보내면 지금 산식과 같아야 저장한다.
+    """rules_version: 화면이 입력을 받을 때 그린 산식의 버전 (배점 응답의 rules_version). 지금 산식과 같아야 저장한다.
     입력은 항목 순번·선택지 순서라 다른 산식에 저장하면 엉뚱한 항목·등급으로 남는다"""
     if get_company(db, company_id, user) is None:
         return None
-    # 확인과 계산은 같은 산식으로 (scoring.calculate). 저장하는 버전도 그 산식의 버전 → 그 뒤 산식이 바뀌면 다음 조회에서 빈칸
-    result = scoring.calculate(db, notice_no, inputs, company_id=company_id, rules_version=rules_version)
-    if result is None:
-        return None
-    status ={"CALCULATED": "CALCULATED", "IN_PROGRESS": "IN_PROGRESS"}.get(result["status"], "ON_HOLD")
-    with db:
+    # 산식이 없거나 검토 중이면 calculate 는 버전 없이도 보류를 돌려주므로, 저장은 여기서 먼저 막는다 (기존 입력 보존)
+    if rules_version is None and admin_review.REQUIRE_VERSIONS:
+        raise scoring.RulesChanged(scoring.NO_VERSION)
+    with write_lock(db):  # 버전 확인·계산·저장 사이에 산식이 바뀌거나 다른 저장이 끼어들지 않게
+        # 확인과 계산은 같은 산식으로 (scoring.calculate). 저장하는 버전도 그 산식의 버전 → 그 뒤 산식이 바뀌면 다음 조회에서 빈칸
+        result = scoring.calculate(db, notice_no, inputs, company_id=company_id, rules_version=rules_version)
+        if result is None:
+            return None
+        status = {"CALCULATED": "CALCULATED", "IN_PROGRESS": "IN_PROGRESS"}.get(result["status"], "ON_HOLD")
         db.execute("""INSERT INTO company_evaluation_draft (company_id, notice_no, inputs, item_scores, total_score,
                       calculation_status, rules_version, updated_at, updated_by) VALUES (?,?,?,?,?,?,?,?,?)
                       ON CONFLICT(company_id, notice_no) DO UPDATE SET inputs=excluded.inputs,

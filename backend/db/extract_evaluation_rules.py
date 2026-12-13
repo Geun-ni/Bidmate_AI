@@ -25,6 +25,7 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
+from backend import admin_review
 from backend.db.init_db import DEFAULT_DB_PATH, ROOT, init_db
 
 PREVIEW_PATH = ROOT / "dist" / "evaluation_rule_preview.json"
@@ -2091,7 +2092,10 @@ def extract_notice(db, notice_no, docs=None):
 # ------------------------------------------------------------------ 저장
 def insert(db, results, now, only_these=False):
     """파서 행을 지우고 다시 넣는다. only_these=True 면 results 에 있는 공고의 파서 행만 바꾼다 (수집 직후 1건 갱신)."""
+    if not db.in_transaction:  # 승인 확인과 쓰기 사이에 관리자가 반영하지 못하게 (커밋은 호출자)
+        db.execute("BEGIN IMMEDIATE")
     edited = {r[0] for r in db.execute("SELECT DISTINCT notice_no FROM evaluation_rule WHERE updated_by != 'PARSER'")}
+    edited |= {r["notice_no"] for r in results if admin_review.has_current_approval(db, "rules", r["notice_no"])}
     # LLM·사용자가 고친 행이 있는 공고는 파서 행도 그대로 둔다 (지우면 고친 행만 남아 구조가 깨짐)
     keep = "AND notice_no NOT IN (SELECT notice_no FROM evaluation_rule WHERE updated_by != 'PARSER')"
     if only_these:

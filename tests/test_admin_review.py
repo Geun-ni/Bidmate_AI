@@ -8,6 +8,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from backend import admin_review, auth, notices_api, scoring
 from backend.collector import analyze_documents
@@ -30,6 +31,10 @@ RULES = [  # ai/llm_evaluation.py 초안 행 모양 (row_id·verification_status
 @unittest.skipUnless(DEFAULT_DB_PATH.exists(), "수집 DB 없음")
 class AdminReviewTest(unittest.TestCase):
     def setUp(self):
+        # 여기서는 검토 흐름만 본다. 버전 없는 요청 거부는 tests/test_source_race.py
+        versions = mock.patch.object(admin_review, "REQUIRE_VERSIONS", False)
+        versions.start()
+        self.addCleanup(versions.stop)
         self.tmp = tempfile.mkdtemp()
         path = Path(self.tmp) / "t.sqlite3"
         shutil.copy(DEFAULT_DB_PATH, path)
@@ -148,8 +153,8 @@ class AdminReviewTest(unittest.TestCase):
         data = json.loads((out / f"{self.rule_no}.json").read_text(encoding="utf-8"))
         self.assertTrue(any(d["doc_kind"] == "CRITERIA" for d in data["documents"]))
         draft = Path(self.tmp) / "draft.json"  # ai/llm_evaluation.py 가 쓰는 파일 모양
-        draft.write_text(json.dumps({"notice_no": self.rule_no, "mode": "FULL", "result": {"issues": [], "rows": RULES}}),
-                         encoding="utf-8")
+        draft.write_text(json.dumps({"notice_no": self.rule_no, "mode": "FULL", "source_version": data["source_version"],
+                                     "result": {"issues": [], "rows": RULES}}), encoding="utf-8")
         done, failed = admin_review.import_drafts(self.db, "rules", [draft])
         self.assertEqual((done, failed), ([self.rule_no], []))
         r = admin_review.get_review(self.db, self.admin, "rules", self.rule_no)

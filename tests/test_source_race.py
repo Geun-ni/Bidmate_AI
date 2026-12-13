@@ -15,7 +15,8 @@ from pathlib import Path
 from unittest import mock
 
 from backend import admin_review, admin_upload, companies_api, notices_api, scoring
-from backend.collector import collect
+from backend.collector import analyze_documents, collect
+from backend.db import extract_evaluation_rules
 from backend.db.init_db import init_db
 from tests.test_collect_lock import FakeSrm
 
@@ -23,6 +24,8 @@ NAME = "적격심사기준.hwp"
 ROW = {"no": "E1", "noticeDate": "20261201", "filename1": NAME, "filenlink1": "http://x"}
 ADMIN = {"is_admin": True, "user_id": "admin1"}
 V1, V2 = b"criteria-v1", b"criteria-v2"
+DOC = {"stage": "BASIC", "name": "승인 서류", "requirement_type": "REQUIRED"}
+INPUTS = {"bid_price": 90000000, "planned_price": 100000000}
 PASS = {"category": "PASS_SCORE", "item_name": "기준점수", "rule_type": "THRESHOLD", "parameters": {"pass_score": 90}}
 
 
@@ -272,6 +275,131 @@ class SourceRaceTest(unittest.TestCase):
         stored = self.collector.execute("SELECT total_score FROM company_evaluation_draft").fetchone()[0]
         self.assertEqual(stored, first["total"])  # 저장 행은 다시 저장할 때까지 옛 점수 (조회는 항상 다시 계산)
 
+    # ---------------------------------------------------------------- 점수 저장
+    def stored_score(self):
+        return tuple(self.collector.execute("SELECT * FROM company_evaluation_draft").fetchone())
+
+    def test_score_save_without_version_is_refused_even_when_rules_are_hidden(self):
+        self.price_rules()
+        companies_api.save_evaluation(self.site, "c1", "E1", INPUTS, ADMIN, rules_version=self.public()["rules_version"])
+        before = self.stored_score()
+        collect.save_attachment(self.collector, "E1", "CRITERIA", NAME, "OPEN_API", V2)
+        self.assert_hidden()
+        with self.assertRaises(scoring.RulesChanged):
+            companies_api.save_evaluation(self.site, "c1", "E1", {"bid_price": 1}, ADMIN)
+        self.assertEqual(self.stored_score(), before)
+
+    def test_rules_cannot_change_between_score_calculation_and_save(self):
+        self.price_rules()
+        real = scoring.calculate
+
+        def calculate(*args, **kwargs):
+            out = real(*args, **kwargs)
+            self.collector.execute("PRAGMA busy_timeout = 0")
+            try:
+                with self.assertRaises(sqlite3.OperationalError):
+                    self.collector.execute("UPDATE evaluation_rule SET max_score=60")
+            finally:
+                self.collector.rollback()
+                self.collector.execute("PRAGMA busy_timeout = 5000")
+            return out
+
+        with mock.patch.object(scoring, "calculate", calculate):
+            companies_api.save_evaluation(self.site, "c1", "E1", INPUTS, ADMIN,
+                                          rules_version=self.public()["rules_version"])
+
+    # ---------------------------------------------------------------- 승인본과 분석기
+    def approve_documents(self, items):
+        opened = admin_review.get_review(self.site, ADMIN, "documents", "E1")
+        saved = admin_review.save_draft(self.site, ADMIN, "documents", "E1",
+                                        {"items": items, "source_version": opened["source_version"]})
+        admin_review.publish(self.site, ADMIN, "documents", "E1",
+                             {"source_version": saved["source_version"], "draft_version": saved["draft_version"]})
+
+    def analyze(self, during=None):
+        """규칙 분석기를 다시 돌린다 (파서가 미승인 서류 1건을 만든다고 가정)"""
+        row = {**{f: None for f in analyze_documents.FIELDS}, "notice_no": "E1", "stage": "BASIC", "position": 1,
+               "name": "규칙 후보", "requirement_type": "REQUIRED", "updated_by": "PARSER",
+               "verification_status": "REVIEW", "submit_to": "CONTRACT_DEPT"}
+
+        def to_rows(*_):
+            if during:
+                during()
+            return [row]
+
+        self.collector.execute("UPDATE notice_analysis_cache SET document_version='old'")
+        self.collector.commit()
+        factory, self.collector.row_factory = self.collector.row_factory, sqlite3.Row
+        try:
+            with mock.patch.object(analyze_documents, "to_rows", to_rows):
+                return analyze_documents.analyze_notice(self.collector, "E1")
+        finally:
+            self.collector.row_factory = factory
+
+    def public_documents(self):
+        return [i["name"] for i in notices_api._required_documents(self.site, "E1")["items"]]
+
+    def test_analyzer_does_not_touch_an_approved_document_list(self):
+        for items, names in (([], []), ([DOC], ["승인 서류"])):
+            with self.subTest(items=names):
+                self.approve_documents(items)
+                self.assertEqual(self.analyze()["status"], "kept")
+                self.assertEqual(self.public_documents(), names)
+
+    def test_admin_cannot_publish_between_analyzer_check_and_write(self):
+        def publish():
+            self.site.execute("PRAGMA busy_timeout = 0")
+            try:
+                with self.assertRaises(sqlite3.OperationalError):
+                    self.approve_documents([DOC])
+            finally:
+                self.site.execute("PRAGMA busy_timeout = 5000")
+        self.assertEqual(self.analyze(during=publish)["status"], "done")
+
+    def test_rule_parser_does_not_fill_an_approved_empty_list(self):
+        self.approve([])
+        sha = self.attachment()[0]
+        row = {"category": "PASS_SCORE", "item_name": "파서", "rule_type": "THRESHOLD",
+               "parameters": {"pass_score": 55}, "attachment_id": None, "source_sha256": sha,
+               "verification_status": "REVIEW"}
+        extract_evaluation_rules.insert(self.collector, [{"notice_no": "E1", "rows": [row]}], "now", only_these=True)
+        self.collector.commit()
+        self.assertEqual(self.public()["rules"], [])
+        self.assertEqual(self.collector.execute("SELECT count(*) FROM evaluation_rule").fetchone()[0], 0)
+
+    # ---------------------------------------------------------------- 업로드 뒤 목록 상태·안내값
+    def test_saving_again_after_the_source_changed_shows_a_draft(self):
+        self.approve()
+        self.assertTrue(self.review()["has_current_approval"])
+        collect.save_attachment(self.collector, "E1", "CRITERIA", "추가.hwp", "ADMIN_UPLOAD", V2)
+        self.assertEqual((self.review()["status"], self.review()["has_current_approval"]), ("TODO", False))
+        self.save()
+        self.assertEqual((self.review()["status"], self.review()["has_current_approval"]), ("DRAFT", False))
+        self.publish()
+        self.assertEqual((self.review()["status"], self.review()["has_current_approval"]), ("PUBLISHED", True))
+
+    # ---------------------------------------------------------------- 초안 가져오기
+    def draft_file(self, name, item_name, version):
+        record = {"notice_no": "E1", "items": [{**PASS, "item_name": item_name}]}
+        if version is not None:
+            record["source_version"] = version
+        path = self.root / name
+        path.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+        return path
+
+    def test_import_needs_the_source_version_of_the_exported_text(self):
+        admin_review.export(self.site, "rules", self.root / "export")
+        version = json.loads((self.root / "export" / "E1.json").read_text(encoding="utf-8"))["source_version"]
+        done, failed = admin_review.import_drafts(self.site, "rules", [self.draft_file("a.json", "현재 원문", version)])
+        self.assertEqual((done, failed), (["E1"], []))
+        collect.save_attachment(self.collector, "E1", "CRITERIA", NAME, "OPEN_API", V2)
+        for path, why in ((self.draft_file("b.json", "정정 전 파일", version), "첨부 원문이 바뀌었습니다"),
+                          (self.draft_file("c.json", "버전 없는 파일", None), "source_version")):
+            done, failed = admin_review.import_drafts(self.site, "rules", [path])
+            self.assertEqual(done, [])
+            self.assertIn(why, failed[0][1])
+        self.assertEqual(self.review()["draft"][0]["item_name"], "현재 원문")
+
     # ---------------------------------------------------------------- 버전 누락·불일치
     def test_missing_and_wrong_versions_once_required(self):
         self.price_rules()
@@ -299,13 +427,15 @@ class SourceRaceTest(unittest.TestCase):
             admin_review.publish(self.site, ADMIN, "rules", "E1", good)
         self.assert_public()
 
-    def test_missing_versions_accepted_until_screens_send_them(self):
+    def test_old_screen_without_versions_is_rejected(self):
         self.price_rules()
-        self.assertFalse(admin_review.REQUIRE_VERSIONS)
-        self.assertIsNotNone(scoring.calculate(self.site, "E1", {}))
-        admin_review.save_draft(self.site, ADMIN, "rules", "E1", {"items": [PASS]})
-        admin_review.publish(self.site, ADMIN, "rules", "E1")
-        self.assert_public()
+        with self.assertRaises(admin_review.ReviewError):
+            admin_review.save_draft(self.site, ADMIN, "rules", "E1", {"items": [PASS]})
+        self.save()
+        with self.assertRaises(admin_review.ReviewError):
+            admin_review.publish(self.site, ADMIN, "rules", "E1")
+        with self.assertRaises(scoring.RulesChanged):
+            scoring.calculate(self.site, "E1", {})
 
 
 class ApprovalMigrationTest(unittest.TestCase):

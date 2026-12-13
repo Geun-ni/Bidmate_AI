@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
 from backend import admin_review, llm_drafts, notices_api
 from backend.db.init_db import DEFAULT_DB_PATH, init_db
@@ -152,6 +153,10 @@ class FullDraftTest(unittest.TestCase):
     """#140: 규칙 행이 있어도 전체 초안, 실행 이력(최초 응답)·진행 상태, 반영 기록"""
 
     def setUp(self):
+        # 여기서는 AI 초안·이력 흐름만 본다. 버전 없는 요청 거부는 tests/test_source_race.py
+        versions = mock.patch.object(admin_review, "REQUIRE_VERSIONS", False)
+        versions.start()
+        self.addCleanup(versions.stop)
         self.tmp = tempfile.mkdtemp()
         path = Path(self.tmp) / "t.sqlite3"
         shutil.copy(DEFAULT_DB_PATH, path)
