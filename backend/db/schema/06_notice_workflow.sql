@@ -249,3 +249,27 @@ CREATE TABLE IF NOT EXISTS briefing_llm_daily (
     day       TEXT PRIMARY KEY,                      -- 한국 날짜 YYYY-MM-DD
     attempts  INTEGER NOT NULL
 );
+
+-- 수집기가 지금 받고 있어 관리자 수정을 막는 공고 (backend/collect_lock.py)
+CREATE TABLE IF NOT EXISTS collect_hold (
+    notice_no TEXT PRIMARY KEY
+);
+
+-- 관리자가 올린 적격심사기준과 SRM 재수집 (backend/criteria_uploads.py)
+CREATE TABLE IF NOT EXISTS admin_criteria_upload (
+    notice_no     TEXT PRIMARY KEY REFERENCES bid_notice(notice_no) ON DELETE CASCADE,
+    attachment_id INTEGER,
+    state         TEXT NOT NULL CHECK (state IN ('EXTRACTING', 'COMPLETE', 'INCOMPLETE', 'SRM_RECEIVED')),
+    reason        TEXT,
+    uploaded_at   TEXT NOT NULL,
+    retried_on    TEXT  -- SRM 에서 다시 받으려 한 마지막 날짜 (YYYY-MM-DD)
+);
+
+-- 정정 후 배점에 적용할 기준서와 관리자 검토가 필요한 처리 상태
+CREATE TABLE IF NOT EXISTS notice_evaluation_source (
+    notice_no    TEXT PRIMARY KEY REFERENCES bid_notice(notice_no) ON DELETE CASCADE,
+    attachment_id INTEGER,
+    sha256       TEXT,
+    state        TEXT NOT NULL CHECK (state IN ('pending', 'ready', 'save_failed', 'source_uncertain')),
+    retry_from_sha TEXT  -- 공식 기준서 받기 실패 시, 다음 시도에서 정정본을 구별할 직전 첨부 해시
+);

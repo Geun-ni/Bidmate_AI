@@ -8,6 +8,8 @@
 
     python -m backend.admin_review export --kind rules --out dist/review-rules     # 검토 대상 원문 → 공고별 JSON
     python -m backend.admin_review import --kind rules <초안 파일…>                # LLM 초안 → 임시 저장(DRAFT)
+
+초안 파일에는 export 한 JSON 의 source_version 을 그대로 옮긴다. 없거나 그사이 원문이 바뀌었으면 가져오지 않는다.
 """
 import argparse
 import hashlib
@@ -16,6 +18,7 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from backend import collect_lock, criteria_uploads, evaluation_source
 from backend.db.init_db import DEFAULT_DB_PATH, init_db
 from backend.db.tx import read_snapshot, write_lock
 
@@ -26,9 +29,8 @@ REQUIREMENTS = ("REQUIRED", "CONDITIONAL", "OPTIONAL")
 CATEGORIES = ("PRICE", "PERFORMANCE", "MANAGEMENT", "OFFICE", "BONUS", "PENALTY", "PASS_SCORE")
 RULE_TYPES = ("GROUP", "FORMULA", "TABLE", "FIXED", "THRESHOLD")
 ROUNDING = ("ROUND", "FLOOR", "CEIL")
-# 화면이 본 버전(관리자 source_version·draft_version, 점수 rules_version)이 없는 요청도 거부할지.
-# 버전을 보내는 화면이 배포되면 True 로 바꾼다. 그 전에는 보낸 버전만 비교한다 (정정된 공고의 관리자 저장·반영은 항상 필수)
-REQUIRE_VERSIONS = False
+# 화면이 본 버전(관리자 source_version·draft_version, 점수 rules_version)이 없는 요청도 거부한다.
+REQUIRE_VERSIONS = True
 
 
 class ReviewError(ValueError):
@@ -85,7 +87,7 @@ LIVE_COUNT = {"documents": "SELECT count(*) FROM required_document_item WHERE no
 def _state(db, row):
     """검토 전(TODO) / 임시 저장(DRAFT) / 반영됨(PUBLISHED). 반영 후 다시 저장하면 DRAFT + published_at 있음.
     정정공고로 다시 검토해야 하는 공고(reopened_at), 승인한 뒤 원문이 바뀐 공고는 검토 전"""
-    if row is None or row["reopened_at"] or (row["published_at"] and _approval_outdated(db, row)):
+    if row is None or row["reopened_at"] or (row["status"] == "PUBLISHED" and _approval_outdated(db, row)):
         return "TODO"
     return row["status"]
 
@@ -93,6 +95,13 @@ def _state(db, row):
 def _approval_outdated(db, row):
     """승인할 때 본 원문(published_source_sha)이 지금 원문과 다르거나, 그 기록이 없음"""
     return row["published_source_sha"] != source_fingerprint(db, row["notice_no"])
+
+
+def has_current_approval(db, kind, notice_no):
+    """지금 원문에 유효한 승인이 있는지. 있으면 분석기는 그 공고의 결과를 쓰지 않는다 (빈 목록 승인 포함)"""
+    r = db.execute("SELECT published_at, published_source_sha FROM admin_review WHERE notice_no=? AND kind=?",
+                   (notice_no, kind)).fetchone()
+    return r is not None and r[0] is not None and r[1] == source_fingerprint(db, notice_no)
 
 
 def list_reviews(db, user, kind, now=None):
@@ -114,12 +123,18 @@ def list_reviews(db, user, kind, now=None):
     found = " OR ".join(f"n.{FOUND[doc]} = 0" for doc in NEEDS[kind])
     nos |= {r[0] for r in db.execute(f"SELECT n.notice_no FROM bid_notice n WHERE n.last_collected_at IS NOT NULL "
                                      f"AND ({found}) AND {_OPEN} AND {_NOT_PQ}", {"now": now})}
+    if kind == "rules":
+        nos |= {r[0] for r in db.execute(f"""SELECT n.notice_no FROM bid_notice n
+                    JOIN notice_evaluation_source e USING(notice_no)
+                    WHERE e.state <> 'ready' AND {_OPEN} AND {_NOT_PQ}""", {"now": now})}
     out = []
     for no in sorted(nos):
         n = db.execute("SELECT title, attend_req_close_at FROM bid_notice WHERE notice_no=?", (no,)).fetchone()
         r = db.execute("SELECT * FROM admin_review WHERE notice_no=? AND kind=?", (no, kind)).fetchone()
+        rule_reason = evaluation_source.review_reason(db, no) if kind == "rules" else None
         out.append({"notice_no": no, "title": n["title"], "attend_req_close_at": n["attend_req_close_at"],
-                    "status": _state(db, r), "draft_count": len(json.loads(r["draft"])) if r else 0,
+                    "status": "TODO" if rule_reason else _state(db, r),
+                    "draft_count": len(json.loads(r["draft"])) if r else 0,
                     "live_count": 0 if awaiting_publication(db, kind, no) else
                                   db.execute(LIVE_COUNT[kind], (no,)).fetchone()[0],
                     "updated_at": r["updated_at"] if r else None, "published_at": r["published_at"] if r else None,
@@ -170,7 +185,12 @@ def source_state(db, kind, notice_no):
             out[doc] = "PENDING"
         else:
             out[doc] = "DOWNLOAD_FAILED" if rows else "MISSING"
-    return {**out, "can_upload": any(v in ("DOWNLOAD_FAILED", "MISSING") for v in out.values())}
+    source = evaluation_source.get(db, notice_no) if kind == "rules" else None
+    upload = criteria_uploads.status(db, notice_no) if source and source[2] == "pending" else None
+    reupload = kind == "rules" and (
+        evaluation_source.review_reason(db, notice_no) in ("save_failed", "source_uncertain")
+        or (source is not None and source[2] == "pending" and (upload is None or upload["state"] != "EXTRACTING")))
+    return {**out, "can_upload": reupload or any(v in ("DOWNLOAD_FAILED", "MISSING") for v in out.values())}
 
 
 def llm_state(db, kind, notice_no, detail=False):
@@ -205,11 +225,23 @@ def _review(db, kind, notice_no):
         return None
     r = db.execute("SELECT * FROM admin_review WHERE notice_no=? AND kind=?", (notice_no, kind)).fetchone()
     current = _live(db, kind, notice_no)
-    live = [] if awaiting_publication(db, kind, notice_no) else current
-    return {"kind": kind, **dict(n), "status": _state(db, r),
+    under_review = awaiting_publication(db, kind, notice_no)
+    live = [] if under_review else current
+    upload = criteria_uploads.status(db, notice_no)  # 관리자가 올린 기준서의 추출 결과·재수집 여부
+    rule_reason = evaluation_source.review_reason(db, notice_no) if kind == "rules" else None
+    collecting = collect_lock.held(db, notice_no)
+    source = evaluation_source.get(db, notice_no) if rule_reason == "pending" else None
+    if (source and source[2] == "pending" and not collecting
+            and (upload is None or upload["state"] != "EXTRACTING")):
+        rule_reason = "save_failed"  # 수집기나 업로드 작업이 종료됐지만 배점 처리를 마치지 못했다.
+    return {"kind": kind, **dict(n), "status": "TODO" if rule_reason else _state(db, r),
             "draft": json.loads(r["draft"]) if r else current, "draft_source": r["draft_source"] if r else None,
             "live": live, "updated_at": r["updated_at"] if r else None,
             "published_at": r["published_at"] if r else None,
+            "has_current_approval": not under_review and has_current_approval(db, kind, notice_no),
+            "rule_review_reason": rule_reason,
+            "collecting": collecting,  # 수집 중이면 화면이 버튼을 끈다
+            "criteria_upload": upload and {"state": upload["state"], "reason": upload["reason"]},
             # 화면이 저장할 때 그대로 돌려보낸다 (save_draft). 그사이 정정공고로 원문이 바뀌면 저장을 거부
             "source_version": source_fingerprint(db, notice_no),
             "draft_version": _draft_version(r),
@@ -266,6 +298,12 @@ def check_documents(db, notice_no, items):
 
 
 def check_rules(db, notice_no, rows):
+    source = evaluation_source.get(db, notice_no)
+    rejected_ids = set()
+    if source:
+        rejected_ids = {attachment_id for attachment_id, kind, sha in db.execute(
+            "SELECT id, doc_kind, sha256 FROM bid_attachment WHERE notice_no=? AND doc_kind='CRITERIA'", (notice_no,))
+            if not evaluation_source.accepts_attachment(source, attachment_id, kind, sha)}
     out = []
     for i, r in enumerate(rows, 1):
         if not isinstance(r, dict):
@@ -289,6 +327,9 @@ def check_rules(db, notice_no, rows):
         digits = r.get("rounding_digits")
         if digits is not None and type(digits) is not int:
             raise ReviewError(f"{i}번째 행의 rounding_digits 는 정수입니다.")
+        attachment_id = _attachment(db, notice_no, r.get("attachment_id"), "attachment_id")
+        if attachment_id in rejected_ids:
+            raise ReviewError(f"{i}번째 행이 이전 기준서를 참조합니다. 현재 적용 기준서를 사용해 주세요.")
         out.append({"parent_position": parent,
                     "category": _choice(r.get("category"), CATEGORIES, "category"),
                     "item_name": _text(r.get("item_name"), "항목 이름", required=True),
@@ -297,7 +338,7 @@ def check_rules(db, notice_no, rows):
                     "input_key": _text(r.get("input_key"), "input_key"), "rounding_digits": digits,
                     "rounding_mode": None if r.get("rounding_mode") is None else
                     _choice(r.get("rounding_mode"), ROUNDING, "rounding_mode"),
-                    "attachment_id": _attachment(db, notice_no, r.get("attachment_id"), "attachment_id"),
+                    "attachment_id": attachment_id,
                     "source_location": _text(r.get("source_location"), "source_location"),
                     "source_quote": _text(r.get("source_quote"), "source_quote")})
     return out
@@ -307,6 +348,12 @@ CHECK = {"documents": check_documents, "rules": check_rules}
 
 
 # ------------------------------------------------------------------ 저장·반영
+def _check_not_collecting(db, notice_no):
+    """수집 중인 공고는 고치지 않는다. 쓰기 잠금 안에서 확인한다"""
+    if collect_lock.held(db, notice_no):
+        raise ReviewError(collect_lock.MESSAGE)
+
+
 def _check_source_version(db, notice_no, version):
     """관리자 화면이 연 때의 원문 버전(get_review 의 source_version)과 지금 원문이 같은지.
     정정 전에 열어 둔 화면(다른 탭 포함)에서 저장하면 옛 산식·서류가 새 원문 이름으로 다시 반영될 수 있다.
@@ -343,11 +390,11 @@ def save_draft(db, user, kind, notice_no, body, source="ADMIN", llm_run_id=None)
     with write_lock(db):
         if not db.execute("SELECT 1 FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone():
             return None
+        _check_not_collecting(db, notice_no)
         items = (body or {}).get("items")
         if not isinstance(items, list):
             raise ReviewError("items 는 목록이어야 합니다.")
-        if source != "LLM":  # AI 초안은 부르는 쪽이 같은 잠금 안에서 원문 버전을 확인한다 (llm_drafts._stale, restore)
-            _check_source_version(db, notice_no, (body or {}).get("source_version"))
+        _check_source_version(db, notice_no, (body or {}).get("source_version"))
         store_draft(db, user, kind, notice_no, items, source, llm_run_id)
     return get_review(db, user, kind, notice_no)
 
@@ -409,12 +456,15 @@ def publish(db, user, kind, notice_no, body=None):
     _require_admin(user)
     kind = _kind(kind)
     with write_lock(db):  # 버전 확인부터 공개까지 그사이 원문·초안이 바뀌지 않게
+        _check_not_collecting(db, notice_no)
         if not _publish(db, user, kind, notice_no, body):
             return None
     return get_review(db, user, kind, notice_no)
 
 
 def _publish(db, user, kind, notice_no, body):
+    if kind == "rules" and evaluation_source.review_reason(db, notice_no):
+        raise ReviewError("배점에 적용할 기준서를 확인한 뒤 다시 업로드해 주세요.")
     r = db.execute("SELECT * FROM admin_review WHERE notice_no=? AND kind=?", (notice_no, kind)).fetchone()
     if r is None:
         if not db.execute("SELECT 1 FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone():
@@ -586,6 +636,7 @@ def restore(db, user, kind, notice_no, body):
     with write_lock(db):
         if not db.execute("SELECT 1 FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone():
             return None
+        _check_not_collecting(db, notice_no)
         run_id = (body or {}).get("run_id")
         run = db.execute("SELECT * FROM llm_draft_run WHERE id=?", (run_id,)).fetchone() if type(run_id) is int else None
         if run is None or run["notice_no"] != notice_no or run["kind"] != kind:
@@ -616,6 +667,13 @@ def rules_complete(db, notice_no):
 
     일부 행이 있다는 사실이나 VERIFIED 표시만으로 완전 추출로 보지 않는다.
     """
+    if evaluation_source.review_reason(db, notice_no):
+        return False
+    source = evaluation_source.get(db, notice_no)
+    if source and db.execute("""SELECT 1 FROM evaluation_rule WHERE notice_no=?
+        AND (attachment_id IS NOT ? OR source_sha256 IS NOT ?) LIMIT 1""",
+        (notice_no, *source[:2])).fetchone():
+        return False
     rows = db.execute("""SELECT count(*) AS total,
         sum(CASE WHEN e.updated_by='PARSER' AND e.verification_status <> 'REVIEW'
                   AND a.notice_no=e.notice_no AND a.doc_kind='CRITERIA'
@@ -634,6 +692,8 @@ def awaiting_publication(db, kind, notice_no):
     (수집기의 승인 해제가 늦거나 실패해도 옛 승인본이 나가지 않게). 완전 추출 산식과 등록 유형
     서류 목록은 바로 공개한다. 과거 서류 공고에는 기존 적용 시각을 유지한다.
     """
+    if kind == "rules" and evaluation_source.review_reason(db, notice_no):
+        return True
     review = db.execute("SELECT notice_no, published_at, published_source_sha FROM admin_review "
                         "WHERE notice_no=? AND kind=?", (notice_no, kind)).fetchone()
     if review and review["published_at"]:
@@ -691,12 +751,16 @@ def export(db, kind, out_dir):
         if rv["status"] != "TODO":
             continue
         no = rv["notice_no"]
-        notice = dict(db.execute("""SELECT notice_no, title, purchase_type, item_type, presumed_price, notice_date,
-                                    attend_req_close_at FROM bid_notice WHERE notice_no=?""", (no,)).fetchone())
-        notice["documents"] = [dict(d) for d in db.execute("""
-            SELECT a.id AS attachment_id, a.filename, a.doc_kind, a.sha256, c.read_status, c.text
-            FROM bid_attachment a LEFT JOIN bid_document_content c ON c.attachment_id = a.id
-            WHERE a.notice_no=? AND a.download_status='SUCCESS' ORDER BY a.id""", (no,))]
+        with read_snapshot(db):  # 원문과 그 버전이 같은 시점이 되게
+            notice = dict(db.execute("""SELECT notice_no, title, purchase_type, item_type, presumed_price, notice_date,
+                                        attend_req_close_at FROM bid_notice WHERE notice_no=?""", (no,)).fetchone())
+            source = evaluation_source.get(db, no) if kind == "rules" else None
+            notice["documents"] = [dict(d) for d in db.execute("""
+                SELECT a.id AS attachment_id, a.filename, a.doc_kind, a.sha256, c.read_status, c.text
+                FROM bid_attachment a LEFT JOIN bid_document_content c ON c.attachment_id = a.id
+                WHERE a.notice_no=? AND a.download_status='SUCCESS' ORDER BY a.id""", (no,))
+                if evaluation_source.accepts_attachment(source, d["attachment_id"], d["doc_kind"], d["sha256"])]
+            notice["source_version"] = source_fingerprint(db, no)
         (out_dir / f"{no}.json").write_text(json.dumps(notice, ensure_ascii=False, indent=2), encoding="utf-8")
         n += 1
     return n
@@ -709,16 +773,19 @@ def _draft_records(path):
         else [json.loads(text)]
     for rec in records:
         body = rec.get("result") or rec
-        yield rec["notice_no"], body.get("items", body.get("rows"))
+        yield rec["notice_no"], body.get("items", body.get("rows")), rec.get("source_version")
 
 
 def import_drafts(db, kind, paths):
     admin = {"is_admin": True, "user_id": None}
     done, failed = [], []
     for path in paths:
-        for no, items in _draft_records(Path(path)):
+        for no, items, version in _draft_records(Path(path)):
             try:
-                if save_draft(db, admin, kind, no, {"items": items}, source="LLM") is None:
+                if version is None:
+                    raise ReviewError("source_version 이 없는 파일입니다. export 를 다시 해서 만든 초안만 가져올 수 있습니다.")
+                body = {"items": items, "source_version": version}
+                if save_draft(db, admin, kind, no, body, source="LLM") is None:
                     raise ReviewError("없는 공고")
                 done.append(no)
             except ReviewError as exc:

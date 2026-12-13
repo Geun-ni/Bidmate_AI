@@ -10,6 +10,10 @@ from backend.db.init_db import init_db
 
 class ReviewPublicationTest(unittest.TestCase):
     def setUp(self):
+        # 여기서는 공개·검토 흐름만 본다. 버전 없는 요청 거부는 tests/test_source_race.py
+        versions = patch.object(admin_review, "REQUIRE_VERSIONS", False)
+        versions.start()
+        self.addCleanup(versions.stop)
         self.db = init_db(":memory:")
         self.addCleanup(self.db.close)
         self.db.row_factory = sqlite3.Row
@@ -187,7 +191,8 @@ class ReviewPublicationTest(unittest.TestCase):
                 listed = admin_review.list_reviews(self.db, user, kind, "2000-01-01")["reviews"]
                 self.assertEqual([(r["notice_no"], r["status"]) for r in listed], [("N1", "TODO")])
         # AI 초안이나 관리자 저장이 들어오면 다시 검토 표시가 풀려 AI 를 또 부르지 않는다
-        admin_review.save_draft(self.db, llm_drafts.SYSTEM, "documents", "N1", {"items": [doc]}, source="LLM")
+        admin_review.save_draft(self.db, llm_drafts.SYSTEM, "documents", "N1", {"items": [doc], "source_version": admin_review.source_fingerprint(self.db, "N1")},
+                                source="LLM")
         self.assertEqual(llm_drafts.targets(self.db, "documents", "2000-01-01"), [])
         self.assert_hidden()  # 반영 전까지는 계속 숨김
 
@@ -216,7 +221,8 @@ class ReviewPublicationTest(unittest.TestCase):
         AI 초안은 관리자가 확인(새 화면에서 열거나 'AI 초안 불러오기')한 뒤에만 반영"""
         user, rule = self.reopen_published_rules()
         admin_review.save_draft(self.db, llm_drafts.SYSTEM, "rules", "N1",
-                                {"items": [{**rule, "item_name": "AI 새 초안"}]}, source="LLM")
+                                {"items": [{**rule, "item_name": "AI 새 초안"}], "source_version": admin_review.source_fingerprint(self.db, "N1")},
+                                source="LLM")
         self.assertIsNone(self.db.execute("SELECT reopened_at FROM admin_review WHERE kind='rules'").fetchone()[0])
         for body in ({"items": [rule]}, {"items": [rule], "source_version": self.old_version}):  # 옛 탭에서 저장
             with self.subTest(save=sorted(body)), self.assertRaises(admin_review.ReviewError):
@@ -227,7 +233,8 @@ class ReviewPublicationTest(unittest.TestCase):
         self.assert_hidden()
         opened = admin_review.get_review(self.db, user, "rules", "N1")  # 새 화면에서 AI 초안을 열어 본다
         admin_review.save_draft(self.db, llm_drafts.SYSTEM, "rules", "N1",  # 그사이 AI 초안이 또 바뀌면
-                                {"items": [{**rule, "item_name": "AI 다른 초안"}]}, source="LLM")
+                                {"items": [{**rule, "item_name": "AI 다른 초안"}], "source_version": admin_review.source_fingerprint(self.db, "N1")},
+                                source="LLM")
         with self.assertRaises(admin_review.ReviewError):
             admin_review.publish(self.db, user, "rules", "N1",
                                  {"source_version": opened["source_version"], "draft_version": opened["draft_version"]})
@@ -242,7 +249,8 @@ class ReviewPublicationTest(unittest.TestCase):
         (다른 탭에서 'AI 초안 불러오기'로 바뀐 초안을 이전 화면에서 반영하면 안 된다)"""
         user, rule = self.reopen_published_rules()
         old_screen = admin_review.get_review(self.db, user, "rules", "N1")  # 정정 뒤 연 화면
-        admin_review.save_draft(self.db, user, "rules", "N1", {"items": [{**rule, "item_name": "다른 탭 초안"}]},
+        admin_review.save_draft(self.db, user, "rules", "N1", {
+            "items": [{**rule, "item_name": "다른 탭 초안"}], "source_version": old_screen["source_version"]},
                                 source="LLM")  # 다른 탭에서 AI 초안 불러오기 (restore 와 같은 저장)
         opened = admin_review.get_review(self.db, user, "rules", "N1")
         for body in (None, {"source_version": opened["source_version"]},  # 버전 누락
@@ -256,7 +264,7 @@ class ReviewPublicationTest(unittest.TestCase):
         self.assertEqual(notices_api.get_evaluation(self.db, "N1")["summary"]["pass_score"], 90)
 
     def test_uncorrected_publish_checks_versions_when_sent(self):
-        """정정 아닌 공고: 버전을 보내면 비교 (지금 화면은 안 보내므로 없으면 그대로 반영)"""
+        """정정 아닌 공고도 보낸 초안 버전이 지금과 다르면 반영하지 않는다"""
         user = {"is_admin": True}
         rule = {"category": "PASS_SCORE", "item_name": "기준점수", "rule_type": "THRESHOLD",
                 "parameters": {"pass_score": 90}}
@@ -265,7 +273,8 @@ class ReviewPublicationTest(unittest.TestCase):
         admin_review.save_draft(self.db, user, "rules", "N1", {"items": [{**rule, "item_name": "다른 탭"}]})
         with self.assertRaises(admin_review.ReviewError):
             admin_review.publish(self.db, user, "rules", "N1", {"draft_version": opened["draft_version"]})
-        admin_review.publish(self.db, user, "rules", "N1")
+        current = admin_review.get_review(self.db, user, "rules", "N1")
+        admin_review.publish(self.db, user, "rules", "N1", {"draft_version": current["draft_version"]})
 
     def test_corrected_notice_without_review_row_needs_source_version(self):
         """정정 전에 검토한 적 없는 공고도 정정됐으면 버전 없는 관리자 저장을 거부"""
@@ -348,6 +357,17 @@ class ReviewPublicationTest(unittest.TestCase):
                 draft = admin_review.get_review(self.db, user, "rules", "N1")["draft"]
                 self.assertNotIn("AI 기준점수", [d["item_name"] for d in draft])
         self.assertEqual(admin_review.get_review(self.db, user, "rules", "N1")["draft"][0]["item_name"], "관리자 편집")
+
+    def test_failure_on_a_replaced_source_does_not_block_todays_retry(self):
+        today = llm_drafts.datetime.now(admin_review.KST).strftime("%Y-%m-%d")
+        for sha, status in enumerate(("error", "empty", "save_failed", "source_changed")):
+            with self.subTest(status=status):
+                run_id = llm_drafts._new_run(self.db, "rules", "N1", "RUNNING")
+                llm_drafts._update_run(self.db, run_id, "FAILED", ai_status=status)
+                if status != "source_changed":  # 원문이 그대로면 다음 날
+                    self.assertTrue(llm_drafts._failed_today(self.db, "rules", "N1", today))
+                self.db.execute("UPDATE bid_attachment SET sha256=?", (f"new-{sha}",))
+                self.assertFalse(llm_drafts._failed_today(self.db, "rules", "N1", today))
 
     def test_uncollected_notice_without_parser_results_keeps_existing_pending_state(self):
         self.db.execute("DELETE FROM required_document_item")

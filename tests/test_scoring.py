@@ -11,8 +11,9 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from backend import notices_api, scoring
+from backend import admin_review, notices_api, scoring
 from backend.db.init_db import DEFAULT_DB_PATH, init_db
 
 NOTICE = "E012608220"
@@ -38,6 +39,10 @@ def full_inputs(**over):
 @unittest.skipUnless(DEFAULT_DB_PATH.exists(), "수집 DB 없음")
 class ScoringTest(unittest.TestCase):
     def setUp(self):
+        # 여기서는 점수 계산만 본다. 버전 없는 요청 거부는 tests/test_source_race.py
+        versions = mock.patch.object(admin_review, "REQUIRE_VERSIONS", False)
+        versions.start()
+        self.addCleanup(versions.stop)
         # 공개 정책을 조회하므로 최신 스키마를 적용한 사본에서 계산한다.
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -117,6 +122,7 @@ if __name__ == "__main__":
 
 
 @unittest.skipUnless(DEFAULT_DB_PATH.exists(), "수집 DB 없음")
+@mock.patch.object(admin_review, "REQUIRE_VERSIONS", False)  # 점수 계산만 본다
 class PqScoringTest(unittest.TestCase):
     """감리 PQ 세부 표(E012608054, 1억원 이상 고시금액 미만 구간)·기술용역 사업수행능력 환산(E012606818, 50점).
     DB 사본에서 두 공고만 다시 추출해 계산한다. 값은 기준서 [별표 12] 와 대조."""
@@ -363,6 +369,7 @@ class RuleExtractedTest(unittest.TestCase):
 class UploadedCriteriaTest(unittest.TestCase):
     """업체가 올린 기준서: 올린 업체만 쓰고, 공용 배점이 없을 때 점수 계산에 쓴다"""
 
+    @mock.patch.object(admin_review, "REQUIRE_VERSIONS", False)  # 점수 계산만 본다
     def test_upload_and_score(self):
         import shutil, sqlite3, tempfile
         from pathlib import Path

@@ -306,6 +306,9 @@ class RulesChanged(ValueError):
     """화면이 그린 산식 버전과 지금 산식이 다르다 (HTTP 400)"""
 
 
+NO_VERSION = "점수 화면이 보고 있는 산식 버전이 없습니다. 새로고침한 뒤 다시 입력해 주세요."
+
+
 def current_rules(db, notice_no, company_id=None):
     """점수 계산에 쓰는 산식 (공용 배점, 없으면 그 업체가 올린 기준서) → get_evaluation 모양 또는 None"""
     ev = notices_api.get_evaluation(db, notice_no)
@@ -328,7 +331,7 @@ def calculate(db, notice_no, inputs, company_id=None, rules_version=None):
     if ev is None:
         return None
     if rules_version is None and admin_review.REQUIRE_VERSIONS and ev["rules"]:
-        raise RulesChanged("점수 화면이 보고 있는 산식 버전이 없습니다. 새로고침한 뒤 다시 입력해 주세요.")
+        raise RulesChanged(NO_VERSION)
     if rules_version is not None and ev.get("rules_version") != rules_version:
         raise RulesChanged("화면을 연 뒤 산식이 바뀌었습니다. 새로고침해 바뀐 산식으로 다시 입력해 주세요.")
     if not ev["rules"]:

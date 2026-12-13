@@ -17,8 +17,9 @@ import json
 import sqlite3
 from datetime import datetime, timezone
 
-from backend import document_sets
+from backend import admin_review, document_sets
 from backend.db.init_db import DEFAULT_DB_PATH, init_db
+from backend.db.tx import write_lock
 
 FIELDS = ("notice_no", "stage", "submit_to", "position", "name", "requirement_type", "alternative_group",
           "condition_note", "validity_note", "source_attachment_id", "source_location", "verification_status",
@@ -68,26 +69,30 @@ def to_rows(notice, result, sha):
 
 def analyze_notice(db, notice):
     """공고 1건 규칙 저장 → {"status": "done"|"already_processed"|"kept", "saved": n, "mode": ...}"""
+    with write_lock(db):  # 승인 확인과 쓰기 사이에 관리자가 반영하지 못하게
+        return _analyze(db, notice)
+
+
+def _analyze(db, notice):
     sources = load_sources(db, notice)
     version = document_version(sources)
     if db.execute("SELECT 1 FROM notice_analysis_cache WHERE notice_no=? AND document_version=? "
                   "AND analysis_status='DONE'", (notice, version)).fetchone():
         return {"status": "already_processed"}
     if db.execute("SELECT 1 FROM required_document_item WHERE notice_no=? AND coalesce(updated_by, '') != 'PARSER'",
-                  (notice,)).fetchone():
-        return {"status": "kept"}  # LLM·사람이 넣은 목록은 규칙으로 덮지 않는다
+                  (notice,)).fetchone() or admin_review.has_current_approval(db, "documents", notice):
+        return {"status": "kept"}  # LLM·사람이 넣은 목록, 승인한 빈 목록은 규칙으로 덮지 않는다
     result = document_sets.for_notice(db, notice)
     rows = to_rows(notice, result, {s["attachment_id"]: s["sha256"] for s in sources})
-    with db:
-        db.execute("DELETE FROM required_document_item WHERE notice_no=?", (notice,))
-        db.executemany(f"INSERT INTO required_document_item ({','.join(FIELDS)}) VALUES ({','.join('?' * len(FIELDS))})",
-                       [[r[f] for f in FIELDS] for r in rows])
-        db.execute("""INSERT INTO notice_analysis_cache (notice_no, document_version, analysis_status, analyzed_at,
-            document_band, document_note) VALUES (?, ?, 'DONE', ?, ?, ?)
-            ON CONFLICT(notice_no) DO UPDATE SET document_version=excluded.document_version, analysis_status='DONE',
-            analyzed_at=excluded.analyzed_at, invalidated_at=NULL, document_band=excluded.document_band,
-            document_note=excluded.document_note""",
-                   (notice, version, datetime.now(timezone.utc).isoformat(), result["band"], result["note"]))
+    db.execute("DELETE FROM required_document_item WHERE notice_no=?", (notice,))
+    db.executemany(f"INSERT INTO required_document_item ({','.join(FIELDS)}) VALUES ({','.join('?' * len(FIELDS))})",
+                   [[r[f] for f in FIELDS] for r in rows])
+    db.execute("""INSERT INTO notice_analysis_cache (notice_no, document_version, analysis_status, analyzed_at,
+        document_band, document_note) VALUES (?, ?, 'DONE', ?, ?, ?)
+        ON CONFLICT(notice_no) DO UPDATE SET document_version=excluded.document_version, analysis_status='DONE',
+        analyzed_at=excluded.analyzed_at, invalidated_at=NULL, document_band=excluded.document_band,
+        document_note=excluded.document_note""",
+               (notice, version, datetime.now(timezone.utc).isoformat(), result["band"], result["note"]))
     return {"status": "done", "saved": len(rows), "mode": result["mode"]}
 
 

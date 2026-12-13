@@ -105,6 +105,7 @@ COLUMN_MIGRATIONS = [
     ("admin_review", "draft_source_sha", "TEXT"),  # 2026-12-12 옛 원문으로 만든 초안 반영 거부
     ("bid_attachment", "refetch_error", "TEXT"),  # 2026-12-12 다시 받기 실패는 따로 기록
     ("bid_notice", "processed_source_sha", "TEXT"),  # 2026-12-12 수집기 처리 버전
+    ("notice_evaluation_source", "retry_from_sha", "TEXT"),  # 배점 기준서 다운로드 재시도용 비교 버전
     ("app_user", "withdrawn_at", "TEXT"),  # 2026-12-12 #173 회원 탈퇴
     ("beta_feedback", "author_withdrawn", "INTEGER NOT NULL DEFAULT 0"),  # 2026-12-12 #173
 ]

@@ -25,6 +25,7 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
+from backend import admin_review, evaluation_source
 from backend.db.init_db import DEFAULT_DB_PATH, ROOT, init_db
 
 PREVIEW_PATH = ROOT / "dist" / "evaluation_rule_preview.json"
@@ -1696,11 +1697,14 @@ def extract_notice(db, notice_no, docs=None):
                         (notice_no,)).fetchone()
     title, price, item_type, notice_date = notice
     if docs is None:
-        docs = db.execute("""
+        source = evaluation_source.get(db, notice_no)
+        exact_source = " AND a.id=? AND a.sha256=?" if source else ""
+        params = (notice_no, *source[:2]) if source else (notice_no,)
+        docs = db.execute(f"""
             SELECT a.id, a.sha256, c.text, a.file_ext FROM bid_attachment a
             JOIN bid_document_content c ON c.attachment_id = a.id
-            WHERE a.notice_no=? AND a.doc_kind='CRITERIA' AND c.read_status='SUCCESS' ORDER BY a.id""",
-                          (notice_no,)).fetchall()
+            WHERE a.notice_no=? AND a.doc_kind='CRITERIA' AND c.read_status='SUCCESS'
+              {exact_source} ORDER BY a.id""", params).fetchall()
     special = item_type == "Construction" and is_special(db, notice_no, title)
     result = {"notice_no": notice_no, "title": title, "presumed_price": price, "issues": [], "rows": []}
     chosen = None
@@ -2091,7 +2095,10 @@ def extract_notice(db, notice_no, docs=None):
 # ------------------------------------------------------------------ 저장
 def insert(db, results, now, only_these=False):
     """파서 행을 지우고 다시 넣는다. only_these=True 면 results 에 있는 공고의 파서 행만 바꾼다 (수집 직후 1건 갱신)."""
+    if not db.in_transaction:  # 승인 확인과 쓰기 사이에 관리자가 반영하지 못하게 (커밋은 호출자)
+        db.execute("BEGIN IMMEDIATE")
     edited = {r[0] for r in db.execute("SELECT DISTINCT notice_no FROM evaluation_rule WHERE updated_by != 'PARSER'")}
+    edited |= {r["notice_no"] for r in results if admin_review.has_current_approval(db, "rules", r["notice_no"])}
     # LLM·사용자가 고친 행이 있는 공고는 파서 행도 그대로 둔다 (지우면 고친 행만 남아 구조가 깨짐)
     keep = "AND notice_no NOT IN (SELECT notice_no FROM evaluation_rule WHERE updated_by != 'PARSER')"
     if only_these:
@@ -2127,11 +2134,30 @@ def insert(db, results, now, only_these=False):
     return n
 
 
-def refresh_notice(db, notice_no):
+def refresh_notice(db, notice_no, *, recovery_source=None):
     """수집기가 공고 1건을 처리한 뒤 부른다: 그 공고의 배점 행을 다시 뽑아 바꾼다 (커밋은 호출자).
     → (넣은 행 수, 1단계 문제, 2단계 세부 표 문제)"""
+    if not db.in_transaction:  # 읽은 기준서가 배점을 저장할 때까지 바뀌지 않게 한다
+        db.execute("BEGIN IMMEDIATE")
+    source = evaluation_source.get(db, notice_no)
+    if recovery_source is not None and source != recovery_source:
+        return 0, [], []
+    if source and source[2] in ("save_failed", "source_uncertain"):
+        return 0, [], []
     res = extract_notice(db, notice_no)
+    if recovery_source and res["rows"]:
+        # 재업로드 결과가 있을 때만 옛 원문의 승인 행을 교체한다. 승인 이력과 현재 원문의 승인본은 보존한다.
+        db.execute("""DELETE FROM evaluation_rule WHERE notice_no=? AND updated_by='USER'
+            AND EXISTS (SELECT 1 FROM admin_review WHERE notice_no=? AND kind='rules'
+                AND published_at IS NOT NULL AND published_source_sha <> ?)""",
+                   (notice_no, notice_no, admin_review.source_fingerprint(db, notice_no)))
     n = insert(db, [res], datetime.now().isoformat(timespec="seconds"), only_these=True)
+    if source and source[2] == "pending":
+        state = "ready"
+        if recovery_source and n == 0:
+            if not res["rows"] or not admin_review.has_current_approval(db, "rules", notice_no):
+                state = "save_failed"
+        evaluation_source.set_source(db, notice_no, *source[:2], state)
     return n, res["issues"], res.get("detail_issues", [])
 
 

@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from backend import notices_api, auth, companies_api, email_code, favorites, nts, schedule, scoring
+from backend import admin_review, notices_api, auth, companies_api, email_code, favorites, nts, schedule, scoring
 from backend.db.init_db import DEFAULT_DB_PATH, init_db
 
 VALID = {"company_name": "가상전기(주)", "business_registration_no": "123-45-67890",
@@ -21,6 +21,10 @@ VALID = {"company_name": "가상전기(주)", "business_registration_no": "123-4
 @unittest.skipUnless(DEFAULT_DB_PATH.exists(), "수집 DB 없음")
 class CompanyTest(unittest.TestCase):
     def setUp(self):
+        # 여기서는 업체·점수 저장 흐름만 본다. 버전 없는 요청 거부는 tests/test_source_race.py
+        versions = mock.patch.object(admin_review, "REQUIRE_VERSIONS", False)
+        versions.start()
+        self.addCleanup(versions.stop)
         self.tmp = tempfile.mkdtemp()
         path = Path(self.tmp) / "t.sqlite3"
         shutil.copy(DEFAULT_DB_PATH, path)
