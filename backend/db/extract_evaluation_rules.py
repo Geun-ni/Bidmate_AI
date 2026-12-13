@@ -2134,18 +2134,30 @@ def insert(db, results, now, only_these=False):
     return n
 
 
-def refresh_notice(db, notice_no):
+def refresh_notice(db, notice_no, *, recovery_source=None):
     """수집기가 공고 1건을 처리한 뒤 부른다: 그 공고의 배점 행을 다시 뽑아 바꾼다 (커밋은 호출자).
     → (넣은 행 수, 1단계 문제, 2단계 세부 표 문제)"""
     if not db.in_transaction:  # 읽은 기준서가 배점을 저장할 때까지 바뀌지 않게 한다
         db.execute("BEGIN IMMEDIATE")
     source = evaluation_source.get(db, notice_no)
+    if recovery_source is not None and source != recovery_source:
+        return 0, [], []
     if source and source[2] in ("save_failed", "source_uncertain"):
         return 0, [], []
     res = extract_notice(db, notice_no)
+    if recovery_source and res["rows"]:
+        # 재업로드 결과가 있을 때만 옛 원문의 승인 행을 교체한다. 승인 이력과 현재 원문의 승인본은 보존한다.
+        db.execute("""DELETE FROM evaluation_rule WHERE notice_no=? AND updated_by='USER'
+            AND EXISTS (SELECT 1 FROM admin_review WHERE notice_no=? AND kind='rules'
+                AND published_at IS NOT NULL AND published_source_sha <> ?)""",
+                   (notice_no, notice_no, admin_review.source_fingerprint(db, notice_no)))
     n = insert(db, [res], datetime.now().isoformat(timespec="seconds"), only_these=True)
     if source and source[2] == "pending":
-        evaluation_source.set_source(db, notice_no, *source[:2], "ready")
+        state = "ready"
+        if recovery_source and n == 0:
+            if not res["rows"] or not admin_review.has_current_approval(db, "rules", notice_no):
+                state = "save_failed"
+        evaluation_source.set_source(db, notice_no, *source[:2], state)
     return n, res["issues"], res.get("detail_issues", [])
 
 

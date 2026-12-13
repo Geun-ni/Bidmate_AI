@@ -16,7 +16,7 @@ import threading
 from backend import admin_review, collect_lock, companies_api, criteria_uploads, evaluation_source
 from backend.collector import collect
 from backend.collector.doc_reader import detect_ext, document_problem
-from backend.db.tx import write_lock
+from backend.db.tx import read_snapshot, write_lock
 from backend.uploaded_criteria import ALLOWED, MAX_BYTES, UploadError
 
 KINDS = {"NOTICE": "notice_doc_found", "CRITERIA": "criteria_doc_found"}
@@ -32,8 +32,12 @@ def upload(db, user, notice_no, kind, filename, data, start_drafts=True, same_no
     _require_admin(user)
     if kind not in KINDS:
         raise UploadError("kind 는 NOTICE(공고문) 또는 CRITERIA(적격심사기준)입니다.")
-    if db.execute("SELECT 1 FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone() is None:
-        return None
+    with read_snapshot(db):
+        if db.execute("SELECT 1 FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone() is None:
+            return None
+        source_version = admin_review.source_fingerprint(db, notice_no)
+        if collect_lock.held(db, notice_no):
+            raise UploadError(collect_lock.MESSAGE)
     filename = (filename or "").strip().replace("/", "_").replace("\\", "_")[:200]
     if not filename:
         raise UploadError("파일 이름(filename)이 필요합니다.")
@@ -48,14 +52,12 @@ def upload(db, user, notice_no, kind, filename, data, start_drafts=True, same_no
         raise UploadError(problem or f"hwp·hwpx·pdf 파일만 올릴 수 있습니다 ({ext or '알 수 없는 형식'}).")
     if kind == "CRITERIA" and not (same_notice is True and latest is True):
         raise UploadError("기준서는 공고번호 일치와 SRM 최신본 여부를 모두 '예'로 확인해야 올릴 수 있습니다.")
-    if collect_lock.held(db, notice_no):
-        raise UploadError(collect_lock.MESSAGE)
     if kind != "CRITERIA":
-        out, _ = _save(db, notice_no, kind, filename, data, start_drafts)
+        out, _ = _save(db, notice_no, kind, filename, data, start_drafts, source_version)
         return out
     started = criteria_uploads.begin(db, notice_no)  # 추출이 끝날 때까지 수집기가 이 기준서를 받지 않는다
     try:
-        out, issues = _save(db, notice_no, kind, filename, data, start_drafts, started)
+        out, issues = _save(db, notice_no, kind, filename, data, start_drafts, source_version, started)
         sha = hashlib.sha256(data).hexdigest()
         with write_lock(db):
             state, reason = _judge(db, notice_no, out, sha, issues)
@@ -72,7 +74,7 @@ def upload(db, user, notice_no, kind, filename, data, start_drafts=True, same_no
 def _judge(db, notice_no, out, sha, issues):
     """현재도 올린 기준서이며 그 기준서의 완전 추출 결과가 저장됐는지 확인한다."""
     attachment_id = out["attachment_id"]
-    doc = db.execute("""SELECT c.read_status FROM bid_attachment a
+    doc = db.execute("""SELECT c.read_status, c.rule_extracted FROM bid_attachment a
         LEFT JOIN bid_document_content c ON c.attachment_id=a.id
         WHERE a.id=? AND a.source='ADMIN_UPLOAD' AND a.sha256=?""", (attachment_id, sha)).fetchone()
     if doc is None:
@@ -81,6 +83,9 @@ def _judge(db, notice_no, out, sha, issues):
         return "INCOMPLETE", "파일 본문을 읽지 못했습니다."
     if out["rules"] is None:
         return "INCOMPLETE", "배점 저장에 실패했습니다."
+    if (out["rules"] == 0 and doc[1] == 1 and not evaluation_source.review_reason(db, notice_no)
+            and admin_review.has_current_approval(db, "rules", notice_no)):
+        return "COMPLETE", None
     other_source = db.execute("""SELECT 1 FROM evaluation_rule WHERE notice_no=?
         AND (attachment_id IS NOT ? OR source_sha256 IS NOT ?) LIMIT 1""", (notice_no, attachment_id, sha)).fetchone()
     if out["rules"] > 0 and not other_source and admin_review.rules_complete(db, notice_no):
@@ -88,33 +93,37 @@ def _judge(db, notice_no, out, sha, issues):
     return "INCOMPLETE", " / ".join(issues[:3]) or "올린 기준서의 배점을 모두 저장하지 못했습니다."
 
 
-def _save(db, notice_no, kind, filename, data, start_drafts, started=None):
-    # 관리자가 올린 파일은 정정공고가 아니다. 수집기가 처리를 마친 상태였으면 처리 버전도 같이 올린다
-    # (승인본은 원문이 달라져 다시 반영할 때까지 숨는다)
-    processed = db.execute("SELECT processed_source_sha FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone()[0]
-    in_sync = processed is None or processed == collect.attachment_version(db, notice_no)
-    collect.save_attachment(db, notice_no, kind, filename, "ADMIN_UPLOAD", data)
-    if in_sync:
-        db.execute("UPDATE bid_notice SET processed_source_sha=? WHERE notice_no=?",
-                   (collect.attachment_version(db, notice_no), notice_no))
-        db.commit()
-    att = db.execute("""SELECT a.id, d.read_status FROM bid_attachment a
-        LEFT JOIN bid_document_content d ON d.attachment_id = a.id WHERE a.notice_no=? AND a.filename=?""",
-                     (notice_no, filename)).fetchone()
-    db.execute(f"UPDATE bid_notice SET {KINDS[kind]}=1 WHERE notice_no=?", (notice_no,))
-    db.commit()
+def _save(db, notice_no, kind, filename, data, start_drafts, source_version, started=None):
+    prepared = collect.prepare_attachment(notice_no, filename, data)
+    recovery_source = None
     with write_lock(db):
+        if collect_lock.held(db, notice_no):
+            raise UploadError(collect_lock.MESSAGE)
+        if admin_review.source_fingerprint(db, notice_no) != source_version:
+            raise UploadError("업로드하는 동안 첨부 원문이 바뀌었습니다. 최신 기준서를 확인한 뒤 다시 올려 주세요.")
         upload = criteria_uploads.status(db, notice_no) if started else None
-        if (upload and upload["uploaded_at"] == started and upload["state"] == "EXTRACTING"
-                and evaluation_source.get(db, notice_no)):
-            sha = hashlib.sha256(data).hexdigest()
-            if db.execute("""SELECT 1 FROM bid_attachment
-                WHERE id=? AND sha256=? AND source='ADMIN_UPLOAD'""", (att[0], sha)).fetchone():
-                evaluation_source.set_source(db, notice_no, att[0], sha, "pending")
+        if started and (not upload or upload["uploaded_at"] != started or upload["state"] != "EXTRACTING"):
+            raise UploadError("기준서 업로드 상태가 바뀌었습니다. 화면을 새로고침한 뒤 다시 확인해 주세요.")
+        # 수집기가 처리 중인 원문 버전은 보존하고, 완료된 버전에 관리자 첨부만 추가할 때 같이 갱신한다.
+        processed = db.execute("SELECT processed_source_sha FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone()[0]
+        in_sync = processed is None or processed == collect.attachment_version(db, notice_no)
+        if not collect.write_attachment(db, notice_no, kind, filename, "ADMIN_UPLOAD", prepared):
+            raise UploadError("업로드할 원문 파일을 확인해 주세요.")
+        if in_sync:
+            db.execute("UPDATE bid_notice SET processed_source_sha=? WHERE notice_no=?",
+                       (collect.attachment_version(db, notice_no), notice_no))
+        att = db.execute("""SELECT a.id, d.read_status, a.sha256 FROM bid_attachment a
+            LEFT JOIN bid_document_content d ON d.attachment_id=a.id WHERE a.notice_no=? AND a.filename=?""",
+                         (notice_no, filename)).fetchone()
+        db.execute(f"UPDATE bid_notice SET {KINDS[kind]}=1 WHERE notice_no=?", (notice_no,))
+        source = evaluation_source.get(db, notice_no)
+        if started and source and (source[2] != "ready" or not admin_review.has_current_approval(db, "rules", notice_no)):
+            recovery_source = (att[0], att[2], "pending")
+            evaluation_source.set_source(db, notice_no, *recovery_source)
         attempted = evaluation_source.get(db, notice_no)
     rules, issues = None, []
     try:  # 수집기가 공고 1건을 받은 뒤와 같은 처리 (실패해도 파일은 남긴다)
-        saved, issues, detail_issues = collect.refresh_evaluation_rules(db, notice_no)
+        saved, issues, detail_issues = collect.refresh_evaluation_rules(db, notice_no, recovery_source=recovery_source)
         db.commit()
         rules = saved
         issues = issues + detail_issues

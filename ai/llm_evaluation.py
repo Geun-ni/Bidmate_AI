@@ -14,6 +14,7 @@ from pathlib import Path
 from ai import llm_documents
 from ai.env import load_env
 from ai.llm_documents import call_openai, parse_response
+from backend import evaluation_source
 from backend.db.init_db import DEFAULT_DB_PATH
 
 
@@ -70,10 +71,12 @@ def needs_evaluation_fallback(db, notice):
 
 
 def load_sources(db, notice):
+    source = evaluation_source.get(db, notice)
     return [dict(r) for r in db.execute("""SELECT a.id attachment_id, a.filename, a.doc_kind,
         a.sha256, c.read_status, c.text content, c.rule_extracted FROM bid_attachment a
         LEFT JOIN bid_document_content c ON c.attachment_id=a.id
-        WHERE a.notice_no=? ORDER BY a.id""", (notice,))]
+        WHERE a.notice_no=? ORDER BY a.id""", (notice,))
+        if evaluation_source.accepts_attachment(source, r["attachment_id"], r["doc_kind"], r["sha256"])]
 
 
 def load_case(db, notice, *, require_failure_marker=True):

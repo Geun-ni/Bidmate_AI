@@ -212,6 +212,8 @@ def is_done(db, notice_no):
     if db.execute("SELECT 1 FROM bid_attachment WHERE notice_no=? AND refetch_error IS NOT NULL LIMIT 1",
                   (notice_no,)).fetchone():
         return False  # 바뀌었는지 확인하지 못함 → 다음 실행에서 다시 받는다
+    if evaluation_source.retry_baseline(db, notice_no) is not None:
+        return False
     return bool(snap and snap[0] == "SUCCESS" and row and None not in row[:2] and not row[2])
 
 
@@ -232,6 +234,13 @@ def admin_uploaded_kinds(db, notice_no):
 def save_attachment(db, notice_no, kind, filename, source, data=None, error=None):
     """첨부 1건 기록. 받은 내용이 문서가 아니면(HTML 오류 페이지 등) 파일을 남기지 않고 FAILED 로 기록한다.
     → 문서를 확보했으면 True (False 면 호출자가 SRM 보완을 시도)."""
+    prepared = prepare_attachment(notice_no, filename, data, error)
+    with write_lock(db):
+        return write_attachment(db, notice_no, kind, filename, source, prepared)
+
+
+def prepare_attachment(notice_no, filename, data, error=None):
+    """파일을 별도 경로에 보관하고 본문을 읽는다. DB가 가리키는 원문은 아직 바꾸지 않는다."""
     folder = ROOT / "downloads" / notice_no
     path, sha, size, ext = None, None, None, None
     if data is not None:
@@ -249,35 +258,35 @@ def save_attachment(db, notice_no, kind, filename, source, data=None, error=None
         if not target.exists() or target.read_bytes() != data:
             target.write_bytes(data)
         path = str(target.relative_to(ROOT))
-    if data is None and db.execute("SELECT 1 FROM bid_attachment WHERE notice_no=? AND filename=? "
+    content = read_content(filename, data) if data is not None else None
+    return path, sha, size, ext, error, content
+
+
+def write_attachment(db, notice_no, kind, filename, source, prepared):
+    """준비한 첨부를 호출자의 쓰기 트랜잭션에서 공고에 연결한다."""
+    path, sha, size, ext, error, content = prepared
+    if sha is None and db.execute("SELECT 1 FROM bid_attachment WHERE notice_no=? AND filename=? "
                                    "AND download_status='SUCCESS'", (notice_no, filename)).fetchone():
         # 다시 받기 실패는 원문이 바뀐 것이 아니다: 마지막으로 받은 파일·해시를 두고 실패만 따로 적는다
         # (관리자가 올린 파일과 이름만 같으면 올린 파일에는 적지 않는다)
         db.execute("UPDATE bid_attachment SET refetch_error=?, fetched_at=? WHERE notice_no=? AND filename=? "
                    "AND source <> 'ADMIN_UPLOAD'", (error, now(), notice_no, filename))
-        db.commit()
         return False
-    content = read_content(filename, data) if data is not None else None  # 본문 읽기는 쓰기 잠금 잡기 전에
-    try:
-        db.execute("""
-            INSERT INTO bid_attachment (notice_no, doc_kind, filename, file_ext, source, download_status,
-                local_path, size_bytes, sha256, error, fetched_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?)
-            ON CONFLICT(notice_no, filename) DO UPDATE SET source=excluded.source,
-                download_status=excluded.download_status, local_path=excluded.local_path,
-                size_bytes=excluded.size_bytes, sha256=excluded.sha256, file_ext=excluded.file_ext,
-                error=excluded.error, fetched_at=excluded.fetched_at, refetch_error=NULL
-        """, (notice_no, kind, filename, ext, source, "SUCCESS" if data is not None else "FAILED",
-              path, size, sha, error, now()))
+    db.execute("""
+        INSERT INTO bid_attachment (notice_no, doc_kind, filename, file_ext, source, download_status,
+            local_path, size_bytes, sha256, error, fetched_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(notice_no, filename) DO UPDATE SET source=excluded.source,
+            download_status=excluded.download_status, local_path=excluded.local_path,
+            size_bytes=excluded.size_bytes, sha256=excluded.sha256, file_ext=excluded.file_ext,
+            error=excluded.error, fetched_at=excluded.fetched_at, refetch_error=NULL
+    """, (notice_no, kind, filename, ext, source, "SUCCESS" if sha is not None else "FAILED",
+          path, size, sha, error, now()))
+    if content is not None:
         attachment_id = db.execute("SELECT id FROM bid_attachment WHERE notice_no=? AND filename=?",
                                    (notice_no, filename)).fetchone()[0]
-        if content is not None:
-            save_content(db, attachment_id, content)
-        db.commit()  # 다음 다운로드(SRM 요청 간격 대기 포함) 동안 쓰기 잠금을 잡고 있지 않게
-    except Exception:
-        db.rollback()  # 반만 쓴 행이 다음 commit 에 섞여 들어가지 않게
-        raise
-    return data is not None
+        save_content(db, attachment_id, content)
+    return sha is not None
 
 
 def read_content(filename, data):
@@ -309,7 +318,11 @@ def collect_api_documents(db, srm, row, skip_criteria=False, criteria_downloads=
     for i in range(1, 6):
         name, link = row.get(f"filename{i}"), row.get(f"filenlink{i}")
         kind = doc_kind(name)
-        if not (kind and link) or (skip_criteria and kind == "CRITERIA"):
+        if not kind or (skip_criteria and kind == "CRITERIA"):
+            continue
+        if not link:
+            if kind == "CRITERIA" and criteria_downloads is not None:
+                criteria_downloads[name] = False
             continue
         try:
             ok = save_attachment(db, row["no"], kind, name, "OPEN_API", srm.download_link(link))
@@ -337,7 +350,7 @@ def parse_restriction_item(category, item):
     return (item.get("licenseQualificationCode"), item.get("licenseQualificationCodeName"), None, None, None)
 
 
-def collect_srm(db, srm, notice_no, found_kinds, listing, skip_criteria=False):
+def collect_srm(db, srm, notice_no, found_kinds, listing, skip_criteria=False, corrected=False):
     """SRM 투찰제한 + (API에 없던) 공고문·적격심사기준 보완. SrmBlocked 는 호출자에게 전달.
     SRM 요청(요청 간격 대기로 몇 분 걸림)을 먼저 다 하고 DB 에는 한 번에 쓰고 커밋한다.
     쓰기 잠금을 잡은 채 SRM 을 기다리면 그동안 사이트 저장이 전부 database is locked 로 실패한다 (2026-12-09)
@@ -423,7 +436,7 @@ def collect_srm(db, srm, notice_no, found_kinds, listing, skip_criteria=False):
     # (E012606999: API 5개 중 'PQ 세부기준'만 잡히고 배점표가 든 '적격심사 세부기준'은 6번째 이후 첨부였음)
     missing = {"NOTICE", "CRITERIA"} - found_kinds
     weak = not skip_criteria and "CRITERIA" in found_kinds and not criteria_has_score_table(db, notice_no)
-    if weak:
+    if weak or corrected:
         missing.add("CRITERIA")
     if skip_criteria:
         missing.discard("CRITERIA")
@@ -433,17 +446,20 @@ def collect_srm(db, srm, notice_no, found_kinds, listing, skip_criteria=False):
         if attachments is None:
             attachments = srm.attachments(basic["attachFileGroupId"])
         for att in attachments:
-            kind = doc_kind(att.get("name"))
-            if kind not in missing or att.get("name") in previous or (weak and att.get("name") in saved):
+            name = att.get("name")
+            kind = doc_kind(name)
+            if kind not in missing or name in previous or (weak and not corrected and name in saved):
+                continue
+            if kind == "CRITERIA" and criteria_downloads.get(name):
                 continue
             ok = fetch_srm_attachment(db, srm, notice_no, kind, att)
             if kind == "CRITERIA":
-                criteria_downloads[att["name"]] = ok
+                criteria_downloads[name] = ok
             if ok:
                 found_kinds.add(kind)
         # 이름에 '적격심사'가 없는 기준서 (예: E012606754 'pq심사기준' 안의 '5.2.1 적격심사기준'):
         # '심사기준' 후보를 받아 본문에 적격심사기준이 있을 때만 기준서로 저장
-        if not skip_criteria and ("CRITERIA" not in found_kinds
+        if not skip_criteria and (corrected or "CRITERIA" not in found_kinds
                                   or (weak and not criteria_has_score_table(db, notice_no))):
             for att in (a for a in attachments if is_criteria_candidate(a.get("name"))
                         and a.get("name") not in saved and a.get("name") not in previous):
@@ -452,12 +468,16 @@ def collect_srm(db, srm, notice_no, found_kinds, listing, skip_criteria=False):
                 except clients.SrmBlocked:
                     raise
                 except Exception:
+                    if corrected:
+                        criteria_downloads[att["name"]] = False
                     continue
-                if has_criteria_text(att["name"], data) and save_attachment(
-                        db, notice_no, "CRITERIA", att["name"], "SRM_FALLBACK", data):
-                    criteria_downloads[att["name"]] = True
-                    found_kinds.add("CRITERIA")
-                    break
+                if has_criteria_text(att["name"], data):
+                    ok = save_attachment(db, notice_no, "CRITERIA", att["name"], "SRM_FALLBACK", data)
+                    criteria_downloads[att["name"]] = ok
+                    if ok:
+                        found_kinds.add("CRITERIA")
+                        if not corrected:
+                            break
     if attachments is not None:
         listing["srm"] = {a.get("name") for a in attachments}
     return found_kinds
@@ -534,6 +554,8 @@ def invalidate_edited_documents(db, notice_no):
 def process_notice(db, srm, row):
     notice_no = row["no"]
     corrected = is_flagged(db, notice_no)
+    criteria_baseline = evaluation_source.retry_baseline(db, notice_no)
+    verify_criteria = corrected or criteria_baseline is not None
     started = now()
     old_version = attachment_version(db, notice_no)
     if old_version:  # 중간에 실패해도 다음 실행이 비교할 기준이 남게, 새 파일을 받기 전에 적는다
@@ -543,12 +565,12 @@ def process_notice(db, srm, row):
     failed_before = failed_kinds(db, notice_no)
     listing = {"api": {row[f"filename{i}"] for i in range(1, 6) if row.get(f"filename{i}")},
                "srm": None, "criteria_downloads": {}}
-    skip_criteria = criteria_uploads.skips_download(db, notice_no)
+    skip_criteria = not verify_criteria and criteria_uploads.skips_download(db, notice_no)
     found = collect_api_documents(db, srm, row, skip_criteria, listing["criteria_downloads"])
     db.commit()
     finished = False
     try:
-        found = collect_srm(db, srm, notice_no, found, listing, skip_criteria)
+        found = collect_srm(db, srm, notice_no, found, listing, skip_criteria, verify_criteria)
         finished = True
     finally:
         # SRM 보완 도중 차단·오류로 끝나면 '없음(0)'이 아니라 '미확인(NULL)'으로 남겨 다음 실행에서 다시 찾게 한다
@@ -575,8 +597,9 @@ def process_notice(db, srm, row):
             current = attachment_version(db, notice_no)
             processed = db.execute("SELECT processed_source_sha FROM bid_notice WHERE notice_no=?",
                                    (notice_no,)).fetchone()[0]
-            if corrected or (processed is not None and current != processed):
-                evaluation_source.select_collected(db, notice_no, processed, listing["criteria_downloads"], corrected)
+            if verify_criteria or (processed is not None and current != processed):
+                baseline = processed if criteria_baseline is None else criteria_baseline
+                evaluation_source.select_collected(db, notice_no, baseline, listing["criteria_downloads"], verify_criteria)
             if processed is not None and current != processed:
                 # 첨부 내용이 바뀌었으면 AI 분석 캐시 무효화 → AI 파트가 재분석 대상으로 인식
                 db.execute("UPDATE notice_analysis_cache SET analysis_status='INVALIDATED', invalidated_at=? "

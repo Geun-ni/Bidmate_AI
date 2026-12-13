@@ -185,7 +185,11 @@ def source_state(db, kind, notice_no):
             out[doc] = "PENDING"
         else:
             out[doc] = "DOWNLOAD_FAILED" if rows else "MISSING"
-    reupload = kind == "rules" and evaluation_source.review_reason(db, notice_no) in ("save_failed", "source_uncertain")
+    source = evaluation_source.get(db, notice_no) if kind == "rules" else None
+    upload = criteria_uploads.status(db, notice_no) if source and source[2] == "pending" else None
+    reupload = kind == "rules" and (
+        evaluation_source.review_reason(db, notice_no) in ("save_failed", "source_uncertain")
+        or (source is not None and source[2] == "pending" and (upload is None or upload["state"] != "EXTRACTING")))
     return {**out, "can_upload": reupload or any(v in ("DOWNLOAD_FAILED", "MISSING") for v in out.values())}
 
 
@@ -225,13 +229,18 @@ def _review(db, kind, notice_no):
     live = [] if under_review else current
     upload = criteria_uploads.status(db, notice_no)  # 관리자가 올린 기준서의 추출 결과·재수집 여부
     rule_reason = evaluation_source.review_reason(db, notice_no) if kind == "rules" else None
+    collecting = collect_lock.held(db, notice_no)
+    source = evaluation_source.get(db, notice_no) if rule_reason == "pending" else None
+    if (source and source[2] == "pending" and not collecting
+            and (upload is None or upload["state"] != "EXTRACTING")):
+        rule_reason = "save_failed"  # 수집기나 업로드 작업이 종료됐지만 배점 처리를 마치지 못했다.
     return {"kind": kind, **dict(n), "status": "TODO" if rule_reason else _state(db, r),
             "draft": json.loads(r["draft"]) if r else current, "draft_source": r["draft_source"] if r else None,
             "live": live, "updated_at": r["updated_at"] if r else None,
             "published_at": r["published_at"] if r else None,
             "has_current_approval": not under_review and has_current_approval(db, kind, notice_no),
             "rule_review_reason": rule_reason,
-            "collecting": collect_lock.held(db, notice_no),  # 수집 중이면 화면이 버튼을 끈다
+            "collecting": collecting,  # 수집 중이면 화면이 버튼을 끈다
             "criteria_upload": upload and {"state": upload["state"], "reason": upload["reason"]},
             # 화면이 저장할 때 그대로 돌려보낸다 (save_draft). 그사이 정정공고로 원문이 바뀌면 저장을 거부
             "source_version": source_fingerprint(db, notice_no),
@@ -289,6 +298,12 @@ def check_documents(db, notice_no, items):
 
 
 def check_rules(db, notice_no, rows):
+    source = evaluation_source.get(db, notice_no)
+    rejected_ids = set()
+    if source:
+        rejected_ids = {attachment_id for attachment_id, kind, sha in db.execute(
+            "SELECT id, doc_kind, sha256 FROM bid_attachment WHERE notice_no=? AND doc_kind='CRITERIA'", (notice_no,))
+            if not evaluation_source.accepts_attachment(source, attachment_id, kind, sha)}
     out = []
     for i, r in enumerate(rows, 1):
         if not isinstance(r, dict):
@@ -312,6 +327,9 @@ def check_rules(db, notice_no, rows):
         digits = r.get("rounding_digits")
         if digits is not None and type(digits) is not int:
             raise ReviewError(f"{i}번째 행의 rounding_digits 는 정수입니다.")
+        attachment_id = _attachment(db, notice_no, r.get("attachment_id"), "attachment_id")
+        if attachment_id in rejected_ids:
+            raise ReviewError(f"{i}번째 행이 이전 기준서를 참조합니다. 현재 적용 기준서를 사용해 주세요.")
         out.append({"parent_position": parent,
                     "category": _choice(r.get("category"), CATEGORIES, "category"),
                     "item_name": _text(r.get("item_name"), "항목 이름", required=True),
@@ -320,7 +338,7 @@ def check_rules(db, notice_no, rows):
                     "input_key": _text(r.get("input_key"), "input_key"), "rounding_digits": digits,
                     "rounding_mode": None if r.get("rounding_mode") is None else
                     _choice(r.get("rounding_mode"), ROUNDING, "rounding_mode"),
-                    "attachment_id": _attachment(db, notice_no, r.get("attachment_id"), "attachment_id"),
+                    "attachment_id": attachment_id,
                     "source_location": _text(r.get("source_location"), "source_location"),
                     "source_quote": _text(r.get("source_quote"), "source_quote")})
     return out
@@ -736,10 +754,12 @@ def export(db, kind, out_dir):
         with read_snapshot(db):  # 원문과 그 버전이 같은 시점이 되게
             notice = dict(db.execute("""SELECT notice_no, title, purchase_type, item_type, presumed_price, notice_date,
                                         attend_req_close_at FROM bid_notice WHERE notice_no=?""", (no,)).fetchone())
+            source = evaluation_source.get(db, no) if kind == "rules" else None
             notice["documents"] = [dict(d) for d in db.execute("""
                 SELECT a.id AS attachment_id, a.filename, a.doc_kind, a.sha256, c.read_status, c.text
                 FROM bid_attachment a LEFT JOIN bid_document_content c ON c.attachment_id = a.id
-                WHERE a.notice_no=? AND a.download_status='SUCCESS' ORDER BY a.id""", (no,))]
+                WHERE a.notice_no=? AND a.download_status='SUCCESS' ORDER BY a.id""", (no,))
+                if evaluation_source.accepts_attachment(source, d["attachment_id"], d["doc_kind"], d["sha256"])]
             notice["source_version"] = source_fingerprint(db, no)
         (out_dir / f"{no}.json").write_text(json.dumps(notice, ensure_ascii=False, indent=2), encoding="utf-8")
         n += 1

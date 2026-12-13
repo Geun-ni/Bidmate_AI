@@ -15,11 +15,21 @@ def get(db, notice_no):
     return tuple(row) if row else None
 
 
-def set_source(db, notice_no, attachment_id, sha256, state):
-    db.execute("""INSERT INTO notice_evaluation_source (notice_no, attachment_id, sha256, state)
-        VALUES (?, ?, ?, ?) ON CONFLICT(notice_no) DO UPDATE SET
-        attachment_id=excluded.attachment_id, sha256=excluded.sha256, state=excluded.state""",
-               (notice_no, attachment_id, sha256, state))
+def retry_baseline(db, notice_no):
+    row = db.execute("SELECT retry_from_sha FROM notice_evaluation_source WHERE notice_no=?", (notice_no,)).fetchone()
+    return row[0] if row else None
+
+
+def set_source(db, notice_no, attachment_id, sha256, state, *, retry_from_sha=None):
+    db.execute("""INSERT INTO notice_evaluation_source (notice_no, attachment_id, sha256, state, retry_from_sha)
+        VALUES (?, ?, ?, ?, ?) ON CONFLICT(notice_no) DO UPDATE SET
+        attachment_id=excluded.attachment_id, sha256=excluded.sha256, state=excluded.state,
+        retry_from_sha=excluded.retry_from_sha""", (notice_no, attachment_id, sha256, state, retry_from_sha))
+
+
+def accepts_attachment(source, attachment_id, kind, sha256):
+    return (source is None or kind != "CRITERIA"
+            or (source[2] != "source_uncertain" and (attachment_id, sha256) == source[:2]))
 
 
 def official_criteria(db, notice_no):
@@ -44,22 +54,29 @@ def select_collected(db, notice_no, previous, downloads, corrected):
         (notice_no, json.dumps([name for name, ok in downloads.items() if ok]))))
     candidates = {sha: attachment_id for sha, attachment_id in confirmed.items() if sha not in known}
     source = get(db, notice_no)
+    last_source = source[:2] if source else (None, None)
+    download_failed = (corrected or bool(candidates)) and not all(downloads.values())
+    if (corrected and not confirmed) or download_failed:
+        set_source(db, notice_no, *last_source, "source_uncertain",
+                   retry_from_sha=(previous or "") if download_failed else None)
+        return
     if corrected and not candidates:
-        if not confirmed or not all(downloads.values()):
-            set_source(db, notice_no, None, None, "source_uncertain")
-            return
         if source and source[2] == "save_failed":
             return
-        if source and source[1] in confirmed:
+        if not source:
+            candidates = confirmed
+        elif source[1] in confirmed:
             candidates = {source[1]: confirmed[source[1]]}
         else:
-            candidates = confirmed
+            # 적용하던 정정본이 사라졌다는 이유만으로 이전 기준서로 돌아가지 않는다.
+            set_source(db, notice_no, *last_source, "source_uncertain")
+            return
     if len(candidates) == 1:
         sha, attachment_id = next(iter(candidates.items()))
-        if not source or source[:2] != (attachment_id, sha):
+        if not source or source[:2] != (attachment_id, sha) or source[2] == "source_uncertain":
             set_source(db, notice_no, attachment_id, sha, "pending")
     elif candidates:
-        set_source(db, notice_no, None, None, "source_uncertain")
+        set_source(db, notice_no, *last_source, "source_uncertain")
 
 
 def review_reason(db, notice_no):

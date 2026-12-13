@@ -270,5 +270,6 @@ CREATE TABLE IF NOT EXISTS notice_evaluation_source (
     notice_no    TEXT PRIMARY KEY REFERENCES bid_notice(notice_no) ON DELETE CASCADE,
     attachment_id INTEGER,
     sha256       TEXT,
-    state        TEXT NOT NULL CHECK (state IN ('pending', 'ready', 'save_failed', 'source_uncertain'))
+    state        TEXT NOT NULL CHECK (state IN ('pending', 'ready', 'save_failed', 'source_uncertain')),
+    retry_from_sha TEXT  -- 공식 기준서 받기 실패 시, 다음 시도에서 정정본을 구별할 직전 첨부 해시
 );

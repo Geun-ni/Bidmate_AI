@@ -14,16 +14,19 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from backend import admin_review, admin_upload, companies_api, evaluation_source, notices_api, scoring
+from ai import llm_evaluation
+from backend import admin_review, admin_upload, collect_lock, companies_api, evaluation_source, llm_drafts, notices_api, scoring
 from backend.collector import analyze_documents, collect
 from backend.db import extract_evaluation_rules
 from backend.db.init_db import init_db
+from backend.uploaded_criteria import UploadError
 from tests.test_collect_lock import FakeSrm
 
 NAME = "적격심사기준.hwp"
 ROW = {"no": "E1", "noticeDate": "20261201", "filename1": NAME, "filenlink1": "http://x"}
 ADMIN = {"is_admin": True, "user_id": "admin1"}
 V1, V2 = b"criteria-v1", b"criteria-v2"
+CORRECTION = {**ROW, "filename2": "정정 적격심사기준.hwp", "filenlink2": "new"}
 DOC = {"stage": "BASIC", "name": "승인 서류", "requirement_type": "REQUIRED"}
 INPUTS = {"bid_price": 90000000, "planned_price": 100000000}
 PASS = {"category": "PASS_SCORE", "item_name": "기준점수", "rule_type": "THRESHOLD", "parameters": {"pass_score": 90}}
@@ -55,6 +58,13 @@ class Srm(FakeSrm):
 
     def download(self, attachment_id):
         return self.download_link(attachment_id)
+
+
+class CorrectedSrm(Srm):
+    def download_link(self, link):
+        if link == "new":
+            return V2
+        return super().download_link(link)
 
 
 class SourceRaceTest(unittest.TestCase):
@@ -114,6 +124,104 @@ class SourceRaceTest(unittest.TestCase):
         self.assertEqual(ev["rules"], [])
         self.assertTrue(ev["under_review"])
 
+    def extracted_pass_score(self, db, notice_no):
+        attachment_id, sha, _ = evaluation_source.get(db, notice_no)
+        matches = db.execute("SELECT 1 FROM bid_attachment WHERE id=? AND sha256=?", (attachment_id, sha)).fetchone()
+        score = 96 if sha == hashlib.sha256(V2).hexdigest() else 95
+        row = {**PASS, "attachment_id": attachment_id, "source_sha256": sha,
+               "verification_status": "VERIFIED", "parameters": {"pass_score": score}}
+        return {"notice_no": notice_no, "rows": [row] if matches else [], "issues": [], "rule_extracted": bool(matches)}
+
+    def test_removed_correction_does_not_republish_old_criteria(self):
+        with mock.patch.object(extract_evaluation_rules, "extract_notice", side_effect=self.extracted_pass_score), \
+                contextlib.redirect_stdout(io.StringIO()):
+            collect.process_notice(self.collector, CorrectedSrm(self.path, V1), CORRECTION)
+            self.assert_public(96)
+            with self.collector:
+                self.collector.execute("UPDATE bid_notice SET needs_recollect=1")
+            self.collect(V1)
+        self.assert_hidden()
+        self.assertEqual(self.review()["rule_review_reason"], "source_uncertain")
+
+    def test_upload_started_before_correction_cannot_overwrite_same_filename(self):
+        with mock.patch.object(collect, "refresh_evaluation_rules",
+                               side_effect=sqlite3.OperationalError("simulated write failure")):
+            self.collect(V1)
+
+        def read_after_correction(filename, data):
+            if data == V1:
+                lock = collect_lock.start(self.collector)
+                try:
+                    collect_lock.hold(self.collector, ["E1"])
+                    with self.collector:
+                        self.collector.execute("UPDATE bid_notice SET needs_recollect=1")
+                    self.collect(V2)
+                    self.assert_public(96)
+                finally:
+                    collect_lock.finish(self.collector, lock)
+            return content(filename, data)
+
+        with mock.patch.object(collect, "read_content", side_effect=read_after_correction), \
+                mock.patch.object(extract_evaluation_rules, "extract_notice", side_effect=self.extracted_pass_score), \
+                mock.patch.object(admin_upload, "document_problem", return_value=None), \
+                mock.patch.object(admin_upload, "detect_ext", return_value="hwp"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(UploadError, "첨부 원문이 바뀌었습니다"):
+                admin_upload.upload(self.site, ADMIN, "E1", "CRITERIA", NAME, V1, start_drafts=False,
+                                    same_notice=True, latest=True)
+        self.assertEqual(self.attachment()[0], hashlib.sha256(V2).hexdigest())
+        self.assert_public(96)
+
+    def test_same_criteria_reupload_restores_current_approval_without_overwriting_it(self):
+        self.approve()
+        with mock.patch.object(collect, "refresh_evaluation_rules",
+                               side_effect=sqlite3.OperationalError("simulated write failure")):
+            self.collect(V1)
+        self.assert_hidden()
+        with mock.patch.object(extract_evaluation_rules, "extract_notice", side_effect=self.extracted_pass_score), \
+                mock.patch.object(admin_upload, "document_problem", return_value=None), \
+                mock.patch.object(admin_upload, "detect_ext", return_value="hwp"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            got = admin_upload.upload(self.site, ADMIN, "E1", "CRITERIA", NAME, V1, start_drafts=False,
+                                      same_notice=True, latest=True)
+        self.assertEqual(got["rules"], 0)
+        self.assertIsNone(self.review()["rule_review_reason"])
+        self.assertEqual(got["criteria_upload"]["state"], "COMPLETE")
+        self.assert_public(90)  # 파서에서 나온 95점으로 현재 승인본을 바꾸지 않는다.
+
+    def test_correction_is_selected_after_retry_even_if_hashes_do_not_change(self):
+        with self.collector:
+            self.collector.execute("UPDATE bid_notice SET needs_recollect=1")
+        with mock.patch.object(extract_evaluation_rules, "extract_notice", side_effect=self.extracted_pass_score), \
+                contextlib.redirect_stdout(io.StringIO()):
+            collect.process_notice(self.collector, CorrectedSrm(self.path, V1, fail_download=True), CORRECTION)
+            self.assert_hidden()
+            self.assertEqual(self.review()["rule_review_reason"], "source_uncertain")
+            self.assertFalse(collect.is_done(self.collector, "E1"))
+            collect.process_notice(self.collector, CorrectedSrm(self.path, V1), CORRECTION)
+        self.assertEqual(evaluation_source.get(self.site, "E1")[1], hashlib.sha256(V2).hexdigest())
+        self.assert_public(96)
+        self.assertTrue(collect.is_done(self.collector, "E1"))
+
+    def test_failed_first_download_of_correction_is_retried_without_a_refetch_error(self):
+        class NewFileFails(CorrectedSrm):
+            def download_link(self, link):
+                if link == "new":
+                    raise OSError("정정 기준서 다운로드 실패")
+                return super().download_link(link)
+
+        with self.collector:
+            self.collector.execute("UPDATE bid_notice SET needs_recollect=1")
+        with mock.patch.object(extract_evaluation_rules, "extract_notice", side_effect=self.extracted_pass_score), \
+                contextlib.redirect_stdout(io.StringIO()):
+            collect.process_notice(self.collector, NewFileFails(self.path, V1), CORRECTION)
+            self.assert_hidden()
+            self.assertIsNone(self.collector.execute("SELECT 1 FROM bid_attachment WHERE refetch_error IS NOT NULL").fetchone())
+            self.assertFalse(collect.is_done(self.collector, "E1"))
+            collect.process_notice(self.collector, CorrectedSrm(self.path, V1), CORRECTION)
+        self.assert_public(96)
+        self.assertTrue(collect.is_done(self.collector, "E1"))
+
     def test_rule_save_failure_goes_to_review_with_reupload_enabled(self):
         with mock.patch.object(collect, "refresh_evaluation_rules",
                                side_effect=sqlite3.OperationalError("simulated write failure")):
@@ -170,6 +278,148 @@ class SourceRaceTest(unittest.TestCase):
         parse.assert_not_called()
         self.assert_hidden()
         self.assertEqual(self.review()["rule_review_reason"], "source_uncertain")
+
+    def test_changed_old_criteria_cannot_replace_a_failed_correction_download(self):
+        class PartialCorrection(Srm):
+            def download_link(self, link):
+                if link == "new":
+                    raise OSError("정정 기준서 다운로드 실패")
+                return V1 + b"-cover-changed"
+
+        def old_rules(db, notice_no):
+            attachment_id, sha, _ = evaluation_source.get(db, notice_no)
+            row = {**PASS, "attachment_id": attachment_id, "source_sha256": sha,
+                   "verification_status": "VERIFIED", "parameters": {"pass_score": 95}}
+            return {"notice_no": notice_no, "rows": [row], "issues": [], "rule_extracted": True}
+
+        with self.collector:
+            self.collector.execute("UPDATE bid_notice SET needs_recollect=1")
+        row = {**ROW, "filename2": "정정 적격심사기준.hwp", "filenlink2": "new"}
+        with mock.patch.object(extract_evaluation_rules, "extract_notice", side_effect=old_rules) as parse, \
+                contextlib.redirect_stdout(io.StringIO()):
+            collect.process_notice(self.collector, PartialCorrection(self.path, V2), row)
+        self.assert_hidden()
+        self.assertEqual(self.review()["rule_review_reason"], "source_uncertain")
+        parse.assert_not_called()
+
+    def test_correction_checks_srm_for_new_criteria_even_if_api_criteria_has_a_table(self):
+        class SrmCorrection(Srm):
+            def download_link(self, link):
+                return V2 if link == "new" else V1
+
+        with self.collector:
+            self.collector.execute("UPDATE bid_notice SET needs_recollect=1")
+        srm = SrmCorrection(self.path, V1, files=[{"id": "new", "name": "정정 적격심사기준.hwp"}])
+        with mock.patch.object(collect, "criteria_has_score_table", return_value=True), \
+                contextlib.redirect_stdout(io.StringIO()):
+            collect.process_notice(self.collector, srm, ROW)
+        self.assertEqual(evaluation_source.get(self.site, "E1")[1], hashlib.sha256(V2).hexdigest())
+
+    def test_ai_and_admin_cannot_reuse_the_previous_criteria_after_correction(self):
+        class CorrectedSrm(Srm):
+            def download_link(self, link):
+                return V2 if link == "new" else V1
+
+        old_id = self.site.execute("SELECT id FROM bid_attachment WHERE filename=?", (NAME,)).fetchone()[0]
+        with self.collector:
+            cursor = self.collector.execute("""INSERT INTO bid_attachment
+                (notice_no, filename, doc_kind, source, download_status, fetched_at)
+                VALUES ('E1','공고문.hwp','NOTICE','ADMIN_UPLOAD','SUCCESS','now')""")
+            notice_id = cursor.lastrowid
+        row = {**ROW, "filename2": "정정 적격심사기준.hwp", "filenlink2": "new"}
+        with contextlib.redirect_stdout(io.StringIO()):
+            collect.process_notice(self.collector, CorrectedSrm(self.path, V2), row)
+
+        current_id, _, _ = evaluation_source.get(self.site, "E1")
+        previous_rule = {**PASS, "attachment_id": old_id, "parameters": {"pass_score": 95}}
+        with self.subTest("AI 원문 목록"):
+            sources = llm_evaluation.load_sources(self.site, "E1")
+            self.assertEqual({s["attachment_id"] for s in sources}, {current_id, notice_id})
+        with self.subTest("관리자 내보내기"):
+            dest = self.root / "draft-sources"
+            self.assertEqual(admin_review.export(self.site, "rules", dest), 1)
+            exported = json.loads((dest / "E1.json").read_text(encoding="utf-8"))
+            self.assertEqual({s["attachment_id"] for s in exported["documents"]}, {current_id, notice_id})
+        with self.subTest("AI 워커 저장"):
+            result = llm_drafts.run(self.site, {"rules": (lambda *_: {"rows": [previous_rule]}, "rows")},
+                                    now="2026-12-13", log=lambda _: None, notices={"E1"})["rules"]
+            self.assertEqual(result["saved"], [])
+            self.assertEqual([no for no, _ in result["failed"]], ["E1"])
+        with self.subTest("관리자 초안"):
+            with self.assertRaises(admin_review.ReviewError):
+                self.save([previous_rule])
+        with self.subTest("이미 저장된 옛 초안"):
+            self.save([{**PASS, "attachment_id": current_id}])
+            with self.site:
+                self.site.execute("UPDATE admin_review SET draft=? WHERE notice_no='E1' AND kind='rules'",
+                                  (json.dumps([previous_rule]),))
+            with self.assertRaises(admin_review.ReviewError):
+                self.publish()
+            self.assert_hidden()
+        with self.subTest("현재 기준서의 초안 반영"):
+            self.approve([{**PASS, "attachment_id": current_id}])
+            self.assert_public()
+
+    def test_reupload_with_zero_saved_rules_stays_in_review(self):
+        self.approve()
+        with mock.patch.object(collect, "refresh_evaluation_rules",
+                               side_effect=sqlite3.OperationalError("simulated write failure")):
+            self.collect(V1)
+
+        def extract_reupload(db, notice_no):
+            attachment_id, sha, _ = evaluation_source.get(db, notice_no)
+            row = {**PASS, "attachment_id": attachment_id, "source_sha256": sha,
+                   "verification_status": "VERIFIED"}
+            return {"notice_no": notice_no, "rows": [row], "issues": [], "rule_extracted": True}
+
+        def upload():
+            return admin_upload.upload(self.site, ADMIN, "E1", "CRITERIA", "재업로드 기준서.hwp", V2, start_drafts=False,
+                                       same_notice=True, latest=True)
+
+        empty = {"notice_no": "E1", "rows": [], "issues": [], "rule_extracted": False}
+        with mock.patch.object(admin_upload, "document_problem", lambda *_: None), \
+                mock.patch.object(admin_upload, "detect_ext", lambda *_: "hwp"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            with mock.patch.object(extract_evaluation_rules, "extract_notice", return_value=empty) as parse:
+                self.assertEqual(upload()["rules"], 0)
+            parse.assert_called_once()
+            self.assert_hidden()
+            self.assertEqual(self.review()["rule_review_reason"], "save_failed")
+            self.assertTrue(self.review()["source"]["can_upload"])
+            self.assertEqual(self.site.execute("SELECT updated_by FROM evaluation_rule").fetchone()[0], "USER")
+
+            with mock.patch.object(extract_evaluation_rules, "extract_notice", side_effect=extract_reupload):
+                self.assertEqual(upload()["rules"], 1)
+        self.assertIsNone(self.review()["rule_review_reason"])
+        self.assert_hidden()  # 이전 승인이 지금 원문에 그대로 적용되지 않는다.
+        self.approve([{**PASS, "attachment_id": evaluation_source.get(self.site, "E1")[0]}])
+        self.assert_public()
+
+    def test_interrupted_extraction_allows_admin_reupload(self):
+        self.approve()
+        lock = collect_lock.start(self.collector)
+        try:
+            collect_lock.hold(self.collector, ["E1"])
+            with mock.patch.object(collect, "refresh_evaluation_rules", side_effect=KeyboardInterrupt):
+                with self.assertRaises(KeyboardInterrupt):
+                    self.collect(V2)
+            self.assertTrue(self.review()["collecting"])
+            self.assertEqual(self.review()["rule_review_reason"], "pending")
+        finally:
+            lock.close()  # 프로세스 종료를 모사한다. collect_hold에는 공고가 남아 있다.
+        self.assertEqual(evaluation_source.get(self.site, "E1")[2], "pending")
+        self.assert_hidden()
+        self.assertFalse(self.review()["collecting"])
+        self.assertEqual(self.review()["rule_review_reason"], "save_failed")
+        self.assertTrue(self.review()["source"]["can_upload"])
+        with mock.patch.object(admin_upload, "document_problem", lambda *_: None), \
+                mock.patch.object(admin_upload, "detect_ext", lambda *_: "hwp"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            got = admin_upload.upload(self.site, ADMIN, "E1", "CRITERIA", "다시 올린 기준서.hwp", V2, start_drafts=False,
+                                      same_notice=True, latest=True)
+        self.assertEqual(got["rules"], 0)
+        self.assertEqual(self.review()["rule_review_reason"], "save_failed")
+        self.assert_hidden()
 
     def test_save_failure_is_todo_even_with_an_existing_approval(self):
         self.approve()
