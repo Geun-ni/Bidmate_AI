@@ -174,6 +174,8 @@
 | Generative AI | OpenAI API, RAG | 공고 브리핑, 원문 근거 기반 Q&A |
 | Automation | 증분 수집, 알림 작업 | 신규 공고·변경 공고 및 운영 이벤트 처리 |
 
+[발표용 인터랙티브 순서도 보기](https://geun-ni.github.io/Bidmate_AI/bidmate-architecture-flow.html) · [HTML 파일](docs/bidmate-architecture-flow.html)
+
 ```mermaid
 flowchart TB
   EXT["한국전력공사 Open API · 한전 SRM"] --> C["공고 수집 · 정정·첨부 변경 확인"]
