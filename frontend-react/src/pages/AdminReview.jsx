@@ -162,24 +162,52 @@ const SOURCE_STATE = {
 };
 const UPLOAD_EXT = /\.(hwp|hwpx|pdf)$/i;
 const UPLOAD_MAX = 20 * 1024 * 1024;
+const COLLECTING = "현재 수집중인 공고이므로 수정이 불가합니다. 수집이 끝난 뒤에 확인해주세요.";
+const NO_ANSWERS = { sameNotice: "", latest: "" };
+const UPLOAD_RESULT = {
+  EXTRACTING: "올린 기준서에서 배점을 추출하는 중입니다. 끝날 때까지 다시 받지 않습니다.",
+  COMPLETE: "배점 추출이 정상적으로 완료되어 올린 기준서는 자동 재수집 대상에서 제외됐습니다.",
+  INCOMPLETE: "올린 기준서에서 배점 추출을 완료하지 못해 다음 수집에서 SRM 기준서를 다시 받습니다.",
+  SRM_RECEIVED: "SRM 기준서를 받아, 올렸던 기준서는 더 쓰지 않습니다.",
+};
+
+/** 기준서를 올리기 전 확인 질문 (예/아니오, 처음에는 고르지 않음) */
+function YesNo({ name, question, value, onChange }) {
+  return (
+    <fieldset className="xsmall arv-confirm">
+      <legend>{question}</legend>
+      {[["yes", "예"], ["no", "아니오"]].map(([v, label]) => (
+        <label key={v}>
+          <input type="radio" name={name} checked={value === v} onChange={() => onChange(v)} /> {label}
+        </label>
+      ))}
+    </fieldset>
+  );
+}
 
 /** 원문 파일 올리기 (source.can_upload일 때만). 올리면 서버가 본문을 읽고 AI 초안을 다시 만든다.
  *  올린 뒤에는 원문 상태가 바뀌어 이 칸이 사라질 수 있어 완료 안내는 부모(onUploaded)가 보여 준다 */
-function SourceUpload({ no, source, onUploaded }) {
+function SourceUpload({ no, source, onUploaded, blocked }) {
   const kinds = Object.keys(DOC_KINDS).filter((k) => source[k]);
   const missing = kinds.find((k) => source[k] === "DOWNLOAD_FAILED" || source[k] === "MISSING");
   const [docKind, setDocKind] = useState(missing ?? kinds[0] ?? "CRITERIA");
   const [file, setFile] = useState(null);
   const [st, setSt] = useState({ busy: false, error: "" });
+  const [answers, setAnswers] = useState(NO_ANSWERS);
   const inputRef = useRef(null);
+  const criteria = docKind === "CRITERIA";
+  const confirmed = !criteria || (answers.sameNotice === "yes" && answers.latest === "yes");
+  const answer = (key) => (v) => setAnswers((a) => ({ ...a, [key]: v }));
   const submit = async () => {
     if (!file) return setSt({ busy: false, error: "올릴 파일을 먼저 고르세요." });
     if (!UPLOAD_EXT.test(file.name)) return setSt({ busy: false, error: "hwp·hwpx·pdf 파일만 올릴 수 있습니다." });
     if (file.size > UPLOAD_MAX) return setSt({ busy: false, error: "파일이 너무 큽니다 (최대 20MB)." });
+    if (criteria && !window.confirm("이번 업로드로 배점 추출에 성공하면 이 기준서는 자동 재수집 대상에서 제외됩니다. 업로드하시겠습니까?")) return undefined;
     setSt({ busy: true, error: "" });
     onUploaded(null);
     try {
-      const r = await uploadAdminAttachment(no, docKind, file);
+      const r = await uploadAdminAttachment(no, docKind, file, criteria ? answers : undefined);
+      setAnswers(NO_ANSWERS);
       setFile(null);
       if (inputRef.current) inputRef.current.value = "";
       setSt({ busy: false, error: "" });
@@ -192,7 +220,7 @@ function SourceUpload({ no, source, onUploaded }) {
     <div className="arv-upload">
       <h4 className="small">원본 파일 올리기</h4>
       <p className="xsmall muted">SRM에서 받은 파일을 올리면 AI 초안을 다시 만듭니다.</p>
-      <Choice value={docKind} options={DOC_KINDS} onChange={setDocKind} label="올릴 원문 종류" />
+      <Choice value={docKind} options={DOC_KINDS} onChange={(k) => { setDocKind(k); setAnswers(NO_ANSWERS); }} label="올릴 원문 종류" />
       <input
         ref={inputRef}
         type="file"
@@ -201,11 +229,19 @@ function SourceUpload({ no, source, onUploaded }) {
         className="xsmall"
         onChange={(e) => {
           setFile(e.target.files?.[0] ?? null);
+          setAnswers(NO_ANSWERS); // 파일을 바꾸면 다시 확인
           setSt({ busy: false, error: "" });
         }}
       />
       <p className="xsmall muted">hwp·hwpx·pdf, 최대 20MB</p>
-      <button type="button" className="btn btn-sm btn-primary" onClick={submit} disabled={st.busy}>{st.busy ? "올리는 중…" : "올리기"}</button>
+      {criteria && (
+        <>
+          <p className="xsmall">배점 추출이 정상적으로 완료되면 이 기준서는 자동 재수집 대상에서 제외됩니다. 잘못된 자료를 올리면 사용자에게 부정확한 배점이 표시될 수 있으니 아래 항목을 확인해 주세요.</p>
+          <YesNo name="same-notice" question={`기준서의 공고번호가 ${no}와 일치하나요?`} value={answers.sameNotice} onChange={answer("sameNotice")} />
+          <YesNo name="latest" question="SRM에 게시된 최신 기준서가 맞나요?" value={answers.latest} onChange={answer("latest")} />
+        </>
+      )}
+      <button type="button" className="btn btn-sm btn-primary" onClick={submit} disabled={st.busy || blocked || !confirmed}>{st.busy ? "올리는 중…" : "올리기"}</button>
       {st.error && <p className="xsmall arv-llm-why" role="alert">{st.error}</p>}
     </div>
   );
@@ -504,7 +540,7 @@ function ReviewDetail({ kind, no, onBack }) {
         if (e !== epoch.current) return;
         if (keepLocal.current) {
           // 편집 내용과 함께 원문·초안 버전도 유지한다. 새 원문 버전으로 기존 편집을 저장하면 안 된다.
-          setRv((cur) => cur && { ...cur, llm: r.llm });
+          setRv((cur) => cur && { ...cur, llm: r.llm, criteria_upload: r.criteria_upload, collecting: r.collecting });
           if (r.source_version !== rvRef.current?.source_version) {
             setState((s) => ({ ...s, stale: true,
               error: "첨부 원문이 바뀌었습니다. 다시 불러와 새 원문과 초안을 확인해 주세요." }));
@@ -631,9 +667,11 @@ function ReviewDetail({ kind, no, onBack }) {
         kind={kind}
         no={no}
         version={[rv.updated_at, rv.published_at, rv.llm?.run_id, rv.llm?.state].join("|")}
-        busy={Boolean(state.busy)}
+        busy={Boolean(state.busy) || rv.collecting}
         onRestore={restore}
       />
+
+      {rv.collecting && <NoticeBox tone="warn" icon="!">{COLLECTING}</NoticeBox>}
 
       {fresh && (
         <NoticeBox tone="warn" icon="!">
@@ -645,7 +683,9 @@ function ReviewDetail({ kind, no, onBack }) {
       {rv.draft_outdated && (
         <NoticeBox tone="warn" icon="!">이 초안은 정정 전 원문으로 작성됐습니다. 새 원문과 비교해 고치거나, 새 원문으로 만든 AI 초안을 불러온 뒤 저장하세요.</NoticeBox>
       )}
-      {rv.status === "DRAFT" && rv.published_at && (
+      {rv.published_at && rv.has_current_approval === false ? (
+        <NoticeBox tone="warn" icon="!">반영한 뒤 첨부 원문이 바뀌었습니다. 다시 반영할 때까지 사용자에게는 &lsquo;관리자 검토 중&rsquo;으로 보입니다.</NoticeBox>
+      ) : rv.status === "DRAFT" && rv.published_at && (
         <NoticeBox tone="warn" icon="!">반영한 뒤 다시 고쳐 저장한 상태입니다. 다시 반영할 때까지 사용자 화면에는 이전에 반영한 내용이 보입니다.</NoticeBox>
       )}
 
@@ -676,7 +716,13 @@ function ReviewDetail({ kind, no, onBack }) {
             </ul>
           )}
           {uploadMsg && <p className="xsmall arv-upload-done" role="status">{uploadMsg}</p>}
-          {rv.source?.can_upload && <SourceUpload no={rv.notice_no} source={rv.source} onUploaded={uploaded} />}
+          {rv.criteria_upload && (
+            <p className="xsmall" role="status">
+              {UPLOAD_RESULT[rv.criteria_upload.state]}
+              {rv.criteria_upload.reason && ` 사유: ${rv.criteria_upload.reason}`}
+            </p>
+          )}
+          {rv.source?.can_upload && <SourceUpload no={rv.notice_no} source={rv.source} onUploaded={uploaded} blocked={rv.collecting} />}
           <p className="xsmall muted">지금 사용자에게 보이는 {kind === "documents" ? "서류" : "배점 행"}: <span className="num">{rv.live?.length ?? 0}</span>개</p>
         </aside>
 
@@ -698,12 +744,12 @@ function ReviewDetail({ kind, no, onBack }) {
         {rv.draft_outdated && <span className="small arv-outdated">정정 전 원문으로 쓴 초안</span>}
         <span className="spacer" />
         <button type="button" className="btn" onClick={load} disabled={Boolean(state.busy)}>되돌리기</button>
-        <button type="button" className="btn" onClick={save} disabled={Boolean(state.busy) || !dirty}>{state.busy === "save" ? "저장 중…" : "저장"}</button>
+        <button type="button" className="btn" onClick={save} disabled={Boolean(state.busy) || !dirty || rv.collecting}>{state.busy === "save" ? "저장 중…" : "저장"}</button>
         <button
           type="button"
           className="btn btn-primary"
           onClick={publish}
-          disabled={Boolean(state.busy) || dirty || rv.status === "TODO"}
+          disabled={Boolean(state.busy) || dirty || rv.status === "TODO" || rv.collecting}
           title={dirty ? "먼저 저장하세요" : rv.status === "TODO" ? "저장한 초안이 없습니다" : undefined}
         >
           {state.busy === "publish" ? "반영 중…" : "서버 반영"}

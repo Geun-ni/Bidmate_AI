@@ -277,8 +277,9 @@ export const publishAdminReview = (kind, no, { sourceVersion, draftVersion } = {
 /** AI 실행·반영 기록, 최초 AI 초안 ↔ 최종 반영본 비교 (#141) */
 /** 관리자가 SRM에서 받은 공고 원문을 올린다 (#190). kind: NOTICE(공고문)·CRITERIA(적격심사기준), 본문 = 파일 그대로
  *  → {notice_no, attachment_id, doc_kind, filename, read_status, rules, drafting}. drafting이면 뒤에서 AI 초안을 만든다 (1~2분) */
-export const uploadAdminAttachment = (no, kind, file) =>
-  request("PUT", `/api/admin/notices/${enc(no)}/attachments?kind=${enc(kind)}&filename=${enc(file.name)}`, file, { raw: true });
+/** 기준서(CRITERIA)는 answers={ sameNotice, latest } 가 둘 다 "yes" 여야 서버가 받는다 */
+export const uploadAdminAttachment = (no, kind, file, answers) =>
+  request("PUT", `/api/admin/notices/${enc(no)}/attachments?kind=${enc(kind)}&filename=${enc(file.name)}${answers ? `&same_notice=${answers.sameNotice}&latest=${answers.latest}` : ""}`, file, { raw: true });
 export const fetchAdminReviewHistory = (kind, no) => get(`/api/admin/reviews/${enc(kind)}/${enc(no)}/history`);
 /** AI 실행 1건: 검증 전 원래 응답(original_result)·검증 실패 이유 (#180). 응답이 커서 실행을 열 때만 부른다 */
 export const fetchAdminReviewRun = (kind, no, runId) => get(`/api/admin/reviews/${enc(kind)}/${enc(no)}/runs/${enc(runId)}`);

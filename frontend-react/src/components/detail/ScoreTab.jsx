@@ -510,11 +510,20 @@ function ScoreCalculator({ notice }) {
   const rulesVersion = ev.evaluation?.rules_version;
   // 산식 버전이나 업체가 바뀌면 그전 입력·점수·요청 응답이 새 화면에 남지 않게 한다.
   const formKey = JSON.stringify([notice.id, company?.id, testMode, rulesVersion]);
+  // 서버가 산식 버전을 거절하면 배점을 다시 불러온다 (버전마다 한 번). 폼이 새로 그려져도 안내가 남게 여기 둔다
+  const rejected = useRef(null);
+  const versionKey = `${notice.id}:${rulesVersion}`;
+  const onStale = (e) => {
+    if (e.status !== 400 || !e.message.includes("새로고침") || rejected.current === versionKey) return;
+    rejected.current = versionKey;
+    ev.reload();
+  };
+  const reloaded = Boolean(rejected.current?.startsWith(`${notice.id}:`)) && rejected.current !== versionKey;
   return <ScoreForm key={formKey} notice={notice} user={user} company={company} testMode={testMode}
-    serverCompanyId={serverCompanyId} ev={ev} rulesVersion={rulesVersion} />;
+    serverCompanyId={serverCompanyId} ev={ev} rulesVersion={rulesVersion} onStale={onStale} reloaded={reloaded} />;
 }
 
-function ScoreForm({ notice, user, company, testMode, serverCompanyId, ev, rulesVersion }) {
+function ScoreForm({ notice, user, company, testMode, serverCompanyId, ev, rulesVersion, onStale, reloaded }) {
   const hasRules = ev.state === "done" && ev.evaluation.rules.length > 0;
   const [inputs, setInputs] = useState({});
   const [result, setResult] = useState(null);
@@ -567,7 +576,12 @@ function ScoreForm({ notice, user, company, testMode, serverCompanyId, ev, rules
           setResult(r);
           setCalcError("");
         })
-        .catch((e) => alive && setCalcError(e.message));
+        .catch((e) => {
+          if (!alive) return;
+          setResult(null); // 거절된 계산에 이전 총점이 남지 않게
+          setCalcError(e.message);
+          onStale(e);
+        });
     }, 350);
     return () => {
       alive = false;
@@ -604,6 +618,7 @@ function ScoreForm({ notice, user, company, testMode, serverCompanyId, ev, rules
       setSave({ state: "saved", at: new Date().toISOString(), error: "" });
     } catch (e) {
       setSave((s) => ({ ...s, state: "error", error: e.message }));
+      onStale(e);
     }
   };
 
@@ -708,7 +723,10 @@ function ScoreForm({ notice, user, company, testMode, serverCompanyId, ev, rules
         {calcError && <div className="span-all"><NoticeBox tone="danger" icon="!">계산하지 못했습니다: {calcError}</NoticeBox></div>}
       </section>
 
-      {rulesChanged && (
+      {reloaded && (
+        <NoticeBox tone="warn" icon="!">화면을 연 뒤 배점이 바뀌어 다시 불러왔습니다. 값을 다시 입력해 주세요.</NoticeBox>
+      )}
+      {rulesChanged && !reloaded && (
         <NoticeBox tone="warn" icon="!">저장한 뒤 배점이 바뀌어(또는 배점 버전 기록 전에 저장한 입력이라) 전에 넣은 값을 비웠습니다. 지금 배점으로 다시 입력해 주세요.</NoticeBox>
       )}
       {evaluation.status === "확인 필요" && (
