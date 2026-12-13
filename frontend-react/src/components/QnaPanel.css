@@ -61,6 +61,9 @@
 .qna-sources a { text-decoration: underline; text-underline-offset: 2px; }
 .qna-warn { color: var(--warn, var(--text-3)); }
 
+/* 한 글자씩 표시 중 (#209): 바로 전체 보기 */
+.qna-show-all { justify-self: start; }
+
 /* 작성 중 표시 */
 .qna-typing { display: inline-flex; gap: 4px; align-items: center; min-height: 38px; }
 .qna-typing span { width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); animation: qna-dot 1s infinite ease-in-out; }

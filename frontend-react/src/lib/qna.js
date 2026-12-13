@@ -14,10 +14,12 @@ import { nextDeadline } from "./notice.js";
 const JUDGE = { MATCH: "참가 가능(1차)", REVIEW: "입찰참가자격 확인 필요", MISMATCH: "조건 불일치", NOT_APPLICABLE: "해당 없음" };
 const ITEM = { MATCH: "충족", REVIEW: "확인 필요", MISMATCH: "불일치", NOT_APPLICABLE: "제한 없음" };
 const AREAS = [
+  // "전라남도"가 "전라"보다 먼저 맞도록 긴 이름을 앞에 둔다
+  ["충청북도", ["C"]], ["충청남도", ["R"]], ["전라북도", ["J"]], ["전라남도", ["I"]], ["경상북도", ["K"]], ["경상남도", ["M"]],
   ["서울", ["S"]], ["인천", ["H"]], ["경기", ["G"]], ["강원", ["F"]], ["충북", ["C"]], ["대전", ["D"]], ["세종", ["L"]],
   ["충남", ["R"]], ["전북", ["J"]], ["광주", ["I"]], ["전남", ["I"]], ["대구", ["T"]], ["경북", ["K"]], ["부산", ["B"]],
   ["울산", ["Z"]], ["경남", ["M"]], ["제주", ["E"]], ["수도권", ["S", "H", "G"]], ["충청", ["C", "D", "L", "R"]],
-  ["호남", ["J", "I"]], ["영남", ["T", "K", "B", "Z", "M"]],
+  ["호남", ["J", "I"]], ["영남", ["T", "K", "B", "Z", "M"]], ["전라", ["J", "I"]], ["경상", ["T", "K", "B", "Z", "M"]],
 ];
 const TERM_ALIASES = { a값: "A값", 에이값: "A값", 기준점수: "낙찰자 결정 기준 점수", 통과점수: "낙찰자 결정 기준 점수", 참가신청: "입찰참가신청", 정정: "정정공고" };
 
@@ -65,7 +67,7 @@ function conditionAnswer(n, key, company) {
   const it = n.judgment.items.find((i) => i.key === key);
   if (!it) return null;
   const lines = [`이 공고의 ${it.label} 조건은 '${it.required}'입니다.`];
-  if (company && it.status) lines.push(`우리 업체 정보(${it.company})와 비교하면 '${ITEM[it.status]}'입니다. ${it.reason}`);
+  if (company && it.status) lines.push(`우리 업체 정보${it.company && it.company !== "-" ? `(${it.company})` : ""}와 비교하면 '${ITEM[it.status]}'입니다. ${it.reason}`);
   else if (!company) lines.push("업체정보를 등록하면 우리 업체와 비교해 드립니다.");
   if (it.mode === "MANUAL") lines.push("이 조건은 발주처 담당자가 직접 심사하는 수동심사 항목입니다.");
   return { text: lines.join("\n"), sources: [src(n, "공고 상세 · 판정표")] };
@@ -138,7 +140,7 @@ async function evaluationAnswer(n, ctx) {
   lines.push(pass != null ? `통과 기준을 확인해 보니 낙찰자 결정 기준 점수는 ${pass}점 이상입니다.` : "이 공고의 배점을 확인했습니다. 통과 기준 점수는 저장된 값이 없습니다.");
   lines.push("", "배점은 다음과 같습니다.");
   const priceRule = ev.rules.find((r) => r.category === "PRICE");
-  if (priceRule) lines.push(`· 입찰가격 ${priceRule.max_score}점: ${priceRule.formula ?? "산식 없음"}${priceRule.parameters?.subtract_a ? " (A값을 뺀 금액으로 계산)" : ""}`);
+  if (priceRule) lines.push(`· 입찰가격 ${priceRule.max_score}점: ${priceRule.formula ?? "산식은 아직 저장되지 않음"}${priceRule.parameters?.subtract_a ? " (A값을 뺀 금액으로 계산)" : ""}`);
   for (const r of ev.rules.filter((x) => !["PASS_SCORE", "PRICE"].includes(x.category))) {
     lines.push(`· ${r.name} ${r.max_score == null ? "(가감점)" : `${r.max_score}점`}${r.children?.length ? ` — ${r.children.map((c) => c.name).slice(0, 4).join(", ")}${r.children.length > 4 ? " 등" : ""}` : ""}`);
   }
@@ -212,6 +214,11 @@ function listAnswer(q, ctx) {
     conds.push("공사");
   }
   const area = AREAS.find(([name]) => q.includes(name));
+  // 모르는 지역 이름이면 지역 조건 없이 전체 목록으로 대신 답하지 않는다
+  const areaWord = !area && q.match(/([가-힣]{2,4}?)\s*(?:지역|도)\s*(?:의\s*)?공고/)?.[1];
+  if (areaWord && !/전체|모든|모두/.test(areaWord)) {
+    return { text: `'${areaWord}' 지역을 알아듣지 못했습니다.\n서울·경기·전남 같은 시도 이름이나 수도권·충청·호남(전라)·영남(경상)으로 물어봐 주세요.`, sources: [] };
+  }
   if (area) {
     list = list.filter((n) => n.areas?.some((c) => area[1].includes(c)));
     conds.push(`${area[0]} 지역(지역 제한 또는 발주 본부 기준)`);
@@ -284,8 +291,8 @@ export async function answer(question, ctx) {
   if (q.length <= 15 && /^(안녕|하이|hi\b|hello)/i.test(q)) return { text: "안녕하세요. 공고나 입찰에 대해 궁금한 점을 물어봐 주세요.", sources: [] };
   if (q.length <= 15 && /고마워|고맙|감사|땡큐|ㄳ|ㄱㅅ/.test(q)) return { text: "도움이 되어 다행입니다. 더 궁금한 점이 있으면 물어봐 주세요.", sources: [] };
 
-  // 1) 용어 설명 ("A값이 뭐야?") — 단, 공고 기준에서 '얼마'를 물으면 금액으로
-  if (term && asksMeaning && !(n && /얼마|금액은|몇/.test(q))) {
+  // 1) 용어 설명 ("A값이 뭐야?") — 단, 공고 기준에서 '얼마'·'이 공고'로 물으면 그 공고의 값으로
+  if (term && asksMeaning && !(n && /얼마|금액은|몇|이\s*공고/.test(q))) {
     return termAnswer(term);
   }
 
