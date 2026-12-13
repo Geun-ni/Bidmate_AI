@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from backend import admin_review, admin_upload, companies_api, notices_api, scoring
+from backend import admin_review, admin_upload, companies_api, evaluation_source, notices_api, scoring
 from backend.collector import analyze_documents, collect
 from backend.db import extract_evaluation_rules
 from backend.db.init_db import init_db
@@ -113,6 +113,73 @@ class SourceRaceTest(unittest.TestCase):
         ev = self.public()
         self.assertEqual(ev["rules"], [])
         self.assertTrue(ev["under_review"])
+
+    def test_rule_save_failure_goes_to_review_with_reupload_enabled(self):
+        with mock.patch.object(collect, "refresh_evaluation_rules",
+                               side_effect=sqlite3.OperationalError("simulated write failure")):
+            self.collect(V2)
+        self.assert_hidden()
+        self.assertTrue(self.review()["source"]["can_upload"])
+        self.assertEqual(self.review()["rule_review_reason"], "save_failed")
+        listed = admin_review.list_reviews(self.site, ADMIN, "rules")["reviews"]
+        self.assertIn(("E1", "TODO"), [(r["notice_no"], r["status"]) for r in listed])
+
+        def extract_reupload(db, notice_no):
+            attachment_id, sha, _ = evaluation_source.get(db, notice_no)
+            self.assertEqual(sha, hashlib.sha256(V1).hexdigest())
+            row = {**PASS, "attachment_id": attachment_id, "source_sha256": sha,
+                   "verification_status": "VERIFIED", "parameters": {"pass_score": 96}}
+            return {"notice_no": notice_no, "rows": [row], "issues": [], "rule_extracted": True}
+
+        with mock.patch.object(extract_evaluation_rules, "extract_notice", side_effect=extract_reupload), \
+                mock.patch.object(admin_upload, "document_problem", lambda *_: None), \
+                mock.patch.object(admin_upload, "detect_ext", lambda *_: "hwp"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            got = admin_upload.upload(self.site, ADMIN, "E1", "CRITERIA", "재업로드 기준서.hwp", V1, start_drafts=False,
+                                      same_notice=True, latest=True)
+        self.assertEqual(got["rules"], 1)
+        self.assertIsNone(self.review()["rule_review_reason"])
+        self.assert_public(96)
+
+    def test_parser_only_reads_new_criteria_when_both_are_listed(self):
+        class CorrectedSrm(Srm):
+            def download_link(self, link):
+                return V2 if link == "new" else V1
+
+        row = {**ROW, "filename2": "정정 적격심사기준.hwp", "filenlink2": "new"}
+        checked = []
+
+        def tables(lines, *_):
+            checked.extend(lines)
+            return []
+
+        with mock.patch.object(extract_evaluation_rules, "top_tables", side_effect=tables), \
+                contextlib.redirect_stdout(io.StringIO()):
+            collect.process_notice(self.collector, CorrectedSrm(self.path, V2), row)
+            with self.collector:
+                self.collector.execute("UPDATE bid_notice SET needs_recollect=1")
+            collect.process_notice(self.collector, CorrectedSrm(self.path, V2), row)
+        self.assertEqual(checked, [V2.decode(), V2.decode()])
+
+    def test_unconfirmed_correction_does_not_parse_previous_criteria(self):
+        self.approve()
+        with self.collector:
+            self.collector.execute("UPDATE bid_notice SET needs_recollect=1")
+        with mock.patch.object(extract_evaluation_rules, "top_tables") as parse:
+            self.collect(V2, fail_download=True)
+        parse.assert_not_called()
+        self.assert_hidden()
+        self.assertEqual(self.review()["rule_review_reason"], "source_uncertain")
+
+    def test_save_failure_is_todo_even_with_an_existing_approval(self):
+        self.approve()
+        with mock.patch.object(collect, "refresh_evaluation_rules",
+                               side_effect=sqlite3.OperationalError("simulated write failure")):
+            self.collect(V1)
+        self.assert_hidden()
+        self.assertEqual(self.review()["status"], "TODO")
+        self.assertEqual(self.review()["rule_review_reason"], "save_failed")
+        self.assertFalse(self.review()["has_current_approval"])
 
     def attachment(self):
         return self.collector.execute("SELECT sha256, local_path, download_status, refetch_error FROM bid_attachment "

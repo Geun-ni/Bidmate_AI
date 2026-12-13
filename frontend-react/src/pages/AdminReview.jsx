@@ -187,10 +187,10 @@ function YesNo({ name, question, value, onChange }) {
 
 /** 원문 파일 올리기 (source.can_upload일 때만). 올리면 서버가 본문을 읽고 AI 초안을 다시 만든다.
  *  올린 뒤에는 원문 상태가 바뀌어 이 칸이 사라질 수 있어 완료 안내는 부모(onUploaded)가 보여 준다 */
-function SourceUpload({ no, source, onUploaded, blocked }) {
+function SourceUpload({ no, source, onUploaded, blocked, reuploadCriteria }) {
   const kinds = Object.keys(DOC_KINDS).filter((k) => source[k]);
   const missing = kinds.find((k) => source[k] === "DOWNLOAD_FAILED" || source[k] === "MISSING");
-  const [docKind, setDocKind] = useState(missing ?? kinds[0] ?? "CRITERIA");
+  const [docKind, setDocKind] = useState(reuploadCriteria ? "CRITERIA" : (missing ?? kinds[0] ?? "CRITERIA"));
   const [file, setFile] = useState(null);
   const [st, setSt] = useState({ busy: false, error: "" });
   const [answers, setAnswers] = useState(NO_ANSWERS);
@@ -540,7 +540,8 @@ function ReviewDetail({ kind, no, onBack }) {
         if (e !== epoch.current) return;
         if (keepLocal.current) {
           // 편집 내용과 함께 원문·초안 버전도 유지한다. 새 원문 버전으로 기존 편집을 저장하면 안 된다.
-          setRv((cur) => cur && { ...cur, llm: r.llm, criteria_upload: r.criteria_upload, collecting: r.collecting });
+          setRv((cur) => cur && { ...cur, llm: r.llm, source: r.source, criteria_upload: r.criteria_upload,
+            collecting: r.collecting, rule_review_reason: r.rule_review_reason });
           if (r.source_version !== rvRef.current?.source_version) {
             setState((s) => ({ ...s, stale: true,
               error: "첨부 원문이 바뀌었습니다. 다시 불러와 새 원문과 초안을 확인해 주세요." }));
@@ -683,7 +684,7 @@ function ReviewDetail({ kind, no, onBack }) {
       {rv.draft_outdated && (
         <NoticeBox tone="warn" icon="!">이 초안은 정정 전 원문으로 작성됐습니다. 새 원문과 비교해 고치거나, 새 원문으로 만든 AI 초안을 불러온 뒤 저장하세요.</NoticeBox>
       )}
-      {rv.published_at && rv.has_current_approval === false ? (
+      {!rv.rule_review_reason && rv.published_at && rv.has_current_approval === false ? (
         <NoticeBox tone="warn" icon="!">반영한 뒤 첨부 원문이 바뀌었습니다. 다시 반영할 때까지 사용자에게는 &lsquo;관리자 검토 중&rsquo;으로 보입니다.</NoticeBox>
       ) : rv.status === "DRAFT" && rv.published_at && (
         <NoticeBox tone="warn" icon="!">반영한 뒤 다시 고쳐 저장한 상태입니다. 다시 반영할 때까지 사용자 화면에는 이전에 반영한 내용이 보입니다.</NoticeBox>
@@ -716,13 +717,20 @@ function ReviewDetail({ kind, no, onBack }) {
             </ul>
           )}
           {uploadMsg && <p className="xsmall arv-upload-done" role="status">{uploadMsg}</p>}
-          {rv.criteria_upload && (
+          {rv.rule_review_reason === "save_failed" && (
+            <NoticeBox tone="warn">배점 저장에 실패했습니다. 기준서를 확인한 뒤 다시 업로드해 주세요.</NoticeBox>
+          )}
+          {rv.rule_review_reason === "source_uncertain" && (
+            <NoticeBox tone="warn">정정공고에 적용할 기준서를 확인하지 못했습니다. 최신 기준서를 확인한 뒤 올려 주세요.</NoticeBox>
+          )}
+          {rv.criteria_upload && !rv.rule_review_reason && (
             <p className="xsmall" role="status">
               {UPLOAD_RESULT[rv.criteria_upload.state]}
               {rv.criteria_upload.reason && ` 사유: ${rv.criteria_upload.reason}`}
             </p>
           )}
-          {rv.source?.can_upload && <SourceUpload no={rv.notice_no} source={rv.source} onUploaded={uploaded} blocked={rv.collecting} />}
+          {rv.source?.can_upload && <SourceUpload no={rv.notice_no} source={rv.source} onUploaded={uploaded}
+            blocked={rv.collecting} reuploadCriteria={Boolean(rv.rule_review_reason)} />}
           <p className="xsmall muted">지금 사용자에게 보이는 {kind === "documents" ? "서류" : "배점 행"}: <span className="num">{rv.live?.length ?? 0}</span>개</p>
         </aside>
 

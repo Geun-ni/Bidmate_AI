@@ -9,6 +9,8 @@ begin 외에는 commit 하지 않는다.
 """
 from datetime import datetime, timedelta
 
+from backend import evaluation_source
+
 EXTRACT_TIMEOUT = timedelta(minutes=10)
 UNUSED = "SRM 기준서를 새로 받아 사용하지 않음"
 COLUMNS = ("attachment_id", "state", "reason", "uploaded_at", "retried_on")
@@ -46,7 +48,9 @@ def finish(db, notice_no, started, attachment_id, state, reason):
 def skips_download(db, notice_no):
     """이번 수집에서 이 공고의 기준서를 받지 않는지. 새 정정공고(needs_recollect)는 받는다"""
     s = status(db, notice_no)
-    if s is None or s["state"] not in ("COMPLETE", "EXTRACTING"):
+    marked = evaluation_source.get(db, notice_no)
+    waiting_for_upload = bool(marked and marked[2] == "save_failed")
+    if not waiting_for_upload and (s is None or s["state"] not in ("COMPLETE", "EXTRACTING")):
         return False
     return not db.execute("SELECT needs_recollect FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone()[0]
 
@@ -54,7 +58,9 @@ def skips_download(db, notice_no):
 def retry_due(db, notice_no):
     """다 받은 공고여도 SRM 기준서를 다시 받아야 하는지"""
     s = status(db, notice_no)
-    return bool(s and s["state"] == "INCOMPLETE" and s["retried_on"] != _now().date().isoformat())
+    marked = evaluation_source.get(db, notice_no)
+    return bool(s and s["state"] == "INCOMPLETE" and s["retried_on"] != _now().date().isoformat()
+                and not (marked and marked[2] == "save_failed"))
 
 
 def settle(db, notice_no):

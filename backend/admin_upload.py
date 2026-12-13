@@ -10,9 +10,10 @@ SRM 목록에는 있는데 받기에 실패했거나(다음 수집에서 한 번
 완전히 읽은 기준서는 SRM 에서 다시 받지 않는다 (backend/criteria_uploads.py).
 """
 import hashlib
+import sqlite3
 import threading
 
-from backend import admin_review, collect_lock, companies_api, criteria_uploads
+from backend import admin_review, collect_lock, companies_api, criteria_uploads, evaluation_source
 from backend.collector import collect
 from backend.collector.doc_reader import detect_ext, document_problem
 from backend.db.tx import write_lock
@@ -54,7 +55,7 @@ def upload(db, user, notice_no, kind, filename, data, start_drafts=True, same_no
         return out
     started = criteria_uploads.begin(db, notice_no)  # 추출이 끝날 때까지 수집기가 이 기준서를 받지 않는다
     try:
-        out, issues = _save(db, notice_no, kind, filename, data, start_drafts)
+        out, issues = _save(db, notice_no, kind, filename, data, start_drafts, started)
         sha = hashlib.sha256(data).hexdigest()
         with write_lock(db):
             state, reason = _judge(db, notice_no, out, sha, issues)
@@ -87,7 +88,7 @@ def _judge(db, notice_no, out, sha, issues):
     return "INCOMPLETE", " / ".join(issues[:3]) or "올린 기준서의 배점을 모두 저장하지 못했습니다."
 
 
-def _save(db, notice_no, kind, filename, data, start_drafts):
+def _save(db, notice_no, kind, filename, data, start_drafts, started=None):
     # 관리자가 올린 파일은 정정공고가 아니다. 수집기가 처리를 마친 상태였으면 처리 버전도 같이 올린다
     # (승인본은 원문이 달라져 다시 반영할 때까지 숨는다)
     processed = db.execute("SELECT processed_source_sha FROM bid_notice WHERE notice_no=?", (notice_no,)).fetchone()[0]
@@ -102,6 +103,15 @@ def _save(db, notice_no, kind, filename, data, start_drafts):
                      (notice_no, filename)).fetchone()
     db.execute(f"UPDATE bid_notice SET {KINDS[kind]}=1 WHERE notice_no=?", (notice_no,))
     db.commit()
+    with write_lock(db):
+        upload = criteria_uploads.status(db, notice_no) if started else None
+        if (upload and upload["uploaded_at"] == started and upload["state"] == "EXTRACTING"
+                and evaluation_source.get(db, notice_no)):
+            sha = hashlib.sha256(data).hexdigest()
+            if db.execute("""SELECT 1 FROM bid_attachment
+                WHERE id=? AND sha256=? AND source='ADMIN_UPLOAD'""", (att[0], sha)).fetchone():
+                evaluation_source.set_source(db, notice_no, att[0], sha, "pending")
+        attempted = evaluation_source.get(db, notice_no)
     rules, issues = None, []
     try:  # 수집기가 공고 1건을 받은 뒤와 같은 처리 (실패해도 파일은 남긴다)
         saved, issues, detail_issues = collect.refresh_evaluation_rules(db, notice_no)
@@ -110,9 +120,12 @@ def _save(db, notice_no, kind, filename, data, start_drafts):
         issues = issues + detail_issues
     except Exception as exc:
         db.rollback()
+        if isinstance(exc, sqlite3.Error):
+            with write_lock(db):
+                evaluation_source.save_failed(db, notice_no, attempted)
         print(f"[admin_upload] {notice_no} 배점 추출 실패: {type(exc).__name__}: {exc}"[:300], flush=True)
     collect.analyze_now(db, notice_no)
-    drafting = bool(start_drafts and att[1] == "SUCCESS")
+    drafting = bool(start_drafts and att[1] == "SUCCESS" and (kind != "CRITERIA" or rules is not None))
     if drafting:
         threading.Thread(target=_draft, args=(notice_no,), daemon=True).start()
     return ({"notice_no": notice_no, "attachment_id": att[0], "doc_kind": kind, "filename": filename,

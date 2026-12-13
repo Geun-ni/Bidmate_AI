@@ -25,7 +25,7 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
-from backend import admin_review
+from backend import admin_review, evaluation_source
 from backend.db.init_db import DEFAULT_DB_PATH, ROOT, init_db
 
 PREVIEW_PATH = ROOT / "dist" / "evaluation_rule_preview.json"
@@ -1697,11 +1697,14 @@ def extract_notice(db, notice_no, docs=None):
                         (notice_no,)).fetchone()
     title, price, item_type, notice_date = notice
     if docs is None:
-        docs = db.execute("""
+        source = evaluation_source.get(db, notice_no)
+        exact_source = " AND a.id=? AND a.sha256=?" if source else ""
+        params = (notice_no, *source[:2]) if source else (notice_no,)
+        docs = db.execute(f"""
             SELECT a.id, a.sha256, c.text, a.file_ext FROM bid_attachment a
             JOIN bid_document_content c ON c.attachment_id = a.id
-            WHERE a.notice_no=? AND a.doc_kind='CRITERIA' AND c.read_status='SUCCESS' ORDER BY a.id""",
-                          (notice_no,)).fetchall()
+            WHERE a.notice_no=? AND a.doc_kind='CRITERIA' AND c.read_status='SUCCESS'
+              {exact_source} ORDER BY a.id""", params).fetchall()
     special = item_type == "Construction" and is_special(db, notice_no, title)
     result = {"notice_no": notice_no, "title": title, "presumed_price": price, "issues": [], "rows": []}
     chosen = None
@@ -2136,8 +2139,13 @@ def refresh_notice(db, notice_no):
     → (넣은 행 수, 1단계 문제, 2단계 세부 표 문제)"""
     if not db.in_transaction:  # 읽은 기준서가 배점을 저장할 때까지 바뀌지 않게 한다
         db.execute("BEGIN IMMEDIATE")
+    source = evaluation_source.get(db, notice_no)
+    if source and source[2] in ("save_failed", "source_uncertain"):
+        return 0, [], []
     res = extract_notice(db, notice_no)
     n = insert(db, [res], datetime.now().isoformat(timespec="seconds"), only_these=True)
+    if source and source[2] == "pending":
+        evaluation_source.set_source(db, notice_no, *source[:2], "ready")
     return n, res["issues"], res.get("detail_issues", [])
 
 

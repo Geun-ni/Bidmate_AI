@@ -33,7 +33,7 @@ import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from backend import admin_review, collect_lock, criteria_uploads
+from backend import admin_review, collect_lock, criteria_uploads, evaluation_source
 from backend.collector import analyze_documents, clients
 from backend.collector.doc_reader import PARSER_VERSION, document_problem, detect_ext, read_document
 from backend.db.extract_evaluation_rules import refresh_notice as refresh_evaluation_rules, top_tables
@@ -302,7 +302,7 @@ def save_content(db, attachment_id, values):
 
 
 # ---------------------------------------------------------------- 수집 단계
-def collect_api_documents(db, srm, row, skip_criteria=False):
+def collect_api_documents(db, srm, row, skip_criteria=False, criteria_downloads=None):
     """Open API filenlink 1~5 중 공고문·적격심사기준을 받는다. → 확보한 문서 종류 집합.
     skip_criteria: 관리자가 올린 기준서가 있어 기준서는 받지 않는다 (criteria_uploads)"""
     found = set()
@@ -315,6 +315,8 @@ def collect_api_documents(db, srm, row, skip_criteria=False):
             ok = save_attachment(db, row["no"], kind, name, "OPEN_API", srm.download_link(link))
         except Exception as exc:
             ok = save_attachment(db, row["no"], kind, name, "OPEN_API", error=str(exc)[:300])
+        if kind == "CRITERIA" and criteria_downloads is not None:
+            criteria_downloads[name] = ok
         if ok:
             found.add(kind)
     return found
@@ -397,6 +399,7 @@ def collect_srm(db, srm, notice_no, found_kinds, listing, skip_criteria=False):
                 *evals.values(), basic.get("limitedReasonCode"), json.dumps(raw, ensure_ascii=False), t))
     db.commit()  # 아래 첨부 다운로드(SRM 요청) 전에 잠금을 푼다
 
+    criteria_downloads = listing.setdefault("criteria_downloads", {})
     # 전에 받았는데 이번에 API 로 다시 받지 않은 파일: SRM 첨부 목록을 확인하고, 목록에 있으면 다시 받아 바뀌었는지 본다
     previous = {name: kind for name, kind in db.execute(
         "SELECT filename, doc_kind FROM bid_attachment WHERE notice_no=? AND source <> 'ADMIN_UPLOAD'", (notice_no,))
@@ -405,8 +408,14 @@ def collect_srm(db, srm, notice_no, found_kinds, listing, skip_criteria=False):
     if previous and basic.get("attachFileGroupId"):
         attachments = srm.attachments(basic["attachFileGroupId"])
         for att in attachments:
-            kind = previous.get(att.get("name"))
-            if kind and fetch_srm_attachment(db, srm, notice_no, kind, att):
+            name = att.get("name")
+            kind = previous.get(name)
+            if not kind:
+                continue
+            ok = fetch_srm_attachment(db, srm, notice_no, kind, att)
+            if kind == "CRITERIA":
+                criteria_downloads[name] = ok
+            if ok:
                 found_kinds.add(kind)
 
     # API에 없던 문서 종류만 SRM 전체 첨부에서 보완.
@@ -427,7 +436,10 @@ def collect_srm(db, srm, notice_no, found_kinds, listing, skip_criteria=False):
             kind = doc_kind(att.get("name"))
             if kind not in missing or att.get("name") in previous or (weak and att.get("name") in saved):
                 continue
-            if fetch_srm_attachment(db, srm, notice_no, kind, att):
+            ok = fetch_srm_attachment(db, srm, notice_no, kind, att)
+            if kind == "CRITERIA":
+                criteria_downloads[att["name"]] = ok
+            if ok:
                 found_kinds.add(kind)
         # 이름에 '적격심사'가 없는 기준서 (예: E012606754 'pq심사기준' 안의 '5.2.1 적격심사기준'):
         # '심사기준' 후보를 받아 본문에 적격심사기준이 있을 때만 기준서로 저장
@@ -443,6 +455,7 @@ def collect_srm(db, srm, notice_no, found_kinds, listing, skip_criteria=False):
                     continue
                 if has_criteria_text(att["name"], data) and save_attachment(
                         db, notice_no, "CRITERIA", att["name"], "SRM_FALLBACK", data):
+                    criteria_downloads[att["name"]] = True
                     found_kinds.add("CRITERIA")
                     break
     if attachments is not None:
@@ -520,6 +533,7 @@ def invalidate_edited_documents(db, notice_no):
 
 def process_notice(db, srm, row):
     notice_no = row["no"]
+    corrected = is_flagged(db, notice_no)
     started = now()
     old_version = attachment_version(db, notice_no)
     if old_version:  # 중간에 실패해도 다음 실행이 비교할 기준이 남게, 새 파일을 받기 전에 적는다
@@ -527,9 +541,10 @@ def process_notice(db, srm, row):
                    (old_version, notice_no))
         db.commit()
     failed_before = failed_kinds(db, notice_no)
-    listing = {"api": {row[f"filename{i}"] for i in range(1, 6) if row.get(f"filename{i}")}, "srm": None}
+    listing = {"api": {row[f"filename{i}"] for i in range(1, 6) if row.get(f"filename{i}")},
+               "srm": None, "criteria_downloads": {}}
     skip_criteria = criteria_uploads.skips_download(db, notice_no)
-    found = collect_api_documents(db, srm, row, skip_criteria)
+    found = collect_api_documents(db, srm, row, skip_criteria, listing["criteria_downloads"])
     db.commit()
     finished = False
     try:
@@ -560,6 +575,8 @@ def process_notice(db, srm, row):
             current = attachment_version(db, notice_no)
             processed = db.execute("SELECT processed_source_sha FROM bid_notice WHERE notice_no=?",
                                    (notice_no,)).fetchone()[0]
+            if corrected or (processed is not None and current != processed):
+                evaluation_source.select_collected(db, notice_no, processed, listing["criteria_downloads"], corrected)
             if processed is not None and current != processed:
                 # 첨부 내용이 바뀌었으면 AI 분석 캐시 무효화 → AI 파트가 재분석 대상으로 인식
                 db.execute("UPDATE notice_analysis_cache SET analysis_status='INVALIDATED', invalidated_at=? "
@@ -571,16 +588,25 @@ def process_notice(db, srm, row):
             db.execute("UPDATE bid_notice SET needs_recollect=0, recollect_reason=NULL, last_collected_at=?, "
                        "processed_source_sha=? WHERE notice_no=?",
                        (now(), current if current or processed is not None else None, notice_no))
-        # 적격심사 배점(evaluation_rule)·일정(notice_schedule_event) 갱신. 실패해도 수집 결과는 그대로 두고 다음 공고로
+        # 일정 실패와 배점 저장 실패를 별도로 처리한다.
         try:
             refresh_schedule(db, notice_no)
+            db.commit()
+        except Exception as exc:
+            db.rollback()
+            print(f"    일정 갱신 실패: {type(exc).__name__}: {exc}"[:300])
+        attempted = evaluation_source.get(db, notice_no)
+        try:
             n, issues, detail = refresh_evaluation_rules(db, notice_no)
             db.commit()
             note = " / ".join(issues[:2] + detail[:2])
             print(f"    배점 {n}행" + (f" (확인 필요: {note})" if note else ""))
         except Exception as exc:
             db.rollback()
-            print(f"    배점·일정 갱신 실패: {type(exc).__name__}: {exc}"[:300])
+            if isinstance(exc, sqlite3.Error):
+                with write_lock(db):
+                    evaluation_source.save_failed(db, notice_no, attempted)
+            print(f"    배점 갱신 실패: {type(exc).__name__}: {exc}"[:300])
         analyze_now(db, notice_no)
         settle_reopened(db, notice_no)
     return found

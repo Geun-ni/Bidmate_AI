@@ -139,7 +139,7 @@ class AdminCriteriaUploadTest(unittest.TestCase):
         self.assertEqual(got["rules"], 0)
         checked.assert_called_once_with(self.site, "E1")
 
-    def test_failed_rule_save_keeps_criteria_in_recollection(self):
+    def test_failed_rule_save_requires_admin_reupload(self):
         self.collect(NOTICE_ONLY)
         insert = extract_evaluation_rules.insert
 
@@ -155,7 +155,10 @@ class AdminCriteriaUploadTest(unittest.TestCase):
         self.assertEqual(self.criteria_rows(), [("올린 기준서.hwp", "ADMIN_UPLOAD", "SUCCESS")])
         self.assertEqual(self.db.execute("SELECT count(*) FROM evaluation_rule").fetchone()[0], 0)
         self.assertTrue(collect.is_done(self.db, "E1"))
-        self.assertIn("E1", self.targeted())
+        self.assertNotIn("E1", self.targeted())
+        review = admin_review.get_review(self.site, ADMIN, "rules", "E1")
+        self.assertEqual(review["rule_review_reason"], "save_failed")
+        self.assertTrue(review["source"]["can_upload"])
 
     def test_saved_rules_from_another_attachment_do_not_complete_the_upload(self):
         self.collect(criteria=OTHER)

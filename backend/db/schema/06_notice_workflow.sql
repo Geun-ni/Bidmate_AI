@@ -264,3 +264,11 @@ CREATE TABLE IF NOT EXISTS admin_criteria_upload (
     uploaded_at   TEXT NOT NULL,
     retried_on    TEXT  -- SRM 에서 다시 받으려 한 마지막 날짜 (YYYY-MM-DD)
 );
+
+-- 정정 후 배점에 적용할 기준서와 관리자 검토가 필요한 처리 상태
+CREATE TABLE IF NOT EXISTS notice_evaluation_source (
+    notice_no    TEXT PRIMARY KEY REFERENCES bid_notice(notice_no) ON DELETE CASCADE,
+    attachment_id INTEGER,
+    sha256       TEXT,
+    state        TEXT NOT NULL CHECK (state IN ('pending', 'ready', 'save_failed', 'source_uncertain'))
+);

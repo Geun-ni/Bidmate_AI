@@ -26,7 +26,7 @@ import sqlite3
 import sys
 from datetime import datetime
 
-from backend import admin_review, document_sets, notifications
+from backend import admin_review, document_sets, evaluation_source, notifications
 from backend.db.init_db import DEFAULT_DB_PATH, init_db
 from backend.db.tx import write_lock
 
@@ -103,7 +103,7 @@ def targets(db, kind, now, all_notices=False, notices=None, only=None):
             continue
         if keeps_list(db, kind, no):
             continue
-        if kind == "rules" and admin_review.rules_complete(db, no):
+        if kind == "rules" and (evaluation_source.review_reason(db, no) or admin_review.rules_complete(db, no)):
             continue
         out.append({"notice_no": no, "attend_req_close_at": close})
     return out
@@ -113,6 +113,8 @@ def _stale(db, kind, notice_no, run_id):
     """저장 직전 확인 → (ai_status, 이유) 또는 None.
     AI 호출은 오래 걸려 그사이 원문이 바뀌거나(정정공고) 관리자가 초안을 저장했을 수 있다.
     저장하면 옛 원문 초안이 올라가거나 관리자 편집본을 덮어쓴다"""
+    if kind == "rules" and evaluation_source.review_reason(db, notice_no):
+        return "source_changed", "배점을 다시 추출할 기준서 확인이 필요합니다."
     run = db.execute("SELECT source_sha FROM llm_draft_run WHERE id=?", (run_id,)).fetchone()
     if run and run[0] != admin_review.source_fingerprint(db, notice_no):
         return "source_changed", "AI 초안을 만드는 동안 첨부 원문이 바뀜 (정정공고). 다음 실행에서 새 원문으로 다시 만든다"
