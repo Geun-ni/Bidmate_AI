@@ -130,6 +130,11 @@
     .qna-flow .rules-note summary:focus-visible { outline: 3px solid #3363c2; outline-offset: 4px; }
     .qna-flow .rules-note ul { margin: 8px 0 0; padding-left: 1.25em; }
     .qna-flow .rules-note li + li { margin-top: 6px; }
+    .promotion-chain { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .promotion-example { display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 14px; align-items: center; margin: 17px 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: #f8faf6; }
+    .promotion-example img { width: 100%; height: auto; display: block; border-radius: 6px; }
+    .promotion-example figcaption { font-size: .86rem; line-height: 1.65; }
+    .promotion-example figcaption p { margin: 5px 0 0; }
     @media (max-width: 790px) {
       .layout { grid-template-columns: 1fr; }
       .details { position: static; scroll-margin-top: 12px; }
@@ -157,6 +162,7 @@
       <button class="pill" type="button" data-view="review" aria-pressed="false">관리자 검토 경로</button>
       <button class="pill" type="button" data-view="ai" aria-pressed="false">생성형 AI 활용</button>
       <a class="jump" href="#qna-flow">AI 채팅 답변 경로 ↓</a>
+      <a class="jump" href="#instagram-flow">인스타그램 게시 절차 ↓</a>
       <a class="jump" href="#data-flow">원문·추출·DB 예시 보기 ↓</a>
     </nav>
 
@@ -299,6 +305,7 @@
             <h2>공고 추천과 상세 화면에 제공합니다</h2>
             <p>업체가 등록한 자격과 공고 조건을 사용해 맞춤 공고를 보여줍니다. 상세 화면에서는 확정된 제출서류, 현재 배점표를 기준으로 한 점수 계산, 공고 원문과 일정을 확인할 수 있습니다.</p>
             <p class="sample"><b>확정 전 안내</b> · 서류나 배점이 검토 중이면 상태와 원문 확인 경로를 보여줍니다. 점수 화면의 배점 버전이 이미 바뀌었으면 다시 불러옵니다.</p>
+            <p class="source"><a href="#instagram-flow">수집된 공고를 인스타그램으로 안내하는 과정 보기</a></p>
           </article>
 
           <article id="info-qna" hidden>
@@ -424,6 +431,41 @@
       </details>
 
       <p class="source"><a href="https://github.com/Geun-ni/Bidmate_AI/blob/a2a60f5/ai/qna.py#L510">Python 질문 분류</a> · <a href="https://github.com/Geun-ni/Bidmate_AI/blob/a2a60f5/frontend-react/src/lib/qna.js#L189">화면 공고 목록 룰</a> · <a href="https://github.com/Geun-ni/Bidmate_AI/blob/a2a60f5/ai/rag_index.py#L115">원문 검색</a> · <a href="https://github.com/Geun-ni/Bidmate_AI/blob/a2a60f5/ai/qna.py#L413">해석 근거 확인과 응답 검증</a></p>
+    </section>
+
+    <section class="data-flow" id="instagram-flow" aria-labelledby="instagram-flow-title">
+      <h2 id="instagram-flow-title">신규 공고를 인스타그램에 안내하는 과정</h2>
+      <p>수집이 끝나면 팀원이 GitHub Actions에서 게시 요청 생성을 실행합니다. 팀이 이미지와 캡션을 검토해 게시 요청 PR을 병합하면 <code>Publish Instagram photo</code>가 게시합니다.</p>
+
+      <ol class="chain promotion-chain">
+        <li class="input">
+          <h4>1. 오늘 수집된 공고 집계</h4>
+          <p><b>팀원 실행</b> · <code>Instagram collect post PR</code>을 <code>main</code>에서 실행합니다. <code>instagram_collect_post.py</code>가 공개 공고 API의 최초 수집 시각이 오늘(한국시간)인 공고를 공사·용역으로 나눠 셉니다.</p>
+        </li>
+        <li class="parse">
+          <h4>2. 카드와 게시 요청 만들기</h4>
+          <p><b>Actions 자동 처리</b> · 배경 시안에 신규·공사·용역 건수를 넣은 PNG와 캡션을 담은 JSON을 만들어 게시 요청 PR을 엽니다. 신규 0건이거나 같은 날짜의 PR 브랜치가 이미 있으면 새 PR을 열지 않습니다.</p>
+        </li>
+        <li class="input">
+          <h4>3. 이미지·캡션 검토와 병합</h4>
+          <p><b>팀원 검토</b> · PR에서 숫자, 이미지, 캡션을 확인하고 이미지·요청 파일 검증 결과를 봅니다. 게시할 콘텐츠만 병합합니다.</p>
+        </li>
+        <li class="output">
+          <h4>4. Meta API로 게시</h4>
+          <p><b>Actions 자동 처리</b> · <code>instagram_photo.py</code>가 저장소 이미지를 JPEG로 바꿔 <code>instagram-media</code> 브랜치에 올립니다. 고정 HTTPS 주소와 캡션으로 게시물 컨테이너를 만든 뒤 <code>media_publish</code>로 <code>@srm_bidmate</code>에 게시합니다.</p>
+        </li>
+      </ol>
+
+      <figure class="promotion-example">
+        <img src="promotion/instagram/assets/collect-2026-12-11-2.png" width="1080" height="1350" loading="lazy" alt="한전 SRM 신규 공고 17건, 공사 6건과 용역 11건을 안내한 입찰메이트 인스타그램 카드">
+        <figcaption>
+          <b>실제 게시 예시 · 12월 11일 신규 공고 17건</b>
+          <p>공사 6건과 용역 11건을 안내한 카드입니다. 게시 결과는 Actions 로그의 Instagram media ID와 계정 피드에서 확인합니다.</p>
+          <p><a href="https://github.com/Geun-ni/Bidmate_AI/actions/runs/48706263012">게시 실행 기록</a> · <a href="https://www.instagram.com/srm_bidmate/">인스타그램 계정</a></p>
+        </figcaption>
+      </figure>
+
+      <p class="source"><a href="https://github.com/Geun-ni/Bidmate_AI/blob/a2a60f5/.github/workflows/instagram-collect-pr.yml">게시 요청 생성 워크플로</a> · <a href="https://github.com/Geun-ni/Bidmate_AI/blob/a2a60f5/.github/workflows/instagram-publish-photo.yml">검토·게시 워크플로</a> · <a href="https://github.com/Geun-ni/Bidmate_AI/blob/a2a60f5/docs/promotion/instagram/README.md">연결 확인·시험·수동 게시 안내</a></p>
     </section>
 
     <section class="data-flow" id="data-flow" aria-labelledby="data-flow-title">
