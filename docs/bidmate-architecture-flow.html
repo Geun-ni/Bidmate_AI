@@ -121,6 +121,15 @@
     .chain pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0 0; padding: 8px; background: #fff; border: 1px solid #dce5e0; border-radius: 6px; font: .73rem/1.55 Consolas, 'Malgun Gothic', monospace; }
     .lineage .save-note { margin: 11px 0 0; padding: 9px 11px; border-left: 3px solid #8ca799; background: #f3f6f1; font-size: .81rem; line-height: 1.6; }
     .lineage .save-note code { color: #164846; }
+    .qna-intake { margin-bottom: 19px; }
+    .qna-flow .data-controls { margin-bottom: 12px; }
+    .qna-flow .data-controls > div { max-width: 100%; }
+    .qna-flow [data-qna-case="llm"][aria-pressed="true"] { color: var(--blue); background: var(--sky); }
+    .qna-flow .rules-note { margin-top: 16px; padding: 11px 13px; border: 1px solid var(--line); border-radius: 9px; font-size: .84rem; line-height: 1.6; }
+    .qna-flow .rules-note summary { font-weight: 760; cursor: pointer; }
+    .qna-flow .rules-note summary:focus-visible { outline: 3px solid #3363c2; outline-offset: 4px; }
+    .qna-flow .rules-note ul { margin: 8px 0 0; padding-left: 1.25em; }
+    .qna-flow .rules-note li + li { margin-top: 6px; }
     @media (max-width: 790px) {
       .layout { grid-template-columns: 1fr; }
       .details { position: static; scroll-margin-top: 12px; }
@@ -147,6 +156,7 @@
       <button class="pill" type="button" data-view="direct" aria-pressed="false">즉시 공개 경로</button>
       <button class="pill" type="button" data-view="review" aria-pressed="false">관리자 검토 경로</button>
       <button class="pill" type="button" data-view="ai" aria-pressed="false">생성형 AI 활용</button>
+      <a class="jump" href="#qna-flow">AI 채팅 답변 경로 ↓</a>
       <a class="jump" href="#data-flow">원문·추출·DB 예시 보기 ↓</a>
     </nav>
 
@@ -203,7 +213,7 @@
             <div class="track">
               <span class="connector arrow" aria-hidden="true"></span>
               <button class="step" type="button" data-step="qna" data-kind="ai" aria-pressed="false" aria-controls="info-qna">
-                <b>근거 기반 AI 질문</b><small>SQLite FTS5 → RAG → 필요 시 OpenAI API</small>
+                <b>AI 채팅 질문 처리</b><small>질문 분류 → 화면·DB 답변 또는 근거 검색</small>
               </button>
             </div>
             <div class="track">
@@ -292,12 +302,13 @@
           </article>
 
           <article id="info-qna" hidden>
-            <h2>질문에 맞는 공고 근거를 찾아 답합니다</h2>
-            <p>SQLite FTS5로 본문을 검색하고, 저장된 참가 조건·서류·배점도 함께 확인합니다. 원문이나 목록으로 답할 수 있으면 그대로 보여주고, 관련 근거의 해석이 필요한 질문에는 OpenAI API로 답변을 생성합니다.</p>
-            <h3>Q&amp;A 프롬프트 · 실제 지시 발췌</h3>
-            <blockquote class="prompt">“현재 공고의 evidence만 근거로 한국어로 짧게 답한다.”</blockquote>
-            <p class="sample"><b>설명용 답변 예시</b> · “장비 계약서는 구매·임대 중 하나를 제출하고, 사진도 함께 제출합니다. [S1]”</p>
-            <p class="source"><a href="https://github.com/Geun-ni/Bidmate_AI/blob/77191f9/ai/qna.py#L27">Q&amp;A 프롬프트와 근거 규칙</a></p>
+            <h2>질문을 규칙으로 분류해 답합니다</h2>
+            <dl class="facts">
+              <div><dt>화면</dt><dd>업체별 추천은 브라우저가 업체 정보와 공고의 SRM 조건을 비교해 만든 1차 판정을 사용합니다.</dd></div>
+              <div><dt>DB</dt><dd>저장된 금액·검증된 산식·제출서류 등은 Python이 SQLite에서 읽어 답합니다.</dd></div>
+              <div><dt>LLM</dt><dd>예외나 조건을 해석해야 할 때 관련 근거가 있는지 먼저 확인합니다. 원문만 요청하면 인용을 반환합니다.</dd></div>
+            </dl>
+            <p class="source"><a href="#qna-flow">질문 분류와 다섯 가지 답변 예시 보기</a></p>
           </article>
 
           <article id="info-briefing" hidden>
@@ -318,6 +329,102 @@
         </div>
       </section>
     </div>
+
+    <section class="data-flow qna-flow" id="qna-flow" aria-labelledby="qna-flow-title">
+      <h2 id="qna-flow-title">AI 채팅은 질문을 어떻게 처리하나요?</h2>
+      <p>키워드와 정규식으로 답변 경로를 고릅니다. 원문을 찾을 때는 검색어와 문서 조각의 관련도를 계산합니다.</p>
+
+      <ol class="chain qna-intake">
+        <li class="input">
+          <h4>사용자가 질문을 보냅니다</h4>
+          <p><code>QnaPanel.jsx → send()</code>가 질문과 현재 공고번호를 <code>POST /api/qna</code>로 보냅니다. 공고 상세를 열지 않은 상태에서는 질문에 적힌 공고번호를 사용할 수 있습니다.</p>
+        </li>
+        <li class="parse">
+          <h4>Python이 답변 경로를 선택합니다</h4>
+          <p><code>server.py</code>가 <code>qna.py → answer()</code>를 호출합니다. 공고번호, 업체 관련 표현, 금액·배점·서류·원문 등의 패턴을 순서대로 확인합니다.</p>
+        </li>
+        <li class="output">
+          <h4>답변과 근거를 표시합니다</h4>
+          <p>브라우저가 직접 답하거나 서버에서 답변을 받습니다. 근거가 있으면 공고 상세 링크 또는 펼쳐 볼 수 있는 원문 인용을 함께 표시합니다.</p>
+        </li>
+      </ol>
+
+      <div class="data-controls">
+        <div role="group" aria-label="답변 경로별 질문 예시">
+          <button type="button" data-qna-case="local" aria-pressed="true" aria-controls="qna-local">화면 룰 · 업체 추천</button>
+          <button type="button" data-qna-case="stored" aria-pressed="false" aria-controls="qna-stored">서버 룰 · DB 직접 조회</button>
+          <button type="button" data-qna-case="quote" aria-pressed="false" aria-controls="qna-quote">원문 인용</button>
+          <button type="button" data-qna-case="llm" aria-pressed="false" aria-controls="qna-llm">LLM 해석</button>
+          <button type="button" data-qna-case="insufficient" aria-pressed="false" aria-controls="qna-insufficient">근거 부족</button>
+        </div>
+      </div>
+
+      <div aria-live="polite">
+        <article class="lineage" id="qna-local">
+          <h3>“우리 업체가 참가할 수 있는 용역 공고를 보여줘”</h3>
+          <p class="case">홈에서 업체를 선택한 상태 · 설명용 예시</p>
+          <ol class="chain">
+            <li class="input"><h4>질문 분류</h4><p>공고 한 건을 지정하지 않은 추천 질문이면 서버가 <code>delegate: local</code>을 반환합니다. 지정된 공고에 대해서도 ‘우리 업체’ 등 업체별 판정을 묻는 질문은 화면으로 위임합니다.</p></li>
+            <li class="parse"><h4>업체 조건과 공고를 비교</h4><p><code>judgment.js → judge()</code>가 면허·자격·지역·주력분야 등 SRM 제한 조건을 비교해 1차 판정을 붙입니다.</p></li>
+            <li class="output"><h4>조건에 맞는 공고 목록</h4><p><code>qna.js → listAnswer()</code>가 ‘참가할 수 있는’과 ‘용역’을 인식해 <code>MATCH</code>인 진행 중 용역을 고릅니다. 기본은 마감 임박순이며 최대 5개를 표시합니다.</p></li>
+          </ol>
+        </article>
+
+        <article class="lineage" id="qna-stored" hidden>
+          <h3>“이 공고의 A값이 얼마야?”</h3>
+          <p class="case">공고 상세에서 질문 · 설명용 예시</p>
+          <ol class="chain">
+            <li class="input"><h4>질문 분류</h4><p>공고번호가 하나로 정해져 있고, ‘A값’과 ‘얼마’가 금액 조회 패턴에 해당합니다.</p></li>
+            <li class="parse"><h4>SQLite 직접 조회</h4><p><code>notices_api.py → get_notice()</code>가 <code>bid_notice.a_amount</code>를 읽고, <code>qna.py → direct_answer()</code>가 저장된 값을 문장으로 만듭니다.</p></li>
+            <li class="output"><h4>금액과 출처 표시</h4><p>공고 기본정보 출처와 함께 금액을 표시합니다. 값이 비어 있으면 수집된 값이 없다고 안내합니다.</p></li>
+          </ol>
+          <p class="save-note"><b>다른 DB 직접 답변</b> · 면허·지역 등 투찰제한, 통과점수, 항목이 하나로 특정된 검증 산식, 저장된 서류 목록을 표시합니다. 특정 서류의 필수 여부도 항목과 조건을 명확히 확인하면 DB로 답합니다.</p>
+        </article>
+
+        <article class="lineage" id="qna-quote" hidden>
+          <h3>“실적증명서 제출 조항 원문을 보여줘”</h3>
+          <p class="case">원문에서 해당 조항을 찾은 경우 · 설명용 예시</p>
+          <ol class="chain">
+            <li class="input"><h4>질문 분류</h4><p><code>original_request()</code>가 ‘원문’, ‘조항’ 같은 표현을 확인합니다. 조건의 적용 여부까지 묻는 표현도 있으면 해석 경로에서 근거를 확인합니다.</p></li>
+            <li class="parse"><h4>같은 공고 안에서 원문 검색</h4><p><code>rag_index.py → search()</code>가 첨부 본문을 검색합니다. 필요하면 DB에 저장된 서류의 원문 인용도 확인합니다.</p></li>
+            <li class="output"><h4>원문과 위치 표시</h4><p><code>excerpts()</code>가 첨부파일명·조항·행 번호와 관련 원문을 돌려줍니다. 이 경로는 OpenAI 호출 없이 끝납니다.</p></li>
+          </ol>
+        </article>
+
+        <article class="lineage" id="qna-llm" hidden>
+          <h3>“이미 제출한 실적증명서를 다시 내야 하나요?”</h3>
+          <p class="case">현재 공고에서 재제출 또는 면제 조항을 찾은 경우 · 설명용 예시</p>
+          <ol class="chain">
+            <li class="input"><h4>재제출·예외 질문 인식</h4><p><code>answer()</code>가 ‘이미 제출’, ‘다시 내’ 같은 표현을 확인합니다. 저장된 일반 제출 여부만으로는 예외 적용을 바로 답할 수 없습니다.</p></li>
+            <li class="prompt-card"><h4>해석 가능한 근거 확인</h4><p><code>interpretation_evidence()</code>가 해당 서류 또는 일반 증빙자료에 적용되는 재제출·면제 문구를 검사합니다. 조건에 맞는 근거를 찾으면 <code>document_answer()</code>가 질문·공고번호·근거를 OpenAI API에 전달합니다.</p></li>
+            <li class="output"><h4>답변과 근거 ID 검증</h4><p>모델이 돌려준 답변과 근거 ID를 확인하고, 확인 가능한 인용을 함께 표시합니다. 호출이나 응답 검증이 실패하면 관련 원문으로 안내합니다.</p></li>
+          </ol>
+          <p class="save-note">서류 대체, 평가산식의 적용 조건, 참가 제한 해석도 <code>interpretation_evidence()</code>가 질문에 맞는 근거를 찾은 경우에만 LLM 호출 경로에 들어갑니다.</p>
+        </article>
+
+        <article class="lineage" id="qna-insufficient" hidden>
+          <h3>“이미 제출한 실적증명서를 다시 내야 하나요?”</h3>
+          <p class="case">현재 공고에서 재제출 또는 면제 조항을 찾지 못한 경우 · 설명용 예시</p>
+          <ol class="chain">
+            <li class="input"><h4>재제출 질문 인식</h4><p>같은 질문이라도 공고별로 저장된 원문과 검색 결과가 다릅니다.</p></li>
+            <li class="parse"><h4>질문에 적용할 근거 없음</h4><p>일반 서류 목록이 검색되더라도, 재제출·면제 조건을 확인할 수 없으면 LLM 호출 조건을 충족하지 않습니다.</p></li>
+            <li class="output"><h4>관련 자료 또는 확인 안내</h4><p>관련 조각이 있으면 원문을 표시하고, 근거 자체가 없으면 공고문과 적격심사기준에서 확인하도록 안내합니다.</p></li>
+          </ol>
+        </article>
+      </div>
+
+      <details class="rules-note">
+        <summary>코드에서 확인한 분류·검색·호출 기준</summary>
+        <ul>
+          <li><b>질문 분류</b> · 키워드·정규식·등록된 별칭을 검사합니다. 질문과 예시 문장 사이의 의미 유사도 점수는 계산하지 않습니다. 공고번호가 충돌하면 하나를 지정해 달라고 안내합니다.</li>
+          <li><b>근거 검색</b> · <code>search_terms()</code>가 동의 표현 등을 포함해 검색어를 최대 10개 만들고, <code>rag_index.py</code>가 SQLite FTS5와 BM25 키워드 관련도로 같은 공고의 원문 조각을 최대 3개 고릅니다. 검색 결과가 적으면 문자열 검색으로 보완합니다.</li>
+          <li><b>LLM 호출</b> · 질문에 맞는 근거가 확인되고 API 설정이 활성화된 경우에 호출합니다. 응답의 <code>source_ids</code>가 실제로 전달한 근거 목록에 있는지 검사합니다.</li>
+          <li><b>검토 중인 데이터</b> · 정정되어 재수집 중인 공고는 서버의 공고별 답변에서 재수집 상태를 안내합니다. 검토 중인 저장 서류 목록이나 미공개 산식은 직접 답변에 사용하지 않습니다.</li>
+        </ul>
+      </details>
+
+      <p class="source"><a href="https://github.com/Geun-ni/Bidmate_AI/blob/a2a60f5/ai/qna.py#L510">Python 질문 분류</a> · <a href="https://github.com/Geun-ni/Bidmate_AI/blob/a2a60f5/frontend-react/src/lib/qna.js#L189">화면 공고 목록 룰</a> · <a href="https://github.com/Geun-ni/Bidmate_AI/blob/a2a60f5/ai/rag_index.py#L115">원문 검색</a> · <a href="https://github.com/Geun-ni/Bidmate_AI/blob/a2a60f5/ai/qna.py#L413">해석 근거 확인과 응답 검증</a></p>
+    </section>
 
     <section class="data-flow" id="data-flow" aria-labelledby="data-flow-title">
       <h2 id="data-flow-title">원문이 DB 행이 되는 과정</h2>
@@ -545,6 +652,15 @@ rule_candidates: 정기결산서 등 후보</pre>
       showExample();
     }));
     showExample();
+
+    const qnaCases = [...document.querySelectorAll('[data-qna-case]')];
+    qnaCases.forEach(button => button.addEventListener('click', () => {
+      qnaCases.forEach(option => {
+        const selected = option === button;
+        option.setAttribute('aria-pressed', String(selected));
+        document.getElementById(option.getAttribute('aria-controls')).hidden = !selected;
+      });
+    }));
   </script>
 </body>
 </html>
