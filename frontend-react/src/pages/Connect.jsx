@@ -5,7 +5,7 @@ import { useAppState } from "../state/AppState.jsx";
 import "./Connect.css";
 
 /** 원격 MCP 주소 (deploy/nginx-bidmate.conf 의 /mcp). 도메인이 바뀌면 여기만 고친다 */
-export const MCP_URL = "https://211-233-216-208.sslip.io/mcp";
+export const MCP_URL = "https://bidmate.kro.kr/mcp";
 
 const EXAMPLES = [
   "오늘 새로 올라온 공고 알려줘",
