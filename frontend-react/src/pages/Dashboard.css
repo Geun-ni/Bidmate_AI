@@ -111,6 +111,17 @@
   .toolbar .chip-check { padding: 5px 9px; font-size: .8rem; }
   .toolbar .seg-light button { padding: 4px 9px; font-size: .8rem; }
   .toolbar .sort { margin-left: auto; width: 8.75rem; flex: none; }
+  /* 고정된 동안: 요약 칸은 한 줄로, 필터 버튼은 작게 해 2줄(판정·공사/용역 / 상세 필터·정렬)로. 헤더가 숨을 때 같이 위로 붙는다 */
+  .dash-sticky { transition: gap var(--shrink), padding var(--shrink), box-shadow .15s, top .25s var(--ease); }
+  .dash-sticky.is-stuck { gap: 6px; padding-top: 4px; padding-bottom: 6px; }
+  .is-stuck .stat-row { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+  .is-stuck .stat-btn { padding: 3px 8px; gap: 0; }
+  .is-stuck .stat-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .is-stuck .toolbar { gap: 4px; padding: 4px; }
+  .is-stuck .toolbar .seg-light { padding: 2px; }
+  .is-stuck .toolbar .seg-light button { height: 26px; padding: 0 7px; font-size: .74rem; }
+  .is-stuck .filter-toggle { height: 30px; }
+  .is-stuck .toolbar .sort .sel-trigger { height: 30px; }
 }
 
 /* ───────── 검색 ───────── */

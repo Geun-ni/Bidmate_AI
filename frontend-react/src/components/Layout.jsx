@@ -32,29 +32,63 @@ function Header() {
   const toggleLabel = isDark ? "라이트 모드로 전환" : "다크 모드로 전환";
   // 스크롤하면 헤더 아래에 얇은 선이 생긴다
   const [scrolled, setScrolled] = useState(false);
+  // 휴대폰: 아래로 스크롤하면 헤더를 위로 숨기고, 위로 스크롤하면 다시 보인다 (헤더가 2~3줄이라 목록을 많이 가린다)
+  const [hidden, setHidden] = useState(false);
+  const headerRef = useRef(null);
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 8);
+    const phone = window.matchMedia("(max-width: 560px)");
+    // 맨 위 근처, 휴대폰이 아닐 때, 헤더 안에 초점이 있을 때(키보드로 메뉴를 쓰는 중)는 늘 보인다
+    const mustShow = () => {
+      const el = headerRef.current;
+      return !phone.matches || !el || window.scrollY <= el.offsetHeight || el.contains(document.activeElement);
+    };
+    // 방향은 스크롤 위치가 아니라 손가락·휠 움직임으로 판단한다.
+    // (필터 영역이 고정되며 줄어들 때 브라우저가 스크롤 위치를 위로 보정해서, 위치로 보면 헤더가 도로 나타난다)
+    const toward = (down) => setHidden(down && !mustShow());
+    let touchY = null;
+    const onTouchStart = (e) => { touchY = e.touches[0]?.clientY ?? null; };
+    const onTouchMove = (e) => {
+      const y = e.touches[0]?.clientY;
+      if (touchY == null || y == null || Math.abs(y - touchY) < 10) return;
+      toward(y < touchY); // 손가락을 위로 밀면 아래로 스크롤
+      touchY = y;
+    };
+    const onWheel = (e) => { if (Math.abs(e.deltaY) > 2) toward(e.deltaY > 0); };
+    const onScroll = () => {
+      setScrolled(window.scrollY > 8);
+      if (mustShow()) setHidden(false);
+    };
     onScroll();
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
+    const opt = { passive: true };
+    window.addEventListener("scroll", onScroll, opt);
+    window.addEventListener("touchstart", onTouchStart, opt);
+    window.addEventListener("touchmove", onTouchMove, opt);
+    window.addEventListener("wheel", onWheel, opt);
+    phone.addEventListener("change", onScroll);
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("touchstart", onTouchStart);
+      window.removeEventListener("touchmove", onTouchMove);
+      window.removeEventListener("wheel", onWheel);
+      phone.removeEventListener("change", onScroll);
+    };
   }, []);
   // 헤더가 두 줄이 되면(메뉴가 많거나 글자를 키웠을 때) 실제 높이를 --header-h 로 알려 준다
-  // (그 아래에 고정되는 필터·점수 요약·알림 패널 등이 헤더에 가려지지 않게)
-  const headerRef = useRef(null);
+  // (그 아래에 고정되는 필터·점수 요약·알림 패널 등이 헤더에 가려지지 않게). 숨긴 동안은 0
   useEffect(() => {
     const el = headerRef.current;
     if (!el) return undefined;
     const root = document.documentElement;
-    const ro = new ResizeObserver(() => root.style.setProperty("--header-h", `${Math.round(el.offsetHeight)}px`));
+    const set = () => root.style.setProperty("--header-h", hidden ? "0px" : `${Math.round(el.offsetHeight)}px`);
+    set();
+    const ro = new ResizeObserver(set);
     ro.observe(el);
-    return () => {
-      ro.disconnect();
-      root.style.removeProperty("--header-h");
-    };
-  }, []);
+    return () => ro.disconnect();
+  }, [hidden]);
+  useEffect(() => () => document.documentElement.style.removeProperty("--header-h"), []);
 
   return (
-    <header ref={headerRef} className={`topbar${scrolled ? " scrolled" : ""}`}>
+    <header ref={headerRef} className={`topbar${scrolled ? " scrolled" : ""}${hidden ? " topbar-hidden" : ""}`} onFocus={() => setHidden(false)}>
       <div className={`wrap topbar-inner${user?.is_admin ? " many-menus" : ""}`}>
         <NavLink to="/" className="brand">
           <img className="brand-logo" src="/favicon.svg" alt="" aria-hidden="true" width="30" height="30" />
@@ -146,7 +180,8 @@ export default function Layout() {
       {/* 하단 안내 줄: 스크롤과 상관없이 화면 맨 아래에 고정. 높이는 --footer-h로 알려 AI 질문 버튼·저장 줄을 그 위로 올린다 (#166) */}
       <footer className="site-footer" ref={footerRef}>
         <div className="wrap">
-          입찰메이트는 참고용 서비스이며 법적 효력이 없습니다. 추천·예상 점수는 1차 검토 결과이며 낙찰을 보장하지 않습니다. 최종 확인은 공고 원문과 발주처 기준에 따릅니다.
+          입찰메이트는 참고용 서비스이며 법적 효력이 없습니다.
+          <span className="footer-more"> 추천·예상 점수는 1차 검토 결과이며 낙찰을 보장하지 않습니다. 최종 확인은 공고 원문과 발주처 기준에 따릅니다.</span>
           <Link to="/connect" className="footer-connect">AI 앱 연결</Link>
           <Link to="/privacy" className="footer-connect footer-privacy">개인정보처리방침</Link>
           <Link to="/terms" className="footer-connect">이용약관</Link>
