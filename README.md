@@ -300,7 +300,7 @@ flowchart TB
 
 2026년 12월 15일 기준으로 **설문 13건과 👍👎 평가 36건, 총 49건의 응답 기록**을 집계했습니다. 설문 13건의 추천 의향 평균은 **9.08점 / 10점**이었습니다. 의견 보내기와 설문 자유서술을 분석해 **오류 제보 7건과 개선 의견 8건**으로 분류했습니다.
 
-수집한 의견은 [GitHub 이슈 #191](https://github.com/Geun-ni/Bidmate_AI/issues/191)과 [#218](https://github.com/Geun-ni/Bidmate_AI/issues/218)에 정리했습니다. 팀은 제보를 재현하고 개선 효과를 검토해 반영 여부를 결정합니다. 반영할 항목은 PR로 변경 내용을 검토하고, 같은 사용 시나리오로 다시 확인합니다. 면허 검색 중 Enter를 누르면 화면이 이동하는 문제의 수정은 [PR #126](https://github.com/Geun-ni/Bidmate_AI/pull/126)에서 볼 수 있습니다.
+수집한 의견은 [GitHub 이슈 #191](https://github.com/Geun-ni/Bidmate_AI/issues/191)과 [#218](https://github.com/Geun-ni/Bidmate_AI/issues/218)에 정리했습니다. 팀은 제보를 재현하고 개선 효과를 검토해 반영 여부를 결정합니다. 반영할 항목은 PR로 변경 내용을 검토하고, 같은 사용 시나리오로 다시 확인합니다.
 
 [홍보 활동 이력](docs/promotion/README.md) · [사내 밴드 홍보 증빙](docs/promotion/2026-12-10_KEPCO_beta_test.md) · [베타테스트 결과 및 오류·개선 내역](docs/promotion/2026-12-15_beta-test-results.md) · [홍보 포스터](docs/promotion/promotional%20image.jpeg)
 
