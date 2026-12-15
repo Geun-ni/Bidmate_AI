@@ -112,7 +112,12 @@
   .toolbar .seg-light button { padding: 4px 9px; font-size: .8rem; }
   .toolbar .sort { margin-left: auto; width: 8.75rem; flex: none; }
   /* 고정된 동안: 요약 칸은 한 줄로, 필터 버튼은 작게 해 2줄(판정·공사/용역 / 상세 필터·정렬)로. 헤더가 숨을 때 같이 위로 붙는다 */
-  .dash-sticky { transition: gap var(--shrink), padding var(--shrink), box-shadow .15s, top .25s var(--ease); }
+  /* 휴대폰은 펼치고 접는 시간을 짧게 (0.75초는 느리고, 글자 크기·여백을 매 프레임 다시 계산해서 버벅인다) */
+  .dash-sticky, .dash-sticky.is-stuck { --shrink: .12s ease-out; }
+  /* 반투명+흐림 배경은 아래 글자가 비쳐 보이고 휴대폰에서 버벅여서, 고정 중에는 불투명하게 */
+  .dash-sticky.is-stuck { background: var(--bg); backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .dash-sticky { transition: gap var(--shrink), padding var(--shrink), box-shadow .15s, top .2s var(--ease); }
+  .dash-sticky .page-title, .dash-sticky .stat-num, .dash-sticky .stat-label { transition: none; } /* 글자 크기는 바로 바꾼다 */
   .dash-sticky.is-stuck { gap: 6px; padding-top: 4px; padding-bottom: 6px; }
   .is-stuck .stat-row { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
   .is-stuck .stat-btn { padding: 3px 8px; gap: 0; }

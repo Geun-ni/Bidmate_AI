@@ -66,12 +66,3 @@
 
 .footer-beta a { text-decoration: underline; text-underline-offset: 2px; }
 
-/* 추천 공고 화면 맨 위 베타 설문 안내 띠 */
-.survey-banner { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; padding: 10px 10px 10px 16px; border-radius: 14px; background: var(--brand-soft); border: 1px solid color-mix(in srgb, var(--brand) 25%, transparent); }
-.survey-banner p { flex: 1; min-width: 0; font-size: .88rem; color: var(--text); }
-.survey-banner-icon { font-size: 1.1rem; }
-.survey-banner .btn { flex: none; }
-@media (max-width: 560px) {
-  .survey-banner { flex-wrap: wrap; }
-  .survey-banner p { flex-basis: calc(100% - 40px); }
-}

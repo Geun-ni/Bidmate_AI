@@ -35,12 +35,13 @@ function Header() {
   // 휴대폰: 아래로 스크롤하면 헤더를 위로 숨기고, 위로 스크롤하면 다시 보인다 (헤더가 2~3줄이라 목록을 많이 가린다)
   const [hidden, setHidden] = useState(false);
   const headerRef = useRef(null);
+  const headerHRef = useRef(64); // 헤더 높이 (스크롤마다 다시 재지 않게 크기가 바뀔 때만 갱신)
   useEffect(() => {
     const phone = window.matchMedia("(max-width: 560px)");
     // 맨 위 근처, 휴대폰이 아닐 때, 헤더 안에 초점이 있을 때(키보드로 메뉴를 쓰는 중)는 늘 보인다
     const mustShow = () => {
       const el = headerRef.current;
-      return !phone.matches || !el || window.scrollY <= el.offsetHeight || el.contains(document.activeElement);
+      return !phone.matches || !el || window.scrollY <= headerHRef.current || el.contains(document.activeElement);
     };
     // 방향은 스크롤 위치가 아니라 손가락·휠 움직임으로 판단한다.
     // (필터 영역이 고정되며 줄어들 때 브라우저가 스크롤 위치를 위로 보정해서, 위치로 보면 헤더가 도로 나타난다)
@@ -79,7 +80,10 @@ function Header() {
     const el = headerRef.current;
     if (!el) return undefined;
     const root = document.documentElement;
-    const set = () => root.style.setProperty("--header-h", hidden ? "0px" : `${Math.round(el.offsetHeight)}px`);
+    const set = () => {
+      headerHRef.current = el.offsetHeight;
+      root.style.setProperty("--header-h", hidden ? "0px" : `${Math.round(headerHRef.current)}px`);
+    };
     set();
     const ro = new ResizeObserver(set);
     ro.observe(el);
@@ -103,7 +107,7 @@ function Header() {
           {user?.is_admin && <NavLink to="/admin/llm">LLM 사용량</NavLink>}
         </nav>
         <div className="topbar-tools">
-          <button type="button" className="btn btn-sm btn-ghost fb-open" onClick={() => openFeedback()} title="베타테스트 의견 보내기">
+          <button type="button" className="btn btn-sm btn-ghost fb-open" onClick={() => openFeedback()} title="의견 보내기">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /><path d="M8 9h8M8 13h5" /></svg>
             <span className="fb-open-label">의견 보내기</span>
           </button>
@@ -180,8 +184,7 @@ export default function Layout() {
       {/* 하단 안내 줄: 스크롤과 상관없이 화면 맨 아래에 고정. 높이는 --footer-h로 알려 AI 질문 버튼·저장 줄을 그 위로 올린다 (#166) */}
       <footer className="site-footer" ref={footerRef}>
         <div className="wrap">
-          입찰메이트는 참고용 서비스이며 법적 효력이 없습니다.
-          <span className="footer-more"> 추천·예상 점수는 1차 검토 결과이며 낙찰을 보장하지 않습니다. 최종 확인은 공고 원문과 발주처 기준에 따릅니다.</span>
+          <span className="footer-legal">입찰메이트는 참고용 서비스이며 법적 효력이 없습니다. 추천·예상 점수는 1차 검토 결과이며 낙찰을 보장하지 않습니다. 최종 확인은 공고 원문과 발주처 기준에 따릅니다.</span>
           <Link to="/connect" className="footer-connect">AI 앱 연결</Link>
           <Link to="/privacy" className="footer-connect footer-privacy">개인정보처리방침</Link>
           <Link to="/terms" className="footer-connect">이용약관</Link>

@@ -66,7 +66,7 @@ export default function Survey() {
       <div className="survey">
         <div className="card card-pad fb-done">
           <p className="fb-done-title">설문에 참여해 주셔서 고맙습니다!</p>
-          <p className="small muted">보내 주신 의견은 정식 서비스 준비에 반영하겠습니다. 사용하다 불편한 점이 생기면 언제든 「의견 보내기」로 알려 주세요.</p>
+          <p className="small muted">보내 주신 의견은 서비스 개선에 반영하겠습니다. 사용하다 불편한 점이 생기면 언제든 「의견 보내기」로 알려 주세요.</p>
           <p className="small muted">같은 계정을 여러 분이 함께 쓰신다면, 다른 분도 각자 추가로 제출해 주세요.</p>
           <div className="form-actions" style={{ justifyContent: "center" }}>
             <Link to="/" className="btn btn-primary">추천 공고로 돌아가기</Link>
@@ -80,7 +80,7 @@ export default function Survey() {
   return (
     <form className="survey" onSubmit={submit} noValidate>
       <div>
-        <h1 className="page-title">베타 설문</h1>
+        <h1 className="page-title">이용 설문</h1>
         <p className="page-sub">입찰메이트를 써 보신 경험을 알려 주세요. 약 3분 걸립니다. <span className="req">*</span>는 필수 문항입니다.</p>
       </div>
 

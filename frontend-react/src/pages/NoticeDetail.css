@@ -62,6 +62,9 @@
 
 /* 단계별 날짜와 남은 시간 */
 .step-date { font-size: .78rem; color: var(--text-2); font-weight: 600; }
+/* 좁은 휴대폰(360px 등): 칸보다 날짜가 길면 옆 칸 날짜와 겹쳤다 → 날짜·시간을 두 줄로 */
+.stepper li { min-width: 0; }
+.stepper .step-date { white-space: normal; }
 .step-left { font-size: .74rem; color: var(--text-3); font-weight: 600; min-height: 1.2em; }
 .step-left.now { color: var(--accent); }
 .stepper li.done .step-left { color: var(--text-3); }

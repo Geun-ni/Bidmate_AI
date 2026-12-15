@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { feedbackContext, readAttachment, reactedValue, rememberReaction, sendFeedback, surveyDone } from "../lib/feedback.js";
+import { feedbackContext, readAttachment, reactedValue, rememberReaction, sendFeedback } from "../lib/feedback.js";
 import { useAppState } from "../state/AppState.jsx";
 import { NoticeBox } from "./ui.jsx";
 import "./Feedback.css";
@@ -83,7 +83,10 @@ function FeedbackDialog({ preset, onClose }) {
       <div className="fb-head">
         <div>
           <h2 id="fb-title">의견 보내기</h2>
-          <p className="xsmall muted">베타테스트 중입니다. 불편한 점, 틀린 정보, 바라는 기능을 알려 주세요.</p>
+          <p className="xsmall muted">
+            불편한 점, 틀린 정보, 바라는 기능을 알려 주세요. 자세히 남기려면{" "}
+            <Link to="/feedback" onClick={() => dialogRef.current?.close()}>이용 설문(약 3분)</Link>
+          </p>
         </div>
         <button type="button" className="btn btn-ghost btn-sm" onClick={() => dialogRef.current?.close()} aria-label="닫기">✕</button>
       </div>
@@ -92,11 +95,6 @@ function FeedbackDialog({ preset, onClose }) {
         <div className="fb-done">
           <p className="fb-done-title">의견 고맙습니다!</p>
           <p className="small muted">보내 주신 내용은 서비스 개선에 반영하겠습니다.</p>
-          {!surveyDone(user) && (
-            <p className="small">
-              시간이 되시면 <Link to="/feedback" onClick={() => dialogRef.current?.close()}>베타 설문(약 3분)</Link>에도 참여해 주세요.
-            </p>
-          )}
           <button type="button" className="btn btn-primary" onClick={() => dialogRef.current?.close()}>닫기</button>
         </div>
       ) : (
