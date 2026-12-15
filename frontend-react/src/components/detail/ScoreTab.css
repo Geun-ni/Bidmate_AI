@@ -87,6 +87,14 @@
 .yn-opt.on { background: var(--ink); color: var(--ink-text); box-shadow: none; }
 .auto-val { border-radius: var(--radius-sm); }
 @media (max-width: 760px) { .gauge { width: 72px; } }
+/* 휴대폰: 칸이 좁아 '현재까지 산정된 점수'가 한 글자씩 줄바꿈되고 '미확정'이 기준 점수와 겹쳤다 → 줄을 나눈다 */
+@media (max-width: 560px) {
+  .score-summary .sum-main { grid-column: 1 / -1; }
+  .score-summary .sum-main h2 { word-break: keep-all; }
+  .score-summary .pass { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+  .score-summary .pass p { margin: 0; }
+  .score-summary .verdict { min-height: 0; }
+}
 
 /* FUNC-019 재무비율 / FUNC-022 등급·횟수 */
 .cap-item .option-list { margin-top: 10px; }

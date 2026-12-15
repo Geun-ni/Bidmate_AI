@@ -13,7 +13,6 @@ import { fullDateTime, shortDateTime } from "../lib/format.js";
 import { useCountUp } from "../lib/motion.js";
 import { useAppState } from "../state/AppState.jsx";
 import TestLoginButton from "../components/TestLoginButton.jsx";
-import { surveyDone } from "../lib/feedback.js";
 import "./Dashboard.css";
 
 /** 요약 숫자: 화면에 들어오면 0부터 올라간다. 누르면 그 공고만 보고, 다시 누르면 푼다 */
@@ -181,19 +180,26 @@ export default function Dashboard() {
   const [stuck, setStuck] = useState(false);
   useEffect(() => {
     // 표시가 상단 헤더 위로 올라가면 고정 상태로 본다 (헤더는 두 줄이 되면 높아진다)
-    // (값이 같으면 React가 다시 그리지 않으므로 스크롤마다 호출해도 가볍다)
-    const check = () => {
+    // (값이 같으면 React가 다시 그리지 않는다). 위치 재기는 한 화면 그리기(프레임)에 한 번만 해서 스크롤이 버벅이지 않게
+    // 휴대폰은 화면이 좁아서, 맨 위에서 조금만 내려도 바로 작은 크기로 바꾼다 (다시 커지는 건 맨 위로 돌아왔을 때)
+    const phone = window.matchMedia("(max-width: 560px)");
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
       const el = sentinelRef.current;
       if (el) {
         const header = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--header-h")) || 64;
-        stuckRef.current = el.getBoundingClientRect().top < header + 1;
+        const y = window.scrollY;
+        stuckRef.current = el.getBoundingClientRect().top < header + 1 || (phone.matches && y > (stuckRef.current ? 2 : 12));
         setStuck(stuckRef.current);
       }
     };
-    check();
+    const check = () => { if (!frame) frame = requestAnimationFrame(measure); };
+    measure();
     window.addEventListener("scroll", check, { passive: true });
     window.addEventListener("resize", check);
     return () => {
+      cancelAnimationFrame(frame);
       window.removeEventListener("scroll", check);
       window.removeEventListener("resize", check);
     };
@@ -407,7 +413,6 @@ export default function Dashboard() {
 
   return (
     <>
-    <SurveyBanner />
     <div className="dashboard">
       <aside ref={sideRef} className={`dash-side${sideTooTall ? " too-tall" : ""}`}>
         <div data-reveal className="company-slot" style={companyHeight ? { minHeight: companyHeight } : undefined}><CompanyCard company={company} /></div>
@@ -803,29 +808,6 @@ function FilterPanel({ filters, update, onReset, onClose, personal, signedIn, da
         </button>
         <button type="button" className="btn btn-primary btn-sm" onClick={onClose}>닫기</button>
       </div>
-    </div>
-  );
-}
-
-/**
- * 베타 설문 안내 띠 (추천 공고 화면 맨 위). 닫기 버튼 없이 늘 보인다.
- * 제출 여부는 이 브라우저에 계정별로 저장한다(비로그인은 따로, #192). 한 계정을 여러 명이 쓰기도 해서
- * 제출한 뒤에도 숨기지 않고 "추가로 제출하기"로 바꿔 보여 준다.
- */
-function SurveyBanner() {
-  const { user } = useAppState();
-  const done = surveyDone(user);
-  return (
-    <div className="survey-banner" role="region" aria-label="베타 설문 안내">
-      <span className="survey-banner-icon" aria-hidden="true">🧪</span>
-      <p>
-        {done ? (
-          <><strong>설문에 참여해 주셔서 고맙습니다.</strong> 같은 계정을 쓰는 다른 분도 각자 의견을 보낼 수 있어요.</>
-        ) : (
-          <><strong>베타테스트 중입니다.</strong> 써 보신 소감을 알려 주시면 정식 서비스에 반영할게요.</>
-        )}
-      </p>
-      <Link to="/feedback" className={`btn btn-sm${done ? "" : " btn-primary"}`}>{done ? "추가로 제출하기" : "설문 참여 (약 3분)"}</Link>
     </div>
   );
 }

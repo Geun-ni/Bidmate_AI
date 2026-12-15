@@ -103,7 +103,7 @@ a { color: var(--text); text-underline-offset: 3px; }
 .topbar { position: sticky; top: 0; z-index: 30; background: color-mix(in srgb, var(--surface) 86%, transparent); backdrop-filter: saturate(1.6) blur(12px); -webkit-backdrop-filter: saturate(1.6) blur(12px); border-bottom: 1px solid transparent; transition: border-color .3s, background .3s; }
 .topbar.scrolled { border-bottom-color: var(--border); }
 /* 휴대폰에서 아래로 스크롤하는 동안 헤더를 위로 숨긴다 (Layout.jsx) */
-.topbar { transition: border-color .3s, background .3s, transform .25s var(--ease); }
+.topbar { transition: border-color .3s, background .3s, transform .2s var(--ease); }
 .topbar-hidden { transform: translateY(-100%); }
 .topbar-inner { display: flex; align-items: center; gap: 14px; min-height: 64px; }
 .brand { display: flex; align-items: center; gap: 9px; color: var(--text); text-decoration: none; font-weight: 800; font-size: 1.08em; letter-spacing: -.03em; }
@@ -170,7 +170,12 @@ a { color: var(--text); text-underline-offset: 3px; }
   background: color-mix(in srgb, var(--surface) 94%, transparent); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
 body { padding-bottom: calc(var(--footer-h, 0px) + 16px); } /* 고정 하단 줄이 본문 끝을 가리지 않게 */
 /* 휴대폰: 하단 안내 줄은 첫 문장과 링크만 보여 목록을 덜 가리게 (전체 문구는 이용약관에도 있음) */
-@media (max-width: 560px) { .footer-more { display: none; } .site-footer .wrap { word-break: keep-all; } }
+/* 휴대폰: 하단 줄은 링크만 보여 목록을 덜 가리게 (안내 문구는 이용약관에도 있음) */
+@media (max-width: 560px) {
+  .footer-legal { display: none; }
+  .site-footer .wrap { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 16px; }
+  .site-footer .footer-connect { margin-left: 0; }
+}
 .site-footer .wrap { text-align: center; text-wrap: balance; } /* 본문과 같은 폭 안에서 가운데로 모아 보이게 (#195) */
 
 /* ═════════ 카드·패널 ═════════ */
@@ -329,6 +334,16 @@ html.lenis, html.lenis body { height: auto; }
 @media (max-width: 420px) {
   .topbar-nav a { padding: 0 6px; font-size: .78em; }
   .tool-btn { min-width: 34px; padding: 0 8px; }
+}
+/* 휴대폰 관리자(메뉴 6개): 메뉴를 한 줄로. 폭이 모자라면 줄바꿈 대신 옆으로 밀어서 본다 */
+@media (max-width: 560px) {
+  .many-menus .topbar-nav { flex: 1 1 100%; flex-wrap: nowrap; justify-content: space-between; overflow-x: auto; scrollbar-width: none; }
+  .many-menus .topbar-nav::-webkit-scrollbar { display: none; }
+  .many-menus .topbar-nav a { flex: 1 0 auto; padding: 0 5px; font-size: 11.5px; letter-spacing: -.02em; }
+}
+@media (max-width: 400px) {
+  .many-menus .topbar-nav { padding: 2px; gap: 0; }
+  .many-menus .topbar-nav a { padding: 0 4px; font-size: 11px; letter-spacing: -.04em; }
 }
 
 /* 로그인이 풀렸을 때 위쪽 안내 (보던 화면은 그대로) */

@@ -195,7 +195,7 @@ export default function AdminFeedback() {
         title="관리자만 볼 수 있는 화면입니다"
         action={user ? <Link to="/" className="btn">추천 공고로</Link> : <Link to="/login" className="btn btn-primary">로그인</Link>}
       >
-        {user ? "관리자 계정으로 로그인하면 베타 의견을 확인할 수 있습니다." : "관리자 계정으로 로그인해 주세요."}
+        {user ? "관리자 계정으로 로그인하면 사용자 의견을 확인할 수 있습니다." : "관리자 계정으로 로그인해 주세요."}
       </EmptyState>
     );
   }
@@ -207,7 +207,7 @@ export default function AdminFeedback() {
       <div className="afb-head">
         <div>
           <h1 className="page-title">의견 관리</h1>
-          <p className="page-sub">베타 사용자가 보낸 의견입니다. 확인한 의견은 처리 상태를 바꿔 두세요.</p>
+          <p className="page-sub">사용자가 보낸 의견입니다. 확인한 의견은 처리 상태를 바꿔 두세요.</p>
         </div>
         <button type="button" className="btn" disabled={exporting || statusMissing} onClick={exportCsv} title={statusMissing ? "서버에 엑셀 받기 기능이 아직 없습니다" : undefined}>
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14" /></svg>
