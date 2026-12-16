@@ -11,7 +11,9 @@
 | 2026-12-11 | [신규 공고 17건 안내 · 새 시안](instagram/posts/collect-2026-12-11-2.json) | 인스타그램 `@srm_bidmate` | [게시 완료](https://github.com/Geun-ni/Bidmate_AI/actions/runs/48706263012) |
 | 2026-12-11 | [18시 입찰참가신청 마감 공고 4건 안내](instagram/posts/2026-12-11-bid-deadline.json) | 인스타그램 `@srm_bidmate` | [게시 완료](https://github.com/Geun-ni/Bidmate_AI/actions/runs/48749942319) |
 | 2026-12-12 | [신규 공고 13건 안내 · 공사 2건, 용역 11건](instagram/posts/collect-2026-12-12.json) | 인스타그램 `@srm_bidmate` | [게시 완료](https://github.com/Geun-ni/Bidmate_AI/actions/runs/48938625952) (동일 이미지로 수동 게시 2회) |
-| 2026-12-14 | [18시 입찰참가신청 마감 공고 22건 안내](instagram/posts/2026-12-14-bid-deadline.json) | 인스타그램 `@srm_bidmate` | PR 검토 중 |
-| 2026-12-15 | [18시 입찰참가신청 마감 공고 39건 안내](instagram/posts/2026-12-15-bid-deadline.json) | 인스타그램 `@srm_bidmate` | PR 검토 중 |
+| 2026-12-14 | [18시 입찰참가신청 마감 공고 22건 안내](instagram/posts/2026-12-14-bid-deadline.json) | 인스타그램 `@srm_bidmate` | [게시 완료](https://github.com/Geun-ni/Bidmate_AI/actions/runs/49243032314) |
+| 2026-12-15 | [18시 입찰참가신청 마감 공고 39건 안내](instagram/posts/2026-12-15-bid-deadline.json) | 인스타그램 `@srm_bidmate` | [게시 완료](https://github.com/Geun-ni/Bidmate_AI/actions/runs/49504455164) |
+| 2026-12-15 | [신규 공고 15건 안내](instagram/posts/collect-2026-12-15.json) | 인스타그램 `@srm_bidmate` | [게시 완료](https://github.com/Geun-ni/Bidmate_AI/actions/runs/49506397446) |
+| 2026-12-16 | [신규 공고 11건 안내 · 공사 8건, 용역 3건](instagram/posts/collect-2026-12-16.json) | 인스타그램 `@srm_bidmate` | [게시 완료](https://github.com/Geun-ni/Bidmate_AI/actions/runs/49708535207) |
 
 [베타테스트 결과 및 오류·개선 내역](2026-12-15_beta-test-results.md) · [인스타그램 @srm_bidmate](https://www.instagram.com/srm_bidmate?bqrl=MWxxcGxuc2g3bGVsYQ==)
