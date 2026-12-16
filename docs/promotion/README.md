@@ -16,4 +16,13 @@
 | 2026-12-15 | [신규 공고 15건 안내](instagram/posts/collect-2026-12-15.json) | 인스타그램 `@srm_bidmate` | [게시 완료](https://github.com/Geun-ni/Bidmate_AI/actions/runs/49506397446) |
 | 2026-12-16 | [신규 공고 11건 안내 · 공사 8건, 용역 3건](instagram/posts/collect-2026-12-16.json) | 인스타그램 `@srm_bidmate` | [게시 완료](https://github.com/Geun-ni/Bidmate_AI/actions/runs/49708535207) |
 
+## 사용자 피드백 및 서비스 개선 이력
+
+베타테스트 설문에서 접수한 오류 제보와 개선 의견은 아래 GitHub 이슈를 통해 처리했다. 팀은 항목별로 재현 여부와 실무 활용도를 검토해 반영 여부를 판단했다.
+
+| 이슈 등록일 (한국시간) | GitHub 이슈 | 검토 항목 |
+|---|---|---|
+| 2026-12-12 | [#191](https://github.com/Geun-ni/Bidmate_AI/issues/191) | 마감 임박 기준, 수동심사 공고 추천, 긴 AI 답변의 스크롤, 설문 참여 상태, 도통시험공사 제출서류 |
+| 2026-12-15 | [#218](https://github.com/Geun-ni/Bidmate_AI/issues/218) | AI 비서의 공고 안내, 서류·점수 입력 편의, 모바일 공고 화면, 맞춤 추천 조건, 취소 공고 노출 |
+
 [베타테스트 결과 및 오류·개선 내역](2026-12-15_beta-test-results.md) · [인스타그램 @srm_bidmate](https://www.instagram.com/srm_bidmate?bqrl=MWxxcGxuc2g3bGVsYQ==)
