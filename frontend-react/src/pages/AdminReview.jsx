@@ -156,7 +156,7 @@ const DOC_KINDS = { CRITERIA: "적격심사기준", NOTICE: "공고문" };
 const SOURCE_STATE = {
   READ: "읽음",
   UNREADABLE: "받았지만 읽지 못함 (깨진 파일, 공고 담당자 문의)",
-  DOWNLOAD_FAILED: "SRM 목록에 있지만 받기 실패",
+  DOWNLOAD_FAILED: "SRM에 게시는 되었으나 첨부파일 다운 불가",
   MISSING: "첨부 없음",
   PENDING: "아직 확인 전 (다음 수집에서 다시 받음)",
 };
