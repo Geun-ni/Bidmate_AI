@@ -431,6 +431,7 @@ export default function Dashboard() {
               {lastRun?.finished_at && <span className="muted"> 마지막 수집 {fullDateTime(lastRun.finished_at)}</span>}
               <Link to="/connect" className="dash-connect small">내가 쓰는 AI에 연결<span className="dash-connect-arrow" aria-hidden="true">→</span></Link>
             </p>
+            {!personal && <p className="page-sub">신규 공고 업데이트가 중단된 상태입니다. 기존에 수집한 공고는 조회할 수 있습니다.</p>}
           </div>
           {/* 숫자 박스 위 따로 있던 줄을 없애고 제목 영역 오른쪽 끝(설명 마지막 줄과 같은 선)에 둔다. 스크롤 고정 중에도 보인다 */}
           {!error && (
